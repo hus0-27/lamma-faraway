@@ -22,6 +22,10 @@ jobs:
           gh release download --repo shinchiro/mpv-winbuild-cmake --pattern "mpv-dev-x86_64-2*.7z" --dir mpv-dl
           7z x (Get-ChildItem mpv-dl\*.7z)[0].FullName -ompv
           cd mpv
+          # List what the DLL offers, and make the file the linker needs from that list.
+          $names = dumpbin /exports libmpv-2.dll | Select-String '^\s+\d+\s+[0-9A-Fa-f]+\s+[0-9A-Fa-f]+\s+(mpv_\w+)' | ForEach-Object { $_.Matches[0].Groups[1].Value }
+          if ($names.Count -lt 20) { throw "Could not read libmpv's functions" }
+          Set-Content mpv.def (@("EXPORTS") + $names)
           lib /def:mpv.def /name:libmpv-2.dll /out:mpv.lib /machine:x64
           "MPV_DIR=$PWD" >> $env:GITHUB_ENV
           "$PWD" >> $env:GITHUB_PATH
