@@ -1,10 +1,13 @@
 # Builds the installable apps on real Windows and macOS machines.
-# Results: the "Actions" tab of the repository, in the latest run, under "Artifacts".
+# Results: the repository's Releases page, under "Latest build".
 name: Build apps
 on:
   push:
     branches: [main]
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   windows:
@@ -44,12 +47,13 @@ jobs:
           Copy-Item packaging\windows-readme.txt "dist\Lamma Faraway\Read me first.txt"
           Compress-Archive -Path "dist\Lamma Faraway" -DestinationPath dist\Lamma-Faraway-Windows.zip
           iscc packaging\windows.iss
-      - uses: actions/upload-artifact@v4
-        with:
-          name: Lamma-Faraway-Windows
-          path: |
-            dist/Lamma-Faraway-Setup.exe
-            dist/Lamma-Faraway-Windows.zip
+      - name: Publish to the repository's Releases page
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view latest 2>$null; if ($LASTEXITCODE -ne 0) { gh release create latest --prerelease --title "Latest build" --notes "Built from the newest code. Not signed: Windows and macOS warn once on first open." }
+          gh release upload latest dist/Lamma-Faraway-Setup.exe dist/Lamma-Faraway-Windows.zip --clobber
 
   mac:
     runs-on: macos-latest
@@ -65,7 +69,9 @@ jobs:
         run: |
           otool -L "dist/Lamma Faraway.app/Contents/MacOS/lamma" | grep -i mpv
           ! otool -L "dist/Lamma Faraway.app/Contents/MacOS/lamma" | grep -q /opt/homebrew
-      - uses: actions/upload-artifact@v4
-        with:
-          name: Lamma-Faraway-Mac
-          path: dist/*.dmg
+      - name: Publish to the repository's Releases page
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view latest >/dev/null 2>&1 || gh release create latest --prerelease --title "Latest build" --notes "Built from the newest code. Not signed: Windows and macOS warn once on first open." || true
+          gh release upload latest dist/*.dmg --clobber

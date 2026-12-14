@@ -119,7 +119,7 @@ macOS, on your own Mac (an app with its icon, plus a .dmg):
     bash scripts/make-mac-app.sh             (packs mpv inside, to share; needs `brew install dylibbundler`)
 
 Windows and macOS installers are built by GitHub (`.github/workflows/build.yml`)
-on every push; they appear under Actions, in the latest run, as Artifacts.
+on every push; they appear on the repository's Releases page, under "Latest build".
 Neither is signed by a paid developer certificate, so each system warns once
 on first open.
 
