@@ -1,0 +1,577 @@
+//! The room before the film: what we're watching, the room's settings, the
+//! seats, and the ready button.
+
+use crate::ld::icons::{self, Icon};
+use crate::ld::theme;
+use crate::ld::tokens::{color, radius, text};
+use crate::ui_common::{self as common, Look};
+use crate::{Act, App, Link, Page, clock, media};
+use eframe::egui::{self, Align, Color32, CornerRadius, Layout, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
+use std::time::{Duration, Instant};
+
+/// Cards over the lobby's backdrop: Night 2, a little see-through.
+const SURFACE: Color32 = Color32::from_rgba_premultiplied(19, 16, 24, 220);
+
+pub(crate) fn runtime(minutes: u32) -> String {
+    if minutes >= 60 { format!("{} h {:02} min", minutes / 60, minutes % 60) } else { format!("{minutes} min") }
+}
+
+impl App {
+    /// Facts read from the open file, for the chips under the title.
+    fn film_facts(&self) -> Vec<String> {
+        let mut facts = Vec::new();
+        if let Some(movie) = &self.movie {
+            if !movie.year.is_empty() {
+                facts.push(movie.year.clone());
+            }
+            if movie.runtime > 0 {
+                facts.push(runtime(movie.runtime));
+            }
+        }
+        let (Some(p), Some(file)) = (&self.player, &self.file) else { return facts };
+        if self.movie.as_ref().is_none_or(|m| m.runtime == 0) && self.my_duration() > 0.0 {
+            facts.push(runtime((self.my_duration() / 60.0).round() as u32));
+        }
+        if let (Ok(w), Ok(h)) = (p.mpv.get_property::<i64>("width"), p.mpv.get_property::<i64>("height")) {
+            facts.push(format!("{w} × {h}"));
+        }
+        if let Some(codec) = p.get_string("video-format") {
+            facts.push(codec.to_uppercase());
+        }
+        let audio = p.audio_tracks();
+        if let Some(on) = audio.iter().find(|t| t.2) {
+            facts.push(if audio.len() > 1 { format!("Audio {} · {} tracks", on.1, audio.len()) } else { format!("Audio {}", on.1) });
+        }
+        let subs = p.sub_tracks().len();
+        if subs > 0 {
+            facts.push(format!("Subtitles · {subs}"));
+        }
+        let kind = std::path::Path::new(&file.name).extension().map(|e| e.to_string_lossy().to_uppercase()).unwrap_or_default();
+        facts.push(format!("{kind} · {}", media::size_text(file.size)).trim_start_matches(" · ").to_string());
+        facts
+    }
+
+    /// Your copy of the film: the file, its state, Fetch and Change. Returns (choose, fetch).
+    fn copy_row(&mut self, ui: &mut Ui, offer: &Option<(crate::net::FileInfo, Vec<(String, String)>)>) -> (bool, bool) {
+        let mut choose = false;
+        let mut fetch = false;
+        let have = self.file.is_some();
+        let zone = egui::Frame::new().fill(if have { Color32::from_rgba_unmultiplied(0x2A, 0x20, 0x16, 224) } else { SURFACE }).corner_radius(radius::XL).inner_margin(egui::Margin::same(16));
+        let drawn = zone.show(ui, |ui| {
+            ui.set_width(ui.available_width() - 32.0);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 16.0;
+                let (tile, _) = ui.allocate_exact_size(Vec2::splat(52.0), Sense::hover());
+                ui.painter().rect_filled(tile, radius::M, color::AMBER_SOFT);
+                icons::paint(ui.painter(), Rect::from_center_size(tile.center(), Vec2::splat(24.0)), Icon::Film, color::AMBER);
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    choose = common::button(ui, if have { "Change film" } else { "Choose film" }, None, if have || offer.is_some() { Look::Plain } else { Look::Amber }, true).clicked();
+                    if let (Some((info, from)), true) = (&offer, self.fetch.as_ref().is_none_or(|f| f.finished)) {
+                        let names: Vec<&str> = from.iter().map(|(_, name)| name.as_str()).collect();
+                        let words = format!("Fetch from {}", names.join(" and "));
+                        if common::button(ui, &words, None, Look::Amber, true).on_hover_text(format!("Get the film from your friends ({}). It plays as it arrives, in the original quality.", media::size_text(info.size))).clicked() {
+                            fetch = true;
+                        }
+                    }
+                    ui.with_layout(Layout::top_down(Align::Min), |ui| {
+                        ui.spacing_mut().item_spacing.y = 3.0;
+                        ui.add_space(4.0);
+                        match &self.file {
+                            Some(f) => {
+                                ui.add(egui::Label::new(egui::RichText::new(&f.name).font(theme::mono(text::BODY)).color(color::WOOL)).truncate());
+                            }
+                            None => {
+                                common::label(ui, "You have no copy yet", theme::medium(text::BODY), color::WOOL);
+                            }
+                        }
+                        let status = match (&self.file, self.fetch.as_ref().filter(|f| !f.finished)) {
+                            (_, Some(f)) => {
+                                let (done, total) = f.download.progress();
+                                let from = f.providers.lock().unwrap().len();
+                                let pace = match (from, f.download.speed()) {
+                                    (0, _) => "waiting for a friend who has it".to_string(),
+                                    (_, speed) => format!("{:.1} MB/s from {from} friend{}", (speed / 1e6).max(0.0) + 0.0, if from == 1 { "" } else { "s" }),
+                                };
+                                ui.ctx().request_repaint_after(Duration::from_millis(400));
+                                format!("Fetching {} of {} · {pace} · {}", media::size_text(done), media::size_text(total), if f.download.playable() { "enough has arrived to start" } else { "you can be ready once the beginning arrives" })
+                            }
+                            (Some(f), None) => {
+                                let length = if self.my_duration() > 0.0 { format!(" · {}", clock(self.my_duration())) } else { String::new() };
+                                let giving: Vec<String> = self.sending_to.iter().filter_map(|id| self.members.get(id)).filter(|m| m.file.as_ref().is_some_and(|f| f.fetching.is_some())).map(|m| m.name.clone()).collect();
+                                let giving = if giving.is_empty() { String::new() } else { format!(" · {} is getting it from you in original quality", giving.join(" and ")) };
+                                format!("You have it{length} · {}{giving} · drop another film here to switch", media::size_text(f.size))
+                            }
+                            (None, None) if offer.is_some() => "A friend can send it to you in original quality, or choose your own copy.".to_string(),
+                            (None, None) => "Choose your copy, or drop a film here. Everyone plays their own file.".to_string(),
+                        };
+                        ui.add(egui::Label::new(egui::RichText::new(status).font(theme::body(text::SMALL)).color(color::TEXT_2)).wrap());
+                        if let Some(f) = self.fetch.as_ref().filter(|f| !f.finished) {
+                            let (done, total) = f.download.progress();
+                            let (bar, _) = ui.allocate_exact_size(vec2(ui.available_width(), 4.0), Sense::hover());
+                            ui.painter().rect_filled(bar, 2.0, color::WHITE_16);
+                            ui.painter().rect_filled(Rect::from_min_size(bar.min, vec2(bar.width() * done as f32 / total.max(1) as f32, 4.0)), 2.0, color::AMBER);
+                        }
+                        if let Some(sub) = &self.subtitle {
+                            common::label(ui, format!("Subtitles for everyone: {} (from {})", sub.name, sub.from), theme::body(text::SMALL), color::TEAL);
+                        }
+                    });
+                });
+            });
+        });
+        common::dashed(ui.painter(), drawn.response.rect, 20.0, Stroke::new(1.0_f32, if have { color::AMBER.gamma_multiply(0.7) } else { color::LINE }));
+        (choose, fetch)
+    }
+
+    /// The poster: deep shadow, floating a little, lifting under the pointer, with a slow
+    /// band of light sweeping across it now and then.
+    fn paint_poster(&mut self, ui: &Ui, slot: Rect, response: &egui::Response) {
+        let ctx = ui.ctx();
+        let seconds = self.art_clock();
+        let hover = ctx.animate_bool_with_time(response.id.with("h"), response.hovered(), 0.25);
+        let float = if self.motion.reduced { 0.0 } else { (seconds * std::f32::consts::TAU / 6.0).sin() * 3.0 };
+        let frame = Rect::from_center_size(slot.center() - vec2(0.0, float + 6.0 * hover), slot.size() * (1.0 + 0.02 * hover));
+        let painter = ui.painter();
+        let shadow = egui::epaint::Shadow { offset: [0, (24.0 + 10.0 * hover) as i8], blur: (60.0 + 16.0 * hover) as u8, spread: 0, color: Color32::from_black_alpha(150) };
+        painter.add(shadow.as_shape(frame, radius::L));
+        painter.rect_filled(frame, radius::L, color::NIGHT_2);
+        match &self.poster {
+            Some((_, texture)) => {
+                painter.add(egui::epaint::RectShape::filled(frame, radius::L, Color32::WHITE).with_texture(texture.id(), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0))));
+            }
+            None => {
+                // No poster: the film's initial over a warm dusk, like the canvas's placeholder.
+                crate::art::gradient(painter, frame, &[(0.0, Color32::from_rgb(0x15, 0x12, 0x36)), (0.55, Color32::from_rgb(0x6B, 0x34, 0x78)), (0.8, Color32::from_rgb(0xEC, 0x7A, 0x4C)), (1.0, Color32::from_rgb(0xFF, 0xC2, 0x66))], false);
+                icons::paint(painter, Rect::from_center_size(frame.center() - vec2(0.0, frame.height() * 0.12), Vec2::splat(44.0)), Icon::Film, color::WOOL.gamma_multiply(0.8));
+            }
+        }
+        // The sweep: every 7 s, a soft diagonal band of light crosses the poster.
+        let sweep = if self.motion.reduced { 2.0 } else { (seconds % 7.0) / 1.4 };
+        if sweep < 1.0 {
+            let x = frame.left() - frame.width() * 0.5 + sweep * frame.width() * 2.0;
+            let band = |dx: f32, dy: f32| pos2(x + dx, frame.top() + dy);
+            let mut mesh = egui::Mesh::default();
+            let (w, h, lift) = (frame.width() * 0.22, frame.height(), frame.height() * 0.35);
+            let light = Color32::from_white_alpha(38);
+            for (dx, colour) in [(-w, Color32::TRANSPARENT), (0.0, light), (w, Color32::TRANSPARENT)] {
+                mesh.colored_vertex(band(dx + lift, 0.0), colour);
+                mesh.colored_vertex(band(dx - lift, h), colour);
+            }
+            for i in [0u32, 2] {
+                mesh.add_triangle(i, i + 1, i + 2);
+                mesh.add_triangle(i + 1, i + 2, i + 3);
+            }
+            ui.painter().with_clip_rect(frame.shrink(1.0)).add(mesh);
+        }
+        painter.rect_stroke(frame, radius::L, Stroke::new(1.0_f32, Color32::from_white_alpha(36)), StrokeKind::Inside);
+        ctx.request_repaint_after(std::time::Duration::from_millis(33));
+    }
+
+    pub(crate) fn lobby_screen(&mut self, ctx: &egui::Context) {
+        // The backdrop goes under every panel, the chat included.
+        let still = self.backdrop.as_ref().map(|(_, texture)| texture.clone());
+        let painter = ctx.layer_painter(egui::LayerId::background());
+        self.art.lobby_backdrop(&painter, ctx.screen_rect(), still.as_ref(), self.motion.reduced);
+        self.chat_side_panel(ctx, self.chat_open, false);
+        let fade = self.fade_in();
+        egui::CentralPanel::default().frame(egui::Frame::new()).show(ctx, |ui| {
+            ui.multiply_opacity(fade);
+            common::page(ui, 1400.0, |ui| self.lobby(ui));
+        });
+    }
+
+    fn lobby(&mut self, ui: &mut Ui) {
+        let mut avatars = std::mem::take(&mut self.avatars);
+        let mut act = None;
+        let mut choose = false;
+        let mut add_subtitle = false;
+        let mut leave = false;
+        let mut copy = false;
+        let mut copy_seat = false;
+        let mut toggle_chat = false;
+        let me = self.my_identity();
+        let offer = self.fetchable();
+        let others: Vec<(String, crate::Identity)> = self.members.iter().filter(|(_, m)| m.fresh()).map(|(id, _)| (id.clone(), self.identity_of(id))).collect();
+        let in_progress = others.iter().any(|(id, _)| self.members[id].watching);
+        let not_ready: Vec<String> = others.iter().map(|(id, _)| &self.members[id]).filter(|m| !m.watching && !(m.ready && m.file.is_some())).map(|m| m.name.clone()).collect();
+        let enough = self.fetch.as_ref().is_none_or(|f| f.finished || f.download.playable());
+        let can_ready = self.file.is_some() && enough;
+        let width = ui.available_width();
+        // On a short window the lobby tightens up so the seats stay in view.
+        let compact = ui.ctx().screen_rect().height() < 880.0;
+        let gap = if compact { 18.0 } else { 28.0 };
+
+        // --- Top row ---
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 12.0;
+            leave = common::button(ui, "Leave room", Some(Icon::Leave), Look::Plain, true).clicked();
+            if let Link::InRoom { invite } = &self.link {
+                let copied_at = self.copied_at(0);
+                let code: String = invite.chars().take(4).chain("…".chars()).chain(invite.chars().rev().take(4).collect::<Vec<_>>().into_iter().rev()).collect::<String>().to_uppercase();
+                let words = ui.painter().layout_no_wrap(code, theme::mono_medium(text::BODY), color::WOOL);
+                let action = ui.painter().layout_no_wrap("Copy invite".to_owned(), theme::medium(text::BUTTON), color::AMBER);
+                let (rect, response) = ui.allocate_exact_size(vec2(words.size().x + action.size().x + 44.0, 44.0), Sense::click());
+                let hover = ui.ctx().animate_bool_with_time(response.id.with("h"), response.hovered(), 0.12);
+                ui.painter().rect_filled(rect, radius::M, SURFACE);
+                ui.painter().rect_filled(rect, radius::M, color::WHITE_08.gamma_multiply(hover));
+                ui.painter().rect_stroke(rect, radius::M, Stroke::new(1.0_f32, color::LINE), StrokeKind::Inside);
+                // While "Copied" shows, the code and "Copy invite" step aside.
+                let mut quiet = ui.painter().clone();
+                quiet.set_opacity(1.0 - common::copied_amount(copied_at));
+                quiet.galley(pos2(rect.left() + 16.0, rect.center().y - words.size().y / 2.0), words.clone(), color::WOOL);
+                quiet.galley(pos2(rect.left() + 28.0 + words.size().x, rect.center().y - action.size().y / 2.0), action, color::AMBER);
+                common::copied_slide(ui.painter(), rect, radius::M, copied_at, "Copied");
+                theme::focus_ring(ui.painter(), rect, radius::M, &response);
+                copy = response.on_hover_text("Copy the code your friends paste to join this room").clicked();
+            }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                common::label(ui, "Lamma", theme::semibold(18.0), color::WOOL);
+                let (mark, _) = ui.allocate_exact_size(Vec2::splat(32.0), Sense::hover());
+                self.logo.paint(ui.ctx(), ui.painter(), mark);
+                ui.add_space(12.0);
+                let chat = common::toggle_icon_button(ui, Icon::Chat, self.chat_open, "Chat (C)");
+                if self.unread > 0 && !self.chat_open {
+                    let badge = chat.rect.right_top() + vec2(-3.0, 3.0);
+                    ui.painter().circle_filled(badge, 10.0, color::AMBER);
+                    ui.painter().text(badge, egui::Align2::CENTER_CENTER, self.unread.min(99).to_string(), theme::mono_medium(11.0), color::INK);
+                }
+                toggle_chat = chat.clicked();
+                if common::icon_button(ui, Icon::Settings, "Settings").clicked() {
+                    self.page = Page::Settings;
+                }
+            });
+        });
+        ui.add_space(gap);
+
+        // --- The film, and the room's settings ---
+        let side = 380.0_f32.min(width * 0.42);
+        let main = width - side - 32.0;
+        // Beside a tall poster there is room for your copy too; on a narrow window it goes below.
+        let poster_w = if main < 560.0 { 150.0 } else if compact { 210.0 } else { 260.0 };
+        let copy_beside = main - poster_w - 28.0 >= 470.0;
+        ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = 0.0;
+            ui.allocate_ui_with_layout(vec2(main, 10.0), Layout::top_down(Align::Min), |ui| {
+                ui.set_width(main);
+                let shown = self.file.as_ref().map(|f| f.name.clone()).or_else(|| others.iter().find_map(|(id, _)| self.members[id].file.as_ref().map(|f| f.name.clone())));
+                let title = self.movie.as_ref().map(|m| m.title.clone()).or_else(|| shown.as_deref().map(media::title_from_name));
+                ui.horizontal_top(|ui| {
+                    ui.spacing_mut().item_spacing.x = 28.0;
+                    let poster = if main < 560.0 { vec2(150.0, 225.0) } else if compact { vec2(210.0, 315.0) } else { vec2(260.0, 390.0) };
+
+                    let (slot, response) = ui.allocate_exact_size(poster, Sense::hover());
+                    self.paint_poster(ui, slot, &response);
+                    ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing.y = 10.0;
+                        match &title {
+                            Some(title) => common::clipped(ui, title, theme::semibold(if main < 560.0 { text::HEADLINE } else if compact { 50.0 } else { 60.0 }), color::WOOL, 2),
+                            None => common::label(ui, "No film chosen yet", theme::semibold(text::HEADLINE), color::TEXT_3),
+                        };
+                        let facts = self.film_facts();
+                        if !facts.is_empty() {
+                            ui.horizontal_wrapped(|ui| {
+                                ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
+                                for fact in &facts {
+                                    common::chip(ui, fact);
+                                }
+                            });
+                        }
+                        if let Some(movie) = &self.movie {
+                            common::clipped(ui, &movie.overview, theme::body(16.0), color::TEXT_2, 4).on_hover_text(&movie.overview);
+                        } else if self.file.is_some() {
+                            common::label(ui, "Read from the file.", theme::body(text::SMALL), color::TEXT_3);
+                        }
+                        ui.add_space(6.0);
+
+                        if copy_beside {
+                            let (c, f) = self.copy_row(ui, &offer);
+                            choose |= c;
+                            if f {
+                                act = Some(Act::Fetch);
+                            }
+                        }
+                    });
+                });
+                if !copy_beside {
+                    ui.add_space(gap - 4.0);
+                    let (c, f) = self.copy_row(ui, &offer);
+                    choose |= c;
+                    if f {
+                        act = Some(Act::Fetch);
+                    }
+                }
+            });
+            ui.add_space(32.0);
+            ui.allocate_ui_with_layout(vec2(side, 10.0), Layout::top_down(Align::Min), |ui| {
+                ui.set_width(side);
+                common::card().fill(SURFACE).show(ui, |ui| {
+                    ui.set_width(side - 50.0);
+                    add_subtitle = self.room_card(ui);
+                });
+            });
+        });
+        ui.add_space(gap);
+
+        // --- Seats ---
+        let ready_count = others.iter().filter(|(id, _)| self.members[id].ready).count() + usize::from(self.ready);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 12.0;
+            common::label(ui, "Seats", theme::semibold(18.0), color::WOOL);
+            common::label(ui, format!("{ready_count} of {} ready", others.len() + 1), theme::mono(text::SMALL), color::TEXT_2);
+            common::label(ui, if in_progress { "The film is already playing. Join when you like." } else { "Tap your seat when you're set." }, theme::body(text::SMALL), color::TEXT_3);
+        });
+        ui.add_space(6.0);
+        {
+            // The ready button sits at the right; the seats scroll in what is left.
+            let (band, _) = ui.allocate_exact_size(vec2(width, 190.0), Sense::hover());
+            {
+                let (title, sub, tint) = match (in_progress, self.ready) {
+                    (true, _) => ("Join the film", "it is already playing".to_string(), color::AMBER),
+                    (false, false) if self.file.is_none() => ("I'm ready", "choose a film first".to_string(), color::LINE),
+                    (false, false) if !enough => ("I'm ready", "once the beginning arrives".to_string(), color::LINE),
+                    (false, false) => ("I'm ready", "tap when you are set".to_string(), color::WHITE_16),
+                    (false, true) if others.is_empty() => ("Ready", "waiting for friends".to_string(), color::TEAL),
+                    (false, true) if not_ready.is_empty() => ("Ready", "starting together".to_string(), color::TEAL),
+                    (false, true) => ("Ready", format!("waiting for {}", not_ready.join(", ")), color::TEAL),
+                };
+                let rect = Rect::from_min_size(pos2(band.right() - 182.0, band.top() + 5.0), Vec2::splat(180.0));
+                let response = ui.interact(rect, ui.id().with("ready"), if can_ready { Sense::click() } else { Sense::hover() });
+                response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, can_ready, title));
+                let a = if can_ready { 1.0 } else { 0.5 };
+                let hover = ui.ctx().animate_bool_with_time(response.id.with("h"), response.hovered() && can_ready, 0.12);
+                let lit = self.ready || in_progress;
+                ui.painter().circle_filled(rect.center(), 90.0, if lit { tint.gamma_multiply(0.2) } else { color::NIGHT_2 });
+                ui.painter().circle_filled(rect.center(), 90.0, color::WHITE_08.gamma_multiply(hover));
+                ui.painter().circle_stroke(rect.center(), 89.0, Stroke::new(if lit { 2.0_f32 } else { 1.0 }, tint.gamma_multiply(a)));
+                icons::paint(ui.painter(), Rect::from_center_size(rect.center() - vec2(0.0, 34.0), Vec2::splat(30.0)), if in_progress { Icon::Play } else { Icon::Check }, color::WOOL.gamma_multiply(a));
+                ui.painter().text(rect.center() + vec2(0.0, 6.0), egui::Align2::CENTER_CENTER, title, theme::semibold(text::TITLE), color::WOOL.gamma_multiply(a));
+                let sub = ui.painter().layout(sub, theme::body(text::SMALL), color::TEXT_2.gamma_multiply(a), 140.0);
+                ui.painter().galley(pos2(rect.center().x - sub.size().x / 2.0, rect.center().y + 24.0), sub, color::TEXT_2);
+                if response.has_focus() {
+                    ui.painter().circle_stroke(rect.center(), 93.0, Stroke::new(2.0_f32, color::AMBER));
+                }
+                if response.clicked() {
+                    act = Some(if in_progress { Act::JoinMovie } else { Act::ToggleReady });
+                }
+
+                let seats = Rect::from_min_max(band.min, pos2(band.right() - 200.0, band.bottom()));
+                let mut seats_ui = ui.new_child(egui::UiBuilder::new().max_rect(seats).layout(Layout::left_to_right(Align::Min)));
+                {
+                    let ui = &mut seats_ui;
+                    egui::ScrollArea::horizontal().auto_shrink([false, false]).max_height(190.0).show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 14.0;
+                            // You.
+                            let status = if self.ready { ("Ready".to_string(), color::TEAL) } else if !can_ready { ("No film yet".to_string(), color::TEXT_3) } else { ("Tap when set".to_string(), color::TEXT_2) };
+                            if seat(ui, &mut avatars, &me, &self.name, status, self.ready, None, can_ready && !in_progress, self.screen_since, self.motion.reduced).clicked() {
+                                act = Some(Act::ToggleReady);
+                            }
+                            for (id, identity) in &others {
+                                let m = &self.members[id];
+                                let (words, tint) = if m.watching { ("Watching".to_string(), color::TEAL) } else if m.ready && m.file.is_some() { ("Ready".to_string(), color::TEAL) } else { self.copy_check(m.file.as_ref()) };
+                                seat(ui, &mut avatars, identity, &m.name, (words, tint), m.ready || m.watching, m.rtt, false, m.joined, self.motion.reduced).on_hover_text(format!("{}: {}", m.name, self.copy_check(m.file.as_ref()).0));
+                            }
+                            // An empty seat copies the invite.
+                            let (rect, response) = ui.allocate_exact_size(vec2(160.0, 190.0), Sense::click());
+                            let hover = ui.ctx().animate_bool_with_time(response.id.with("h"), response.hovered(), 0.12);
+                            ui.painter().rect_filled(rect, radius::PANEL, Color32::from_rgba_unmultiplied(0x16, 0x13, 0x1C, (120.0 + 80.0 * hover) as u8));
+                            common::dashed(ui.painter(), rect, 26.0, Stroke::new(1.0_f32, color::LINE.lerp_to_gamma(color::TEXT_3, hover)));
+                            let ring = rect.center() - vec2(0.0, 26.0 + 3.0 * hover);
+                            common::dashed(ui.painter(), Rect::from_center_size(ring, Vec2::splat(56.0 + 4.0 * hover)), 28.0 + 2.0 * hover, Stroke::new(1.0_f32, color::TEXT_3.lerp_to_gamma(color::WOOL, hover)));
+                            icons::paint(ui.painter(), Rect::from_center_size(ring, Vec2::splat(20.0)), Icon::Plus, color::WOOL);
+                            let mut quiet = ui.painter().clone();
+                            quiet.set_opacity(1.0 - common::copied_amount(self.copied_at(1)));
+                            quiet.text(rect.center() + vec2(0.0, 36.0), egui::Align2::CENTER_CENTER, "Invite a friend", theme::medium(text::BODY), color::TEXT_2.lerp_to_gamma(color::WOOL, hover));
+                            common::copied_slide(ui.painter(), rect, radius::PANEL, self.copied_at(1), "Invite copied");
+                            theme::focus_ring(ui.painter(), rect, radius::PANEL, &response);
+                            copy_seat |= response.on_hover_text("Copy the invite to send to a friend").clicked();
+                        });
+                    });
+                }
+            }
+        }
+        self.avatars = avatars;
+
+        if leave {
+            self.leave_room();
+        }
+        if copy {
+            self.copy_invite(0);
+        }
+        if copy_seat {
+            self.copy_invite(1);
+        }
+        if toggle_chat {
+            self.toggle_chat();
+        }
+        if choose {
+            self.open_dialog();
+        }
+        if add_subtitle {
+            self.subtitle_dialog();
+        }
+        if let Some(act) = act {
+            self.act(act);
+        }
+        ui.add_space(gap);
+        self.art.tmdb_credit(ui);
+        let _ = (Instant::now, Duration::ZERO);
+    }
+
+    /// The room's settings in the lobby. Returns true when "add a subtitle file" was pressed.
+    fn room_card(&mut self, ui: &mut Ui) -> bool {
+        let mut add_subtitle = false;
+        ui.horizontal(|ui| {
+            common::label(ui, "Room settings", theme::semibold(18.0), color::WOOL);
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| common::label(ui, "applies to everyone", theme::body(text::SMALL), color::TEXT_3));
+        });
+        ui.add_space(10.0);
+        ui.spacing_mut().item_spacing.y = 6.0;
+        let heading = |ui: &mut Ui, words: &str| {
+            ui.add_space(8.0);
+            common::label(ui, words, theme::body(text::SMALL), color::TEXT_2);
+        };
+
+        // Drift and countdown side by side, so the seats stay on screen.
+        ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = 14.0;
+            ui.vertical(|ui| {
+                heading(ui, "Drift tolerance");
+                if let Some(i) = common::segmented(ui, &["1 s", "2 s", "3 s"], Some(usize::from(self.room.margin.clamp(1, 3)) - 1)) {
+                    self.change_room(|r| r.margin = i as u8 + 1);
+                }
+            });
+            ui.vertical(|ui| {
+                heading(ui, "Countdown");
+                let options = [3u8, 5, 0];
+                if let Some(i) = common::segmented(ui, &["3 s", "5 s", "Off"], options.iter().position(|s| *s == self.room.countdown)) {
+                    self.change_room(|r| r.countdown = options[i]);
+                }
+            });
+        });
+        heading(ui, "Who can play, pause and seek");
+        self.controller_choice(ui);
+
+        ui.add_space(12.0);
+        ui.horizontal(|ui| {
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 2.0;
+                common::label(ui, "Save this session", theme::medium(text::BODY), color::WOOL);
+                common::label(ui, "Keep the chat with the film", theme::body(text::SMALL), color::TEXT_2);
+            });
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if common::toggle(ui, self.room.save_chat, "Save this session") {
+                    let on = !self.room.save_chat;
+                    self.change_room(|r| r.save_chat = on);
+                }
+            });
+        });
+        ui.add_space(10.0);
+        let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 44.0), Sense::click());
+        common::dashed(ui.painter(), rect, 14.0, Stroke::new(1.0_f32, color::TEXT_3));
+        let hover = ui.ctx().animate_bool_with_time(response.id.with("h"), response.hovered(), 0.12);
+        ui.painter().rect_filled(rect, CornerRadius::same(14), color::WHITE_08.gamma_multiply(hover));
+        ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, "+ Add a subtitle file for everyone", theme::medium(text::SMALL), color::WOOL);
+        theme::focus_ring(ui.painter(), rect, radius::M, &response);
+        add_subtitle |= response.clicked();
+
+        // Sound and subtitle tracks are your own choice, not the room's.
+        if let Some(p) = &self.player {
+            let (audio, subs) = (p.audio_tracks(), p.sub_tracks());
+            if audio.len() > 1 || !subs.is_empty() {
+                ui.add_space(14.0);
+                let line = ui.available_rect_before_wrap();
+                ui.painter().hline(line.x_range(), line.top(), Stroke::new(1.0_f32, color::LINE));
+                ui.add_space(10.0);
+                common::label(ui, "Only for you", theme::body(text::SMALL), color::TEXT_3);
+                let half = (ui.available_width() - 12.0) / 2.0;
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 12.0;
+                    if audio.len() > 1 {
+                        let on = audio.iter().find(|t| t.2).map_or("Sound".to_string(), |t| t.1.clone());
+                        egui::ComboBox::from_id_salt("lobby-sound").width(half).selected_text(on).show_ui(ui, |ui| {
+                            for (id, label, selected) in &audio {
+                                if ui.selectable_label(*selected, label).clicked() {
+                                    p.select_audio(*id);
+                                }
+                            }
+                        });
+                    }
+                    if !subs.is_empty() {
+                        let on = subs.iter().find(|t| t.2).map_or("Subtitles off".to_string(), |t| t.1.clone());
+                        egui::ComboBox::from_id_salt("lobby-subs").width(half).selected_text(on).show_ui(ui, |ui| {
+                            if ui.selectable_label(subs.iter().all(|t| !t.2), "Subtitles off").clicked() {
+                                p.select_subtitle(None);
+                            }
+                            for (id, label, selected) in &subs {
+                                if ui.selectable_label(*selected, label).clicked() {
+                                    p.select_subtitle(Some(*id));
+                                }
+                            }
+                        });
+                    }
+                });
+            }
+        }
+        add_subtitle
+    }
+
+    /// Everyone, only me, or (shown, not choosable) only someone else.
+    pub(crate) fn controller_choice(&mut self, ui: &mut Ui) {
+        let everyone = self.room.controller.is_none();
+        let only_me = !everyone && (!self.in_room() || self.room.controller.as_deref() == Some(self.me.as_str()));
+        let other = (!everyone && !only_me).then(|| self.room.controller.as_ref().and_then(|id| self.members.get(id)).map_or("Only someone else".to_string(), |m| format!("Only {}", m.name)));
+        let mut labels = vec!["Everyone", "Only me"];
+        if let Some(other) = &other {
+            labels.push(other);
+        }
+        let chosen = if everyone { 0 } else if only_me { 1 } else { 2 };
+        if let Some(i) = common::segmented(ui, &labels, Some(chosen)).filter(|i| *i < 2) {
+            let me = self.me.clone();
+            // Alone, there is no room id yet; remember the wish for the next room.
+            self.change_room(|r| r.controller = (i == 1).then(|| if me.is_empty() { "me".to_string() } else { me }));
+        }
+    }
+}
+
+/// One seat in the lobby: face in a ring, name, and how they stand.
+#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments)]
+fn seat(ui: &mut Ui, avatars: &mut crate::ld::avatar::AvatarKit, identity: &crate::Identity, name: &str, status: (String, Color32), ready: bool, ping: Option<f32>, clickable: bool, arrived: Instant, reduced: bool) -> egui::Response {
+    let (slot, response) = ui.allocate_exact_size(vec2(160.0, 190.0), if clickable { Sense::click() } else { Sense::hover() });
+    // A new arrival slides up into their seat, and their character pops in after.
+    let age = arrived.elapsed().as_secs_f32();
+    let rise = crate::ld::motion::ease_out_cubic(age / 0.42);
+    let pop = crate::ld::motion::ease_out_back(((age - 0.12) / 0.4).clamp(0.0, 1.0));
+    let (rise, pop) = if reduced { (1.0, 1.0) } else { (rise, pop) };
+    if rise < 1.0 || pop < 1.0 {
+        ui.ctx().request_repaint();
+    }
+    let rect = slot.translate(vec2(0.0, (1.0 - rise) * 40.0));
+    let mut painter = ui.painter().clone();
+    painter.set_opacity(rise);
+    let painter = &painter;
+    let lit = ui.ctx().animate_bool_with_time(response.id.with("ready"), ready, 0.25);
+    let edge = color::WHITE_16.lerp_to_gamma(color::TEAL.gamma_multiply(0.7), lit);
+    painter.rect_filled(rect, radius::PANEL, SURFACE);
+    let hover = ui.ctx().animate_bool_with_time(response.id.with("h"), response.hovered() && clickable, 0.12);
+    painter.rect_filled(rect, radius::PANEL, color::WHITE_08.gamma_multiply(hover));
+    painter.rect_stroke(rect, radius::PANEL, Stroke::new(1.0_f32, edge), StrokeKind::Inside);
+    let centre = rect.center() - vec2(0.0, 30.0 + 3.0 * hover);
+    avatars.paint_identity(painter, Rect::from_center_size(centre, Vec2::splat(80.0 * (0.4 + 0.6 * pop))), identity);
+    // The ring fills in teal as they get ready.
+    painter.circle_stroke(centre, 46.0, Stroke::new(3.0_f32, color::LINE));
+    if lit > 0.0 {
+        let points: Vec<egui::Pos2> = (0..=48).map(|i| centre + 46.0 * Vec2::angled(-std::f32::consts::FRAC_PI_2 + std::f32::consts::TAU * lit * i as f32 / 48.0)).collect();
+        painter.add(egui::Shape::line(points, Stroke::new(3.0_f32, color::TEAL)));
+    }
+    let name_galley = painter.layout(name.to_owned(), theme::medium(16.0), color::WOOL, 136.0);
+    painter.with_clip_rect(rect.shrink(8.0)).galley(pos2(rect.center().x - name_galley.size().x.min(136.0) / 2.0, rect.center().y + 30.0), name_galley, color::WOOL);
+    let words = painter.layout(status.0, theme::medium(text::SMALL), status.1, 140.0);
+    painter.with_clip_rect(rect.shrink(6.0)).galley(pos2(rect.center().x - words.size().x / 2.0, rect.center().y + 56.0), words, status.1);
+    if let Some(ms) = ping {
+        painter.text(rect.right_top() + vec2(-14.0, 14.0), egui::Align2::RIGHT_TOP, format!("{ms:.0} ms"), theme::mono(text::CAPTION), color::TEXT_3);
+    }
+    theme::focus_ring(painter, rect, radius::PANEL, &response);
+    response
+}

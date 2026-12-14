@@ -1,0 +1,17 @@
+Emoji pictures in noto3d.pack
+
+Source: Noto Emoji, the 3D set (3D/png/72 and 3D/png/128)
+        https://github.com/googlefonts/noto-emoji
+Copyright Google LLC.
+
+The project states: "Emoji fonts (under the fonts subdirectory) are under the
+SIL Open Font License, version 1.1. Tools and most image resources are under
+the Apache license, version 2.0. Flag images under third_party/region-flags
+are in the public domain or otherwise exempt from copyright."
+
+Changes made here: the PNG pictures were re-encoded as WebP and packed into
+one file. Every emoji is included at 72 px; the ones the app's picker offers
+are also included at 128 px. Nothing else was altered.
+
+Apache License 2.0: https://www.apache.org/licenses/LICENSE-2.0
+SIL Open Font License 1.1: https://openfontlicense.org

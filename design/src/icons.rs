@@ -1,0 +1,282 @@
+//! The app's icons, drawn as vectors in one stroke weight (no text glyphs or emoji as icons).
+//! Drawn on a 24-unit grid and scaled to the rect, so they stay sharp at any size.
+
+use egui::{
+    Color32, Painter, Pos2, Rect, Shape, Stroke, Vec2, epaint::PathShape, epaint::PathStroke,
+};
+use std::f32::consts::PI;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Icon {
+    Play,
+    Pause,
+    Back10,
+    Forward10,
+    Volume,
+    Mute,
+    Subtitles,
+    Sync,
+    React,
+    Chat,
+    Fullscreen,
+    ExitFullscreen,
+    Settings,
+    History,
+    Close,
+    Send,
+    Plus,
+    Film,
+    Leave,
+    Check,
+    Copy,
+}
+
+impl Icon {
+    /// Accessible name for icon-only buttons.
+    pub fn label(self) -> &'static str {
+        match self {
+            Icon::Play => "Play",
+            Icon::Pause => "Pause",
+            Icon::Back10 => "Back 10 seconds",
+            Icon::Forward10 => "Ahead 10 seconds",
+            Icon::Volume => "Mute",
+            Icon::Mute => "Unmute",
+            Icon::Subtitles => "Subtitles",
+            Icon::Sync => "Sync everyone now",
+            Icon::React => "Reactions",
+            Icon::Chat => "Chat",
+            Icon::Fullscreen => "Full screen",
+            Icon::ExitFullscreen => "Leave full screen",
+            Icon::Settings => "Settings",
+            Icon::History => "History",
+            Icon::Close => "Close",
+            Icon::Send => "Send",
+            Icon::Plus => "Add",
+            Icon::Film => "Open a film",
+            Icon::Leave => "Leave room",
+            Icon::Check => "Done",
+            Icon::Copy => "Copy",
+        }
+    }
+}
+
+struct G<'a> {
+    p: &'a Painter,
+    r: Rect,
+    c: Color32,
+    w: f32,
+}
+
+impl G<'_> {
+    fn at(&self, x: f32, y: f32) -> Pos2 {
+        self.r.min + Vec2::new(x, y) * (self.r.width() / 24.0)
+    }
+    fn s(&self, v: f32) -> f32 {
+        v * self.r.width() / 24.0
+    }
+    fn line(&self, pts: &[(f32, f32)]) {
+        let pts: Vec<Pos2> = pts.iter().map(|&(x, y)| self.at(x, y)).collect();
+        self.p.add(Shape::Path(PathShape::line(
+            pts,
+            PathStroke::new(self.w, self.c),
+        )));
+    }
+    fn fill(&self, pts: &[(f32, f32)]) {
+        let pts: Vec<Pos2> = pts.iter().map(|&(x, y)| self.at(x, y)).collect();
+        self.p.add(Shape::convex_polygon(pts, self.c, Stroke::NONE));
+    }
+    fn arc(&self, cx: f32, cy: f32, r: f32, a0: f32, a1: f32) -> Vec<(f32, f32)> {
+        let n = 24;
+        (0..=n)
+            .map(|i| {
+                let a = a0 + (a1 - a0) * i as f32 / n as f32;
+                (cx + r * a.cos(), cy + r * a.sin())
+            })
+            .collect()
+    }
+    fn dot(&self, x: f32, y: f32, r: f32) {
+        self.p.circle_filled(self.at(x, y), self.s(r), self.c);
+    }
+    fn ring(&self, x: f32, y: f32, r: f32) {
+        self.p
+            .circle_stroke(self.at(x, y), self.s(r), Stroke::new(self.w, self.c));
+    }
+    fn round_rect(&self, x0: f32, y0: f32, x1: f32, y1: f32, r: f32) {
+        let rect = Rect::from_min_max(self.at(x0, y0), self.at(x1, y1));
+        self.p.rect_stroke(
+            rect,
+            self.s(r),
+            Stroke::new(self.w, self.c),
+            egui::StrokeKind::Middle,
+        );
+    }
+    /// An arc with a filled arrowhead at its end, pointing the way it travels.
+    fn arc_arrow(&self, cx: f32, cy: f32, r: f32, a0: f32, a1: f32) {
+        let pts = self.arc(cx, cy, r, a0, a1);
+        self.line(&pts);
+        let dir = if a1 > a0 { 1.0 } else { -1.0 };
+        let (tx, ty) = (-a1.sin() * dir, a1.cos() * dir);
+        let (ex, ey) = (cx + r * a1.cos(), cy + r * a1.sin());
+        let (px, py) = (-ty, tx);
+        self.fill(&[
+            (ex + tx * 3.2, ey + ty * 3.2),
+            (ex - tx * 0.4 + px * 3.0, ey - ty * 0.4 + py * 3.0),
+            (ex - tx * 0.4 - px * 3.0, ey - ty * 0.4 - py * 3.0),
+        ]);
+    }
+    fn caps(&self, pts: &[(f32, f32)]) {
+        for &(x, y) in pts {
+            self.p.circle_filled(self.at(x, y), self.w / 2.0, self.c);
+        }
+    }
+}
+
+/// Paints `icon` filling `rect` (square) in `color`.
+pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
+    let side = rect.width().min(rect.height());
+    let r = Rect::from_center_size(rect.center(), Vec2::splat(side));
+    let g = G {
+        p: painter,
+        r,
+        c: color,
+        w: (side / 24.0 * 2.0).max(1.25),
+    };
+    match icon {
+        Icon::Play => {
+            // Slightly right of centre so it looks centred.
+            g.fill(&[(8.0, 5.0), (19.5, 12.0), (8.0, 19.0)]);
+        }
+        Icon::Pause => {
+            let a = Rect::from_min_max(g.at(6.5, 5.0), g.at(10.0, 19.0));
+            let b = Rect::from_min_max(g.at(14.0, 5.0), g.at(17.5, 19.0));
+            painter.rect_filled(a, g.s(1.2), color);
+            painter.rect_filled(b, g.s(1.2), color);
+        }
+        Icon::Back10 | Icon::Forward10 => {
+            if icon == Icon::Forward10 {
+                g.arc_arrow(12.0, 12.5, 8.5, -PI * 0.36, PI * 1.32);
+            } else {
+                g.arc_arrow(12.0, 12.5, 8.5, PI * 1.36, -PI * 0.32);
+            }
+            let font = egui::FontId::new(
+                g.s(6.6),
+                egui::FontFamily::Name(crate::theme::SEMIBOLD.into()),
+            );
+            painter.text(
+                g.at(12.0, 13.0),
+                egui::Align2::CENTER_CENTER,
+                "10",
+                font,
+                color,
+            );
+        }
+        Icon::Volume | Icon::Mute => {
+            g.fill(&[
+                (3.5, 9.0),
+                (7.5, 9.0),
+                (12.5, 4.5),
+                (12.5, 19.5),
+                (7.5, 15.0),
+                (3.5, 15.0),
+            ]);
+            if icon == Icon::Volume {
+                g.line(&g.arc(12.5, 12.0, 4.5, -0.9, 0.9));
+                g.line(&g.arc(12.5, 12.0, 8.0, -0.85, 0.85));
+            } else {
+                g.line(&[(16.0, 9.0), (21.0, 15.0)]);
+                g.line(&[(21.0, 9.0), (16.0, 15.0)]);
+            }
+        }
+        Icon::Subtitles => {
+            g.round_rect(3.0, 5.5, 21.0, 18.5, 3.5);
+            g.line(&[(7.0, 11.0), (12.0, 11.0)]);
+            g.line(&[(14.0, 11.0), (17.0, 11.0)]);
+            g.line(&[(7.0, 14.5), (9.5, 14.5)]);
+            g.line(&[(11.5, 14.5), (17.0, 14.5)]);
+        }
+        Icon::Sync => {
+            g.arc_arrow(12.0, 12.0, 7.5, PI * 1.08, PI * 1.82);
+            g.arc_arrow(12.0, 12.0, 7.5, PI * 0.08, PI * 0.82);
+        }
+        Icon::React => {
+            g.ring(12.0, 12.0, 8.5);
+            g.dot(9.0, 10.0, 1.3);
+            g.dot(15.0, 10.0, 1.3);
+            g.line(&g.arc(12.0, 12.5, 4.0, 0.35, PI - 0.35));
+        }
+        Icon::Chat => {
+            // A speech bubble, as on the canvas: rounded box with a tail at the bottom left.
+            let r = 3.2;
+            let mut pts = Vec::new();
+            pts.extend(g.arc(21.0 - r, 4.5 + r, r, -std::f32::consts::FRAC_PI_2, 0.0));
+            pts.extend(g.arc(21.0 - r, 16.5 - r, r, 0.0, std::f32::consts::FRAC_PI_2));
+            pts.extend([(11.0, 16.5), (6.6, 20.4), (7.4, 16.5)]);
+            pts.extend(g.arc(3.0 + r, 16.5 - r, r, std::f32::consts::FRAC_PI_2, std::f32::consts::PI));
+            pts.extend(g.arc(3.0 + r, 4.5 + r, r, std::f32::consts::PI, 1.5 * std::f32::consts::PI));
+            let pts: Vec<Pos2> = pts.iter().map(|&(x, y)| g.at(x, y)).collect();
+            g.p.add(Shape::Path(PathShape::closed_line(pts, PathStroke::new(g.w, g.c))));
+        }
+        Icon::Fullscreen => {
+            for (a, b, c) in [
+                ((4.0, 9.0), (4.0, 4.0), (9.0, 4.0)),
+                ((15.0, 4.0), (20.0, 4.0), (20.0, 9.0)),
+                ((20.0, 15.0), (20.0, 20.0), (15.0, 20.0)),
+                ((9.0, 20.0), (4.0, 20.0), (4.0, 15.0)),
+            ] {
+                g.line(&[a, b, c]);
+            }
+        }
+        Icon::ExitFullscreen => {
+            for (a, b, c) in [
+                ((4.0, 9.0), (9.0, 9.0), (9.0, 4.0)),
+                ((15.0, 4.0), (15.0, 9.0), (20.0, 9.0)),
+                ((20.0, 15.0), (15.0, 15.0), (15.0, 20.0)),
+                ((9.0, 20.0), (9.0, 15.0), (4.0, 15.0)),
+            ] {
+                g.line(&[a, b, c]);
+            }
+        }
+        Icon::Settings => {
+            // Three sliders: clearer than a gear at 20 px.
+            for (y, x) in [(6.5, 15.0), (12.0, 8.5), (17.5, 13.0)] {
+                g.line(&[(3.5, y), (20.5, y)]);
+                painter.circle_filled(g.at(x, y), g.s(2.6), color);
+            }
+        }
+        Icon::History => {
+            g.arc_arrow(12.0, 12.0, 8.5, PI * 0.95, -PI * 0.78);
+            g.line(&[(12.0, 7.5), (12.0, 12.0), (15.5, 14.0)]);
+        }
+        Icon::Close => {
+            g.line(&[(6.0, 6.0), (18.0, 18.0)]);
+            g.line(&[(18.0, 6.0), (6.0, 18.0)]);
+            g.caps(&[(6.0, 6.0), (18.0, 18.0), (18.0, 6.0), (6.0, 18.0)]);
+        }
+        Icon::Send => {
+            g.fill(&[(4.0, 4.5), (20.5, 12.0), (4.0, 19.5), (6.8, 12.0)]);
+        }
+        Icon::Plus => {
+            g.line(&[(12.0, 5.0), (12.0, 19.0)]);
+            g.line(&[(5.0, 12.0), (19.0, 12.0)]);
+        }
+        Icon::Film => {
+            g.round_rect(4.0, 4.0, 20.0, 20.0, 3.0);
+            g.line(&[(8.5, 4.0), (8.5, 20.0)]);
+            g.line(&[(15.5, 4.0), (15.5, 20.0)]);
+            g.line(&[(4.0, 12.0), (8.5, 12.0)]);
+            g.line(&[(15.5, 12.0), (20.0, 12.0)]);
+        }
+        Icon::Leave => {
+            g.line(&[(10.0, 4.5), (5.0, 4.5), (5.0, 19.5), (10.0, 19.5)]);
+            g.line(&[(9.5, 12.0), (20.0, 12.0)]);
+            g.line(&[(16.0, 8.0), (20.0, 12.0), (16.0, 16.0)]);
+        }
+        Icon::Check => {
+            g.line(&[(5.0, 12.5), (10.0, 17.5), (19.5, 7.0)]);
+        }
+        Icon::Copy => {
+            g.round_rect(9.0, 9.0, 20.0, 20.0, 2.5);
+            g.round_rect(4.0, 4.0, 15.0, 15.0, 2.5);
+        }
+    }
+}

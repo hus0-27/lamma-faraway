@@ -1,0 +1,133 @@
+//! Movie details (title, year, runtime, rating, plot, poster) from TMDB.
+//!
+//! Only someone with a TMDB key looks a movie up; the result is sent to the
+//! room, and every member downloads the poster picture itself (pictures need
+//! no key). The key lives in a file named `tmdb-key.txt` and never leaves
+//! this computer except in requests to TMDB.
+//!
+//! This product uses the TMDB API but is not endorsed or certified by TMDB.
+
+use serde::{Deserialize, Serialize};
+use std::time::Duration;
+
+pub const CREDIT: &str = "Film details from TMDB. This product uses the TMDB API but is not endorsed or certified by TMDB.";
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct MovieCard {
+    pub title: String,
+    pub year: String,
+    /// Minutes; 0 if unknown.
+    pub runtime: u32,
+    /// Out of 10; 0 if unrated.
+    pub rating: f32,
+    pub genres: Vec<String>,
+    pub overview: String,
+    /// TMDB's path for the poster picture, e.g. "/abc123.jpg".
+    pub poster: Option<String>,
+    /// A wide still from the film, shown behind the lobby.
+    pub backdrop: Option<String>,
+}
+
+fn api_base() -> String {
+    std::env::var("LAMMA_TMDB_API").unwrap_or_else(|_| "https://api.themoviedb.org/3".into())
+}
+
+fn image_base() -> String {
+    std::env::var("LAMMA_TMDB_IMG").unwrap_or_else(|_| "https://image.tmdb.org/t/p".into())
+}
+
+/// Look for `tmdb-key.txt` next to where the app was started, in Lamma's data folder, next to the
+/// program itself, and in the project folder when run with `cargo run`.
+pub fn read_key() -> Option<String> {
+    let mut folders = Vec::new();
+    folders.extend(std::env::current_dir().ok());
+    // For the installed app: Lamma's own data folder.
+    folders.extend(dirs::data_dir().map(|d| d.join("Lamma Faraway")));
+    if let Ok(exe) = std::env::current_exe() {
+        folders.extend(exe.ancestors().skip(1).take(3).map(|p| p.to_path_buf()));
+    }
+    folders.iter().find_map(|folder| {
+        let key = std::fs::read_to_string(folder.join("tmdb-key.txt")).ok()?.trim().to_string();
+        (!key.is_empty()).then_some(key)
+    })
+}
+
+fn agent() -> ureq::Agent {
+    ureq::AgentBuilder::new().timeout(Duration::from_secs(12)).build()
+}
+
+/// Describe a failure without ever repeating the request address, which
+/// contains the key.
+fn explain(error: ureq::Error) -> String {
+    match error {
+        ureq::Error::Status(401, _) => "TMDB did not accept the key in tmdb-key.txt".into(),
+        ureq::Error::Status(code, _) => format!("TMDB answered with error {code}"),
+        ureq::Error::Transport(t) => format!("Could not reach TMDB ({})", t.kind()),
+    }
+}
+
+fn get(key: &str, path: &str, query: &[(&str, &str)]) -> Result<serde_json::Value, String> {
+    let mut request = agent().get(&format!("{}{path}", api_base()));
+    // A long key is a "read access token" and goes in a header; a short one
+    // is a classic API key and goes in the address.
+    if key.len() > 40 {
+        request = request.set("Authorization", &format!("Bearer {key}"));
+    } else {
+        request = request.query("api_key", key);
+    }
+    for (name, value) in query {
+        request = request.query(name, value);
+    }
+    request.call().map_err(explain)?.into_json().map_err(|_| "TMDB sent an answer Lamma could not read".to_string())
+}
+
+/// Find a movie by title (and year, if known). `Ok(None)` means no match.
+pub fn lookup(key: &str, title: &str, year: Option<&str>) -> Result<Option<MovieCard>, String> {
+    let mut query = vec![("query", title), ("include_adult", "false")];
+    if let Some(year) = year {
+        query.push(("year", year));
+    }
+    let found = get(key, "/search/movie", &query)?;
+    let Some(first) = found["results"].as_array().and_then(|r| r.first()) else {
+        return Ok(None);
+    };
+    let Some(id) = first["id"].as_u64() else { return Ok(None) };
+    // The search result lacks runtime and genre names; the details have them.
+    let details = get(key, &format!("/movie/{id}"), &[]).unwrap_or_else(|_| first.clone());
+    let text = |v: &serde_json::Value| v.as_str().unwrap_or_default().to_string();
+    let mut overview = text(&details["overview"]);
+    if overview.chars().count() > 600 {
+        overview = overview.chars().take(597).collect::<String>() + "...";
+    }
+    Ok(Some(MovieCard {
+        title: text(&details["title"]),
+        year: text(&details["release_date"]).chars().take(4).collect(),
+        runtime: details["runtime"].as_u64().unwrap_or(0) as u32,
+        rating: details["vote_average"].as_f64().unwrap_or(0.0) as f32,
+        genres: details["genres"].as_array().map(|g| g.iter().map(|x| text(&x["name"])).filter(|n| !n.is_empty()).take(3).collect()).unwrap_or_default(),
+        overview,
+        poster: details["poster_path"].as_str().map(str::to_string),
+        backdrop: details["backdrop_path"].as_str().map(str::to_string),
+    }))
+}
+
+/// Download a poster picture. Needs no key.
+pub fn poster(path: &str) -> Result<Vec<u8>, String> {
+    picture(path, "w500")
+}
+
+/// Download the wide still for the lobby. Needs no key.
+pub fn backdrop(path: &str) -> Result<Vec<u8>, String> {
+    picture(path, "w1280")
+}
+
+fn picture(path: &str, size: &str) -> Result<Vec<u8>, String> {
+    use std::io::Read;
+    if !path.starts_with('/') || path.contains("..") {
+        return Err("Unexpected picture address".into());
+    }
+    let response = agent().get(&format!("{}/{size}{path}", image_base())).call().map_err(explain)?;
+    let mut bytes = Vec::new();
+    response.into_reader().take(4_000_000).read_to_end(&mut bytes).map_err(|_| "The poster download was cut off".to_string())?;
+    Ok(bytes)
+}

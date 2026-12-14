@@ -1,0 +1,293 @@
+//! Small controls shared by the solid screens (home, lobby, settings, identity),
+//! drawn with the design system's tokens.
+
+use crate::ld::icons::{self, Icon};
+use crate::ld::theme;
+use crate::ld::tokens::{color, radius, text};
+use eframe::egui::{self, Color32, CornerRadius, Pos2, Rect, Response, RichText, Sense, Stroke, StrokeKind, Ui, Vec2, WidgetInfo, WidgetType};
+
+/// A line of text in one of the design system's faces.
+pub fn label(ui: &mut Ui, words: impl Into<String>, font: egui::FontId, tint: Color32) -> Response {
+    ui.label(RichText::new(words).font(font).color(tint))
+}
+
+/// Body text that wraps and is cut short with "…" after `rows` lines.
+pub fn clipped(ui: &mut Ui, words: &str, font: egui::FontId, tint: Color32, rows: usize) -> Response {
+    let mut job = egui::text::LayoutJob::simple(words.to_owned(), font, tint, ui.available_width());
+    job.wrap.max_rows = rows;
+    job.wrap.break_anywhere = false;
+    ui.label(job)
+}
+
+/// The raised surface for cards on solid screens.
+pub fn card() -> egui::Frame {
+    egui::Frame::new().fill(color::NIGHT_2).stroke(Stroke::new(1.0_f32, color::LINE)).corner_radius(radius::PANEL).inner_margin(egui::Margin::same(24))
+}
+
+/// The ground of every solid screen.
+pub fn ground() -> egui::Frame {
+    egui::Frame::new().fill(color::NIGHT)
+}
+
+fn hover_of(ui: &Ui, response: &Response) -> f32 {
+    ui.ctx().animate_bool_with_time(response.id.with("h"), response.hovered() && response.enabled(), 0.12)
+}
+
+/// How a text button is filled.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Look {
+    /// Smoke with a hairline: the everyday button.
+    Plain,
+    /// Soft amber with amber words: the main action on a card.
+    Amber,
+    /// Solid wool with ink words: confirm.
+    Wool,
+    /// Red words: erase.
+    Danger,
+}
+
+/// A 44 pt text button, with an icon in front if given.
+pub fn button(ui: &mut Ui, words: &str, icon: Option<Icon>, look: Look, enabled: bool) -> Response {
+    let (fill, fg, stroke) = match look {
+        Look::Plain => (color::NIGHT_2, color::WOOL, color::LINE),
+        Look::Amber => (color::AMBER_SOFT, color::AMBER, color::AMBER.gamma_multiply(0.6)),
+        Look::Wool => (color::WOOL, color::INK, color::WOOL),
+        Look::Danger => (color::NIGHT_2, color::BAD, color::LINE),
+    };
+    let galley = ui.painter().layout_no_wrap(words.to_owned(), theme::medium(text::BUTTON), fg);
+    let icon_w = if icon.is_some() { 26.0 } else { 0.0 };
+    let size = Vec2::new(galley.size().x + icon_w + 32.0, 44.0);
+    let (rect, response) = ui.allocate_exact_size(size, if enabled { Sense::click() } else { Sense::hover() });
+    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, enabled, words));
+    let a = if enabled { 1.0 } else { 0.45 };
+    let painter = ui.painter();
+    painter.rect_filled(rect, radius::M, fill.gamma_multiply(a));
+    painter.rect_stroke(rect, radius::M, Stroke::new(1.0_f32, stroke.gamma_multiply(a)), StrokeKind::Inside);
+    let hover = hover_of(ui, &response);
+    if hover > 0.0 {
+        painter.rect_filled(rect, radius::M, color::WHITE_08.gamma_multiply(hover));
+    }
+    let mut x = rect.left() + 16.0;
+    if let Some(icon) = icon {
+        icons::paint(painter, Rect::from_center_size(Pos2::new(x + 9.0, rect.center().y), Vec2::splat(18.0)), icon, fg.gamma_multiply(a));
+        x += icon_w;
+    }
+    painter.galley(Pos2::new(x, rect.center().y - galley.size().y / 2.0), galley, fg.gamma_multiply(a));
+    theme::focus_ring(painter, rect, radius::M, &response);
+    response
+}
+
+/// A 44 pt icon-only button on a solid screen.
+pub fn icon_button(ui: &mut Ui, icon: Icon, tip: &str) -> Response {
+    let (rect, response) = ui.allocate_exact_size(Vec2::splat(44.0), Sense::click());
+    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, tip));
+    let painter = ui.painter();
+    painter.rect_filled(rect, radius::M, color::NIGHT_2);
+    painter.rect_stroke(rect, radius::M, Stroke::new(1.0_f32, color::LINE), StrokeKind::Inside);
+    let hover = hover_of(ui, &response);
+    if hover > 0.0 {
+        painter.rect_filled(rect, radius::M, color::WHITE_08.gamma_multiply(hover));
+    }
+    icons::paint(painter, Rect::from_center_size(rect.center(), Vec2::splat(20.0)), icon, color::WOOL);
+    theme::focus_ring(painter, rect, radius::M, &response);
+    response.on_hover_text(tip)
+}
+
+/// Pick one of a few: the chosen cell is wool. Returns the cell clicked.
+pub fn segmented(ui: &mut Ui, labels: &[&str], chosen: Option<usize>) -> Option<usize> {
+    let font = theme::medium(text::SMALL);
+    let widths: Vec<f32> = labels.iter().map(|l| ui.painter().layout_no_wrap((*l).to_owned(), font.clone(), color::WOOL).size().x + 30.0).collect();
+    let cell = widths.iter().copied().fold(44.0, f32::max);
+    let size = Vec2::new(cell * labels.len() as f32 + 8.0, 44.0);
+    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+    ui.painter().rect_filled(rect, radius::M, color::NIGHT);
+    ui.painter().rect_stroke(rect, radius::M, Stroke::new(1.0_f32, color::LINE), StrokeKind::Inside);
+    let mut clicked = None;
+    for (i, words) in labels.iter().enumerate() {
+        let cell_rect = Rect::from_min_size(rect.min + Vec2::new(4.0 + cell * i as f32, 4.0), Vec2::new(cell, 36.0));
+        let response = ui.interact(cell_rect, ui.id().with(("segment", rect.min.x as i32, rect.min.y as i32, i)), Sense::click());
+        let on = chosen == Some(i);
+        response.widget_info(|| WidgetInfo::selected(WidgetType::RadioButton, true, on, *words));
+        if on {
+            ui.painter().rect_filled(cell_rect, CornerRadius::same(10), color::WOOL);
+        } else {
+            let hover = hover_of(ui, &response);
+            if hover > 0.0 {
+                ui.painter().rect_filled(cell_rect, CornerRadius::same(10), color::WHITE_08.gamma_multiply(hover));
+            }
+        }
+        ui.painter().text(cell_rect.center(), egui::Align2::CENTER_CENTER, *words, font.clone(), if on { color::INK } else { color::WOOL });
+        theme::focus_ring(ui.painter(), cell_rect, CornerRadius::same(10), &response);
+        if response.clicked() && !on {
+            clicked = Some(i);
+        }
+    }
+    clicked
+}
+
+/// An on/off switch. Returns true when it was flipped.
+pub fn toggle(ui: &mut Ui, on: bool, name: &str) -> bool {
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(56.0, 32.0), Sense::click());
+    response.widget_info(|| WidgetInfo::selected(WidgetType::Checkbox, true, on, name));
+    let t = ui.ctx().animate_bool_with_time(response.id.with("t"), on, 0.14);
+    let track = Color32::from_rgb(
+        (color::SMOKE_2.r() as f32 + (0x25 as f32 - color::SMOKE_2.r() as f32) * t) as u8,
+        (color::SMOKE_2.g() as f32 + (0xB8 as f32 - color::SMOKE_2.g() as f32) * t) as u8,
+        (color::SMOKE_2.b() as f32 + (0x9E as f32 - color::SMOKE_2.b() as f32) * t) as u8,
+    );
+    ui.painter().rect_filled(rect, radius::PILL, track);
+    let x = rect.left() + 16.0 + t * (rect.width() - 32.0);
+    ui.painter().circle_filled(Pos2::new(x, rect.center().y), 11.0, color::WOOL);
+    theme::focus_ring(ui.painter(), rect, radius::PILL, &response);
+    response.clicked()
+}
+
+/// A small fact about the film, in the data face.
+pub fn chip(ui: &mut Ui, words: &str) {
+    let galley = ui.painter().layout_no_wrap(words.to_owned(), theme::mono(text::SMALL), color::TEXT_2);
+    let (rect, _) = ui.allocate_exact_size(galley.size() + Vec2::new(22.0, 12.0), Sense::hover());
+    ui.painter().rect_filled(rect, radius::XS, color::WHITE_08);
+    ui.painter().rect_stroke(rect, radius::XS, Stroke::new(1.0_f32, color::WHITE_16), StrokeKind::Inside);
+    ui.painter().galley(rect.center() - galley.size() / 2.0, galley, color::TEXT_2);
+}
+
+/// A dashed outline with round corners, for places a file can be dropped.
+pub fn dashed(painter: &egui::Painter, rect: Rect, r: f32, stroke: Stroke) {
+    let mut points = Vec::new();
+    let corners = [
+        (Pos2::new(rect.right() - r, rect.top() + r), -90.0f32),
+        (Pos2::new(rect.right() - r, rect.bottom() - r), 0.0),
+        (Pos2::new(rect.left() + r, rect.bottom() - r), 90.0),
+        (Pos2::new(rect.left() + r, rect.top() + r), 180.0),
+    ];
+    for (centre, from) in corners {
+        for step in 0..=8 {
+            let angle = (from + step as f32 * 90.0 / 8.0).to_radians();
+            points.push(centre + r * Vec2::new(angle.cos(), angle.sin()));
+        }
+    }
+    points.push(points[0]);
+    painter.extend(egui::Shape::dashed_line(&points, stroke, 5.0, 4.0));
+}
+
+/// One setting: its name and what it does on the left, its control on the right.
+pub fn setting_row(ui: &mut Ui, title: &str, note: &str, last: bool, control: impl FnOnce(&mut Ui)) {
+    ui.horizontal(|ui| {
+        ui.set_min_height(64.0);
+        ui.vertical(|ui| {
+            ui.set_width((ui.available_width() - 330.0).max(220.0));
+            ui.spacing_mut().item_spacing.y = 4.0;
+            label(ui, title, theme::medium(16.0), color::WOOL);
+            ui.add(egui::Label::new(RichText::new(note).font(theme::body(text::SMALL)).color(color::TEXT_2)).wrap());
+        });
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), control);
+    });
+    if !last {
+        ui.add_space(8.0);
+        let line = ui.available_rect_before_wrap();
+        ui.painter().hline(line.x_range(), line.top(), Stroke::new(1.0_f32, color::LINE));
+        ui.add_space(12.0);
+    }
+}
+
+/// Connection strength as four bars.
+pub fn signal(painter: &egui::Painter, at: Pos2, ms: f32) {
+    let lit = if ms < 80.0 { 4 } else if ms < 160.0 { 3 } else if ms < 320.0 { 2 } else { 1 };
+    let tint = if lit >= 3 { color::TEAL } else { color::WARN };
+    for i in 0..4 {
+        let h = 4.0 + 3.3 * i as f32;
+        let bar = Rect::from_min_max(Pos2::new(at.x + 4.5 * i as f32, at.y + 7.0 - h), Pos2::new(at.x + 4.5 * i as f32 + 3.0, at.y + 7.0));
+        painter.rect_filled(bar, 1.0, if i < lit { tint } else { color::WHITE_16 });
+    }
+}
+
+/// A scrolling page on the solid ground, with its content centred and no wider than `max`.
+pub fn page(ui: &mut Ui, max: f32, add: impl FnOnce(&mut Ui)) {
+    egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+        let full = ui.available_width();
+        let width = (full - 96.0).min(max);
+        ui.add_space(28.0);
+        ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = 0.0;
+            ui.add_space((full - width) / 2.0);
+            ui.vertical(|ui| {
+                ui.set_width(width);
+                ui.set_max_width(width);
+                ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
+                add(ui);
+            });
+        });
+        ui.add_space(28.0);
+    });
+}
+
+/// A 44 pt icon button that stays lit while what it opens is open.
+pub fn toggle_icon_button(ui: &mut Ui, icon: Icon, on: bool, tip: &str) -> Response {
+    let (rect, response) = ui.allocate_exact_size(Vec2::splat(44.0), Sense::click());
+    response.widget_info(|| WidgetInfo::selected(WidgetType::Button, true, on, tip));
+    let painter = ui.painter();
+    let lit = ui.ctx().animate_bool_with_time(response.id.with("on"), on, 0.14);
+    painter.rect_filled(rect, radius::M, color::NIGHT_2.lerp_to_gamma(color::WOOL, lit));
+    painter.rect_stroke(rect, radius::M, Stroke::new(1.0_f32, color::LINE), StrokeKind::Inside);
+    let hover = hover_of(ui, &response);
+    if hover > 0.0 {
+        painter.rect_filled(rect, radius::M, color::WHITE_08.gamma_multiply(hover));
+    }
+    icons::paint(painter, Rect::from_center_size(rect.center(), Vec2::splat(20.0)), icon, color::WOOL.lerp_to_gamma(color::INK, lit));
+    theme::focus_ring(painter, rect, radius::M, &response);
+    response.on_hover_text(tip)
+}
+
+/// The switch between the chat beside the film and over it. Shows the layout it switches to.
+pub fn layout_button(ui: &mut Ui, to_over: bool, tip: &str) -> Response {
+    let (rect, response) = ui.allocate_exact_size(Vec2::splat(44.0), Sense::click());
+    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, tip));
+    let painter = ui.painter();
+    painter.rect_filled(rect, radius::M, color::NIGHT_2);
+    painter.rect_stroke(rect, radius::M, Stroke::new(1.0_f32, color::LINE), StrokeKind::Inside);
+    let hover = hover_of(ui, &response);
+    if hover > 0.0 {
+        painter.rect_filled(rect, radius::M, color::WHITE_08.gamma_multiply(hover));
+    }
+    // A screen with the chat in it: floating inside it, or a column at its side.
+    let screen = Rect::from_center_size(rect.center(), Vec2::new(22.0, 16.0));
+    let line = Stroke::new(1.6_f32, color::WOOL);
+    painter.rect_stroke(screen, CornerRadius::same(3), line, StrokeKind::Middle);
+    if to_over {
+        painter.rect_filled(Rect::from_min_max(Pos2::new(screen.right() - 9.0, screen.top() + 3.0), Pos2::new(screen.right() - 3.0, screen.bottom() - 3.0)), CornerRadius::same(1), color::WOOL);
+    } else {
+        painter.vline(screen.right() - 7.0, screen.y_range(), line);
+        painter.rect_filled(Rect::from_min_max(Pos2::new(screen.right() - 7.0, screen.top()), screen.right_bottom()), CornerRadius::ZERO, color::WOOL.gamma_multiply(0.5));
+    }
+    theme::focus_ring(painter, rect, radius::M, &response);
+    response.on_hover_text(tip)
+}
+
+/// A green fill that slides across a control after it copied something, with "Copied".
+/// `since` is when it was pressed; nothing is drawn after two seconds.
+pub fn copied_slide(painter: &egui::Painter, rect: Rect, corner: CornerRadius, since: Option<std::time::Instant>, words: &str) -> f32 {
+    let Some(since) = since else { return 0.0 };
+    let age = since.elapsed().as_secs_f32();
+    if age > 2.2 {
+        return 0.0;
+    }
+    let grow = crate::ld::motion::ease_out_cubic(age / 0.28);
+    let fade = 1.0 - ((age - 1.9) / 0.3).clamp(0.0, 1.0);
+    let green = Color32::from_rgb(0x1F, 0x9D, 0x68);
+    painter.rect_filled(Rect::from_min_size(rect.min, Vec2::new(rect.width() * grow, rect.height())), corner, green.gamma_multiply(fade));
+    let check = painter.layout_no_wrap(words.to_owned(), theme::medium(text::BUTTON), color::WOOL);
+    let total = 20.0 + 6.0 + check.size().x;
+    let start = Pos2::new(rect.center().x - total / 2.0, rect.center().y);
+    let show = fade * ((age - 0.2) / 0.18).clamp(0.0, 1.0);
+    icons::paint(painter, Rect::from_center_size(start + Vec2::new(10.0, 0.0), Vec2::splat(18.0)), Icon::Check, color::WOOL.gamma_multiply(show));
+    painter.galley(start + Vec2::new(26.0, -check.size().y / 2.0), check, color::WOOL.gamma_multiply(show));
+    painter.ctx().request_repaint();
+    fade
+}
+
+/// How much a control's own words should give way to its "Copied" slide (1 = fully).
+pub fn copied_amount(since: Option<std::time::Instant>) -> f32 {
+    let Some(since) = since else { return 0.0 };
+    let age = since.elapsed().as_secs_f32();
+    ((age / 0.16).clamp(0.0, 1.0)) * (1.0 - ((age - 1.9) / 0.3).clamp(0.0, 1.0))
+}

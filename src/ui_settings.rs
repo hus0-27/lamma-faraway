@@ -1,0 +1,462 @@
+//! Settings, and the page where you choose your character, colour and face.
+
+use crate::ld::avatar::Source;
+use crate::ld::icons::{self, Icon};
+use crate::ld::identity::{Badge, Character, Face, Reaction};
+use crate::ld::theme;
+use crate::ld::tokens::{color, radius, text};
+use crate::ui_common::{self as common, Look};
+use crate::{App, Page, settings};
+use eframe::egui::{self, Align, Color32, Layout, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
+
+const SECTIONS: [(&str, &str, Color32); 6] = [
+    ("Watching together", "How the room keeps every screen on the same frame.", color::TEAL),
+    ("Chat & reactions", "What stays on screen, and what is kept.", color::WOOL),
+    ("Playback", "Keys, and details about the picture.", color::AMBER),
+    ("Sharing the film", "Sending your copy to friends who don't have it.", Color32::from_rgb(0x6C, 0xB6, 0xFF)),
+    ("Look & feel", "How much the interface moves.", color::ROSE),
+    ("Profile & history", "Who you are here, and what this computer remembers.", color::WOOL),
+];
+
+impl App {
+    pub(crate) fn settings_screen(&mut self, ctx: &egui::Context) {
+        egui::SidePanel::left("settings-nav").frame(common::ground().inner_margin(egui::Margin { left: 48, right: 12, top: 40, bottom: 28 })).exact_width(300.0).resizable(false).show_separator_line(false).show(ctx, |ui| {
+            common::label(ui, "Settings", theme::semibold(text::HEADLINE), color::WOOL);
+            ui.add_space(18.0);
+            for (i, (name, _, dot)) in SECTIONS.iter().enumerate() {
+                let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 50.0), Sense::click());
+                response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::RadioButton, true, self.settings_section == i, *name));
+                let hover = ui.ctx().animate_bool_with_time(response.id.with("h"), response.hovered(), 0.12);
+                if self.settings_section == i {
+                    ui.painter().rect_filled(rect, radius::M, color::NIGHT_2);
+                    ui.painter().rect_stroke(rect, radius::M, Stroke::new(1.0_f32, color::LINE), StrokeKind::Inside);
+                } else if hover > 0.0 {
+                    ui.painter().rect_filled(rect, radius::M, color::WHITE_08.gamma_multiply(hover));
+                }
+                ui.painter().circle_filled(pos2(rect.left() + 22.0, rect.center().y), 4.5, *dot);
+                ui.painter().text(pos2(rect.left() + 40.0, rect.center().y), egui::Align2::LEFT_CENTER, *name, theme::medium(16.0), color::WOOL);
+                theme::focus_ring(ui.painter(), rect, radius::M, &response);
+                if response.clicked() {
+                    self.settings_section = i;
+                }
+            }
+            ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
+                common::label(ui, concat!("Lamma ", env!("CARGO_PKG_VERSION"), ", private build"), theme::body(text::SMALL), color::TEXT_3);
+            });
+        });
+        let fade = self.fade_in();
+        egui::CentralPanel::default().frame(common::ground().inner_margin(egui::Margin { left: 28, right: 48, top: 36, bottom: 28 })).show(ctx, |ui| {
+            ui.multiply_opacity(fade);
+            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                let (name, about, _) = SECTIONS[self.settings_section];
+                ui.horizontal(|ui| {
+                    ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing.y = 4.0;
+                        common::label(ui, name, theme::semibold(text::HEADLINE), color::WOOL);
+                        common::label(ui, about, theme::body(16.0), color::TEXT_2);
+                    });
+                    ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
+                        if common::icon_button(ui, Icon::Close, "Close settings (Esc)").clicked() {
+                            self.page = Page::Main;
+                        }
+                    });
+                });
+                ui.add_space(18.0);
+                common::card().show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    match self.settings_section {
+                        0 => self.settings_together(ui),
+                        1 => self.settings_chat(ui),
+                        2 => self.settings_playback(ui),
+                        3 => self.settings_sharing(ui),
+                        4 => self.settings_look(ui),
+                        _ => self.settings_profile(ui),
+                    }
+                });
+                if self.settings_section == 0 {
+                    ui.add_space(10.0);
+                    let note = if self.in_room() { "These apply to everyone in the room. The newest change wins." } else { "These are used for rooms you start. In a room, they apply to everyone." };
+                    common::label(ui, note, theme::body(text::SMALL), color::TEXT_3);
+                }
+            });
+        });
+    }
+
+    fn settings_together(&mut self, ui: &mut Ui) {
+        common::setting_row(ui, "Drift tolerance", "How far apart screens may get before the room shows a drift warning.", false, |ui| {
+            if let Some(i) = common::segmented(ui, &["1 s", "2 s", "3 s"], Some(usize::from(self.room.margin.clamp(1, 3)) - 1)) {
+                self.change_room(|r| r.margin = i as u8 + 1);
+            }
+        });
+        common::setting_row(ui, "Who can play, pause and seek", "Sync always works for everyone. Nothing jumps on its own.", false, |ui| self.controller_choice(ui));
+        common::setting_row(ui, "Countdown before start", "Played on every screen at once.", false, |ui| {
+            let options = [3u8, 5, 0];
+            if let Some(i) = common::segmented(ui, &["3 s", "5 s", "Off"], options.iter().position(|s| *s == self.room.countdown)) {
+                self.change_room(|r| r.countdown = options[i]);
+            }
+        });
+        common::setting_row(ui, "One character per person", "Off: characters may repeat, but never in the same colour.", true, |ui| {
+            if common::toggle(ui, self.room.one_character, "One character per person") {
+                let on = !self.room.one_character;
+                self.change_room(|r| r.one_character = on);
+            }
+        });
+    }
+
+    fn settings_chat(&mut self, ui: &mut Ui) {
+        common::setting_row(ui, "Save chat with the film", "For the whole room. On: opening the film again brings the chat back. Each person keeps their own copy.", false, |ui| {
+            if common::toggle(ui, self.room.save_chat, "Save chat with the film") {
+                let on = !self.room.save_chat;
+                self.change_room(|r| r.save_chat = on);
+            }
+        });
+        common::setting_row(ui, "Emojis", "Only for you. The six quick emojis in the chat and your reactions over the film: your character's faces, or Noto emoji. The other set stays one tap away in the chat.", false, |ui| {
+            if let Some(i) = common::segmented(ui, &["My character", "Noto emoji"], Some(usize::from(self.prefs.emoji_noto))) {
+                self.prefs.emoji_noto = i == 1;
+                self.save_prefs();
+            }
+        });
+        common::setting_row(ui, "Messages over the film", "Only for you. How long a line stays while the chat panel is closed.", false, |ui| {
+            let options = [0u64, 4, 6, 10];
+            if let Some(i) = common::segmented(ui, &["Off", "4 s", "6 s", "10 s"], options.iter().position(|s| *s == self.prefs.overlay_seconds)) {
+                self.prefs.overlay_seconds = options[i];
+                self.save_prefs();
+            }
+        });
+        common::setting_row(ui, "Chat panel", "Only for you. Beside: the film makes room for it. Over: a glass panel floats on the film.", true, |ui| {
+            if let Some(i) = common::segmented(ui, &["Beside the film", "Over the film"], Some(usize::from(self.prefs.chat_over_film))) {
+                self.prefs.chat_over_film = i == 1;
+                self.save_prefs();
+            }
+        });
+    }
+
+    fn settings_playback(&mut self, ui: &mut Ui) {
+        common::setting_row(ui, "Keyboard shortcuts", "Space, arrows, and one key for each control. Press ? any time.", false, |ui| {
+            if common::button(ui, "Show the list", None, Look::Plain, true).clicked() {
+                self.show_keys = true;
+            }
+        });
+        common::setting_row(ui, "File details over the film", "Codec, colours and decoding, for when a picture looks wrong (I).", true, |ui| {
+            if common::toggle(ui, self.show_info, "File details over the film") {
+                self.show_info = !self.show_info;
+            }
+        });
+    }
+
+    fn settings_sharing(&mut self, ui: &mut Ui) {
+        common::setting_row(ui, "Friends can fetch the film from me", "Only people in your room, and only the film you have open, in its original quality.", false, |ui| {
+            if common::toggle(ui, self.prefs.share_file, "Friends can fetch the film from me") {
+                self.prefs.share_file = !self.prefs.share_file;
+                self.net.share.set_allowed(self.prefs.share_file);
+                self.save_prefs();
+                self.send_presence();
+            }
+        });
+        let folder = dirs::video_dir().map(|d| d.join("Lamma").display().to_string()).unwrap_or_else(|| "Lamma's data folder".into());
+        common::setting_row(ui, "Films you fetch are saved in", &folder, true, |_| {});
+    }
+
+    fn settings_look(&mut self, ui: &mut Ui) {
+        common::setting_row(ui, "Size", "Makes everything, text included, smaller or larger.", false, |ui| {
+            let sizes = [0.9_f32, 1.0, 1.15, 1.3];
+            let chosen = sizes.iter().position(|s| (*s - self.prefs.ui_scale).abs() < 0.03);
+            if let Some(i) = common::segmented(ui, &["Small", "Normal", "Large", "Larger"], chosen) {
+                self.prefs.ui_scale = sizes[i];
+                ui.ctx().set_zoom_factor(sizes[i]);
+                self.save_prefs();
+            }
+        });
+        common::setting_row(ui, "Reduce motion", "No sliding, rising or morphing; only short fades. System follows your computer's setting.", true, |ui| {
+            let chosen = match self.prefs.reduce_motion {
+                None => 0,
+                Some(true) => 1,
+                Some(false) => 2,
+            };
+            if let Some(i) = common::segmented(ui, &["System", "On", "Off"], Some(chosen)) {
+                self.prefs.reduce_motion = [None, Some(true), Some(false)][i];
+                self.motion = crate::ld::motion::Motion::detect().with_override(self.prefs.reduce_motion);
+                self.save_prefs();
+            }
+        });
+    }
+
+    fn settings_profile(&mut self, ui: &mut Ui) {
+        let me = self.my_identity();
+        common::setting_row(ui, "Display name", "What friends see next to your character.", false, |ui| {
+            self.name_field(ui, 220.0);
+        });
+        common::setting_row(ui, "Your character", &me.describe(), false, |ui| {
+            if common::button(ui, "Change", None, Look::Plain, true).clicked() {
+                self.page = Page::Identity;
+            }
+            let (face, _) = ui.allocate_exact_size(Vec2::splat(44.0), Sense::hover());
+            let mut avatars = std::mem::take(&mut self.avatars);
+            avatars.paint_identity(ui.painter(), face, &me);
+            self.avatars = avatars;
+        });
+        common::setting_row(ui, "Watch history", "Kept only on this computer, with any saved chat. Friends never see it.", false, |ui| {
+            if self.confirm_clear {
+                if common::button(ui, "Cancel", None, Look::Plain, true).clicked() {
+                    self.confirm_clear = false;
+                }
+                if common::button(ui, "Yes, erase all", None, Look::Danger, true).clicked() {
+                    self.history.movies.clear();
+                    self.history_posters.clear();
+                    self.chat_counts.clear();
+                    self.confirm_clear = false;
+                    if let Some(folder) = &self.data_folder {
+                        let _ = self.history.save(folder);
+                        let _ = std::fs::remove_dir_all(folder.join("posters"));
+                        settings::delete_all_chats(folder);
+                    }
+                    self.toasts.success("Watch history erased");
+                }
+            } else if common::button(ui, "Erase all", None, Look::Danger, !self.history.movies.is_empty()).clicked() {
+                self.confirm_clear = true;
+            }
+        });
+        ui.add_space(4.0);
+        self.art.tmdb_credit(ui);
+        ui.add_space(14.0);
+        let line = ui.available_rect_before_wrap();
+        ui.painter().hline(line.x_range(), line.top(), Stroke::new(1.0_f32, color::LINE));
+        ui.add_space(12.0);
+        common::setting_row(ui, "Emoji", "Noto Emoji 3D by Google, under its open licence (see assets/emoji/NOTICE.txt). Fonts: IBM Plex, SIL Open Font License.", true, |_| {});
+    }
+
+    /// The display name box; saved and sent to the room when you leave it.
+    fn name_field(&mut self, ui: &mut Ui, width: f32) {
+        let field = ui.add(egui::TextEdit::singleline(&mut self.name).font(theme::body(text::BODY)).margin(vec2(14.0, 12.0)).desired_width(width).char_limit(24));
+        if field.lost_focus() {
+            if self.name.trim().is_empty() {
+                self.name = if self.prefs.name.is_empty() { "Me".to_string() } else { self.prefs.name.clone() };
+            }
+            self.prefs.name = self.name.clone();
+            self.save_prefs();
+            if self.in_room() {
+                self.send_presence();
+            }
+        }
+    }
+
+    pub(crate) fn identity_screen(&mut self, ctx: &egui::Context) {
+        // The canvas's doodles under the page: TVs, popcorn, tickets, stars, hearts, llamas.
+        let painter = ctx.layer_painter(egui::LayerId::background());
+        painter.rect_filled(ctx.screen_rect(), 0.0, color::NIGHT);
+        let fade = self.fade_in();
+        self.art.doodles(&painter, ctx.screen_rect(), fade);
+        egui::CentralPanel::default().frame(egui::Frame::new()).show(ctx, |ui| {
+            ui.multiply_opacity(fade);
+            common::page(ui, 1280.0, |ui| self.identity(ui));
+        });
+    }
+
+    fn identity(&mut self, ui: &mut Ui) {
+        let mut avatars = std::mem::take(&mut self.avatars);
+        let wish = self.prefs.identity;
+        let shown = self.my_identity();
+        let mut pick = wish;
+        let mine = self.my_key();
+        // Who else holds which character, for the picker.
+        let holders: Vec<(Character, Badge, String, crate::Identity)> = self.members.iter().filter(|(id, m)| m.fresh() && **id != mine).map(|(id, m)| (self.identity_of(id).character, self.identity_of(id).badge, m.name.clone(), self.identity_of(id))).collect();
+        let strict = self.room.one_character;
+
+        if common::button(ui, "Back", Some(Icon::Leave), Look::Plain, true).clicked() {
+            self.page = Page::Main;
+        }
+        ui.add_space(18.0);
+        let total = ui.available_width();
+        let left = (total * 0.52).max(560.0).min(total);
+        ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = 24.0;
+            ui.allocate_ui_with_layout(vec2(left, 10.0), Layout::top_down(Align::Min), |ui| {
+                common::card().show(ui, |ui| {
+                    ui.set_width(left - 50.0);
+                    common::label(ui, "Your identity", theme::semibold(text::HEADLINE), color::WOOL);
+                    common::label(ui, "Character, colour and face together. In a room, nobody else can wear the same one.", theme::body(text::BODY), color::TEXT_2);
+                    ui.add_space(14.0);
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 24.0;
+                        let (big, _) = ui.allocate_exact_size(Vec2::splat(140.0), Sense::hover());
+                        avatars.paint_identity(ui.painter(), big, &shown);
+                        ui.vertical(|ui| {
+                            ui.spacing_mut().item_spacing.y = 8.0;
+                            common::label(ui, "Display name", theme::medium(text::SMALL), color::TEXT_2);
+                            self.name_field(ui, (ui.available_width() - 30.0).max(160.0));
+                            common::label(ui, shown.describe(), theme::body(text::BODY), color::TEXT_2);
+                            let (words, tint) = if shown != wish {
+                                let taker = holders.iter().find(|h| h.0 == wish.character).map_or("someone".to_string(), |h| h.2.clone());
+                                (format!("{} is {taker}'s here, so the room shows you as {}.", wish.character.label(), shown.character.label()), color::WARN)
+                            } else if self.in_room() {
+                                (format!("Only you are {} · {} · {} here.", shown.character.label(), shown.badge.label(), shown.face.label()), color::TEAL)
+                            } else {
+                                ("Friends see this in every room you join.".to_string(), color::TEAL)
+                            };
+                            egui::Frame::new().fill(tint.gamma_multiply(0.14)).corner_radius(radius::S).inner_margin(egui::Margin::symmetric(12, 9)).show(ui, |ui| {
+                                ui.set_width((ui.available_width() - 24.0).max(140.0));
+                                ui.add(egui::Label::new(egui::RichText::new(words).font(theme::medium(text::SMALL)).color(color::WOOL)).wrap());
+                            });
+                        });
+                    });
+
+                    ui.add_space(18.0);
+                    ui.horizontal(|ui| {
+                        common::label(ui, "Character", theme::medium(16.0), color::WOOL);
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| common::label(ui, "Taken characters show who has them", theme::body(text::SMALL), color::TEXT_3));
+                    });
+                    ui.add_space(4.0);
+                    let cell = ((ui.available_width() - 9.0 * 6.0) / 10.0).clamp(40.0, 60.0);
+                    for row in Character::ALL.chunks(10) {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 6.0;
+                            for character in row {
+                                let holder = holders.iter().find(|h| h.0 == *character);
+                                let blocked = strict && holder.is_some();
+                                let (rect, response) = ui.allocate_exact_size(Vec2::splat(cell), if blocked { Sense::hover() } else { Sense::click() });
+                                response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::RadioButton, !blocked, wish.character == *character, character.label()));
+                                let on = wish.character == *character;
+                                let hover = ui.ctx().animate_bool_with_time(response.id.with("h"), response.hovered() && !blocked, 0.12);
+                                ui.painter().rect_filled(rect, radius::M, if on { color::SMOKE_2 } else { color::SMOKE });
+                                ui.painter().rect_filled(rect, radius::M, color::WHITE_08.gamma_multiply(hover));
+                                if on {
+                                    ui.painter().rect_stroke(rect, radius::M, Stroke::new(2.0_f32, color::WOOL), StrokeKind::Inside);
+                                }
+                                avatars.paint(ui.painter(), rect.shrink(6.0), *character, Face::Happy, None, Source::Drawn, Color32::WHITE.gamma_multiply(if blocked { 0.3 } else { 1.0 }));
+                                if let Some(h) = holder {
+                                    avatars.paint_identity(ui.painter(), Rect::from_min_size(rect.right_bottom() - Vec2::splat(22.0), Vec2::splat(20.0)), &h.3);
+                                }
+                                theme::focus_ring(ui.painter(), rect, radius::M, &response);
+                                let tip = match holder {
+                                    Some(h) => format!("{} · {} has it", character.label(), h.2),
+                                    None => character.label().to_string(),
+                                };
+                                if response.on_hover_text(tip).clicked() {
+                                    pick.character = *character;
+                                }
+                            }
+                        });
+                    }
+
+                    ui.add_space(14.0);
+                    common::label(ui, "Colour", theme::medium(16.0), color::WOOL);
+                    ui.add_space(4.0);
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 14.0;
+                        for badge in Badge::ALL {
+                            let (rect, response) = ui.allocate_exact_size(Vec2::splat(48.0), Sense::click());
+                            response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::RadioButton, true, wish.badge == *badge, badge.label()));
+                            let c = rect.center();
+                            ui.painter().circle_filled(c, 21.0, badge.color());
+                            ui.painter().circle_filled(c - vec2(6.0, 7.0), 7.0, Color32::from_white_alpha(70));
+                            if wish.badge == *badge {
+                                ui.painter().circle_stroke(c, 23.0, Stroke::new(2.5_f32, color::WOOL));
+                            }
+                            if response.has_focus() {
+                                ui.painter().circle_stroke(c, 26.0, Stroke::new(2.0_f32, color::AMBER));
+                            }
+                            if response.on_hover_text(badge.label()).clicked() {
+                                pick.badge = *badge;
+                            }
+                        }
+                    });
+
+                    ui.add_space(14.0);
+                    common::label(ui, "Profile face", theme::medium(16.0), color::WOOL);
+                    ui.add_space(4.0);
+                    let faces: Vec<Face> = Face::ALL.iter().copied().filter(|f| *f != Face::Blank).collect();
+                    let cell = ((ui.available_width() - (faces.len() as f32 - 1.0) * 8.0) / faces.len() as f32).clamp(58.0, 84.0);
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        for face in &faces {
+                            let (rect, response) = ui.allocate_exact_size(vec2(cell, 82.0), Sense::click());
+                            response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::RadioButton, true, wish.face == *face, face.label()));
+                            let hover = ui.ctx().animate_bool_with_time(response.id.with("h"), response.hovered(), 0.12);
+                            ui.painter().rect_filled(rect, radius::M, color::SMOKE);
+                            ui.painter().rect_filled(rect, radius::M, color::WHITE_08.gamma_multiply(hover));
+                            if wish.face == *face {
+                                ui.painter().rect_stroke(rect, radius::M, Stroke::new(2.0_f32, color::AMBER), StrokeKind::Inside);
+                            }
+                            avatars.paint(ui.painter(), Rect::from_center_size(rect.center() - vec2(0.0, 10.0), Vec2::splat(44.0)), wish.character, *face, None, Source::Auto, Color32::WHITE);
+                            ui.painter().text(pos2(rect.center().x, rect.bottom() - 14.0), egui::Align2::CENTER_CENTER, face.label(), theme::body(text::CAPTION), color::TEXT_2);
+                            theme::focus_ring(ui.painter(), rect, radius::M, &response);
+                            if response.clicked() {
+                                pick.face = *face;
+                            }
+                        }
+                    });
+
+                    ui.add_space(16.0);
+                    let line = ui.available_rect_before_wrap();
+                    ui.painter().hline(line.x_range(), line.top(), Stroke::new(1.0_f32, color::LINE));
+                    ui.add_space(12.0);
+                    common::setting_row(ui, "One character per person", "A rule for the whole room. Off: only the full set must differ.", true, |ui| {
+                        if common::toggle(ui, strict, "One character per person") {
+                            self.change_room(|r| r.one_character = !strict);
+                        }
+                    });
+                });
+            });
+
+            ui.vertical(|ui| {
+                common::card().show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    common::label(ui, if self.in_room() { "In this room" } else { "In your next room" }, theme::medium(16.0), color::WOOL);
+                    ui.add_space(6.0);
+                    let mut person = |ui: &mut Ui, who: &crate::Identity, name: &str, tag: &str, tint: Color32| {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 14.0;
+                            let (face, _) = ui.allocate_exact_size(Vec2::splat(48.0), Sense::hover());
+                            avatars.paint_identity(ui.painter(), face, who);
+                            ui.vertical(|ui| {
+                                ui.spacing_mut().item_spacing.y = 2.0;
+                                ui.add_space(4.0);
+                                common::label(ui, name, theme::medium(17.0), color::WOOL);
+                                common::label(ui, format!("{} · {} · {}", who.character.label(), who.badge.label(), who.face.label()), theme::mono(text::SMALL), color::TEXT_2);
+                            });
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                let words = ui.painter().layout_no_wrap(tag.to_owned(), theme::medium(text::SMALL), color::WOOL);
+                                let (pill, _) = ui.allocate_exact_size(words.size() + vec2(22.0, 10.0), Sense::hover());
+                                ui.painter().rect_filled(pill, radius::XS, tint);
+                                ui.painter().galley(pill.center() - words.size() / 2.0, words, color::WOOL);
+                            });
+                        });
+                        ui.add_space(6.0);
+                    };
+                    let my_name = self.name.clone();
+                    person(ui, &shown, &my_name, "You", color::TEAL.gamma_multiply(0.25));
+                    for (_, _, name, identity) in &holders {
+                        person(ui, identity, name, "Taken", color::SMOKE_2);
+                    }
+                });
+                ui.add_space(16.0);
+                common::card().show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.horizontal(|ui| {
+                        common::label(ui, "Your reactions", theme::medium(16.0), color::WOOL);
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| common::label(ui, "Only in the reaction tray", theme::body(text::SMALL), color::TEXT_2));
+                    });
+                    ui.add_space(6.0);
+                    let cell = ((ui.available_width() - 3.0 * 10.0) / 4.0).max(70.0);
+                    for row in Reaction::ALL.chunks(4) {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 10.0;
+                            for reaction in row {
+                                let (rect, _) = ui.allocate_exact_size(vec2(cell, 96.0), Sense::hover());
+                                ui.painter().rect_filled(rect, radius::M, color::SMOKE);
+                                avatars.paint(ui.painter(), Rect::from_center_size(rect.center() - vec2(0.0, 12.0), Vec2::splat(54.0)), wish.character, *reaction, None, Source::Art, Color32::WHITE);
+                                ui.painter().text(pos2(rect.center().x, rect.bottom() - 14.0), egui::Align2::CENTER_CENTER, reaction.label(), theme::medium(text::SMALL), color::WOOL);
+                            }
+                        });
+                        ui.add_space(2.0);
+                    }
+                    ui.add_space(4.0);
+                    ui.add(egui::Label::new(egui::RichText::new("Profile faces are for your picture and seat. Reactions are a separate set of twelve, only for reacting to the film.").font(theme::body(text::SMALL)).color(color::TEXT_2)).wrap());
+                });
+            });
+        });
+        self.avatars = avatars;
+        self.set_identity(pick);
+        let _ = icons::paint;
+    }
+}

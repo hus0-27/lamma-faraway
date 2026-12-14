@@ -1,0 +1,16 @@
+[package]
+name = "lamma_design"
+version = "0.1.0"
+edition = "2024"
+description = "Lamma Faraway design system for the egui player: tokens, theme, glass, avatars, identity, motion, keys, toasts."
+license = "MIT"
+
+[dependencies]
+egui = { version = "0.31", default-features = false }
+egui_glow = { version = "0.31", default-features = false }
+glow = "0.16"
+image = { version = "0.25", default-features = false, features = ["png", "webp"] }
+serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+eframe = { version = "0.31", default-features = false, features = ["glow", "default_fonts", "x11"] }

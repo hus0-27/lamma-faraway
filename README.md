@@ -1,0 +1,159 @@
+# Lamma Faraway
+
+Watch movies together from far away. Native Rust app with mpv's playback
+engine built in, and rooms that connect friends directly (no server of ours).
+
+## What works now
+
+The look and behaviour follow the design system in `design/` (see
+`design/DESIGN.md` for the rules and `design/HANDOFF.md` for how each piece
+plugs in).
+
+- Home: start a room (drop a film or browse), join a room with a code, and
+  the private watch history with Resume. Your name and character open the
+  identity page.
+- Identity: a character, a colour and a profile face. In a room nobody
+  shares a character (the room setting "One character per person"); the
+  earliest pick keeps it and a later one is moved to the nearest free
+  character, the same way on every computer.
+- Lobby: a large poster, title and facts about the file, your copy of the
+  film, the room's settings, a seat for each person, and the ready button.
+  Behind it, the film's own still from TMDB drifts slowly; without one, the
+  canvas's sunset moves in layers. The chat opens here too, before the film.
+  Friends slide into their seats as they arrive; copying the invite shows a
+  green "Copied".
+  Everyone ready starts a countdown (3 s, 5 s or off) and the film starts
+  on every screen together. Someone who arrives later presses "Join the
+  film".
+- Player: the film fills the window. A glass room pill (the title opens
+  the room menu, including Back to the lobby; each face shows whose it is;
+  ping, drift, then Sync) and a glass dock (seek rail, play, 10 s steps,
+  sound, volume, subtitles and sound tracks, reactions, a chat box, chat,
+  full screen) float over it and fade after 2.5 s without moving the mouse.
+  Friends ride the seek rail where they are in the film. The film keeps one
+  picture size while the chat slides in, so it does not stutter.
+- Sync: nothing speeds up, slows down or jumps on its own. The pill shows
+  the drift; outside the allowed drift a note stays on screen until Sync
+  fixes it. Sync pauses whoever is ahead until the others catch up.
+- Who pressed: when a friend plays, pauses, seeks or syncs, their face
+  sits on that button for 3 s and a note says what happened.
+- Chat: the panel sits beside the film (the film makes room) or floats
+  over it as glass; the button in its header switches. Lines show each
+  sender's name, yours included. The dock is placed in the
+  window, so opening the chat never moves the controls. While the panel is
+  closed, new lines show at the top right of the film for a few seconds; a
+  line sent while it was open never pops up later. Chat belongs to a film
+  and a room, and is saved with the film only when the room turns that on.
+- Emoji in chat: six quick emoji above the message box type into the
+  message, and the plus opens all of them (Mine, Recent, Faces, Hearts,
+  Hands, Film). Real emoji are drawn with the Noto Emoji 3D pictures, so
+  they look the same for everyone; "Mine" are your character's twelve
+  reactions, shown to everyone as your character. A line of one to three
+  emoji is shown large.
+- Reactions: twelve in a tray (R, keys 1 to 6 and Shift 1 to 6), rising
+  over the film for everyone at random spots. Settings chooses whether the
+  quick emoji and reactions are your character or Noto emoji.
+- Moments: hold a reaction in the tray for a moment to pin it to that
+  second of the film. Everyone in the room keeps it with the film, and next
+  time it sits on the seek bar: hover to see who pinned it, click to jump
+  there. History counts them; removing a film from history removes them.
+- Keys while watching: Enter starts writing in the dock's chat box (Enter on
+  an empty box leaves it); Esc leaves the box and clears the screen until
+  the mouse moves.
+- Resume together: "With friends" on a film in History opens it at your
+  spot and starts a room; friends who join start there with you.
+- Rejoin: Home keeps your last room. Each profile keeps a lasting network
+  key (`network-key` in its data folder), so friends are found again by it;
+  whoever comes back first waits for the rest.
+- Subtitles: add a subtitle file and everyone in the room gets it; each
+  person picks their own track and sound track.
+- Fetch the film from friends: someone in the lobby without the file sees
+  "Fetch from <names>". The file comes straight from the friends who have
+  it whole, in the original quality, into `Movies/Lamma`. Once the
+  beginning has arrived you can be ready and watch while the rest comes
+  in; seeking ahead makes that part arrive first; an interrupted fetch
+  carries on. Only people in your room can fetch, only the film you have
+  open, and Settings has a switch for it.
+- Film details and poster from TMDB when `tmdb-key.txt` is present;
+  otherwise the title comes from the file name.
+- Settings: Watching together, Chat & reactions, Playback, Sharing the
+  film, Look & feel (reduce motion), Profile & history. Room settings are
+  shared and the newest change wins.
+- Keys: Space, arrows, M, S, C, R, 1 to 6, F, I, Esc, and ? for the list.
+
+Not yet: Windows build, a friends list (it would need a service that
+knows who is online), short invite codes.
+
+Film details come from TMDB. This product uses the TMDB API but is not
+endorsed or certified by TMDB. Fonts: IBM Plex, SIL Open Font License.
+Emoji: Noto Emoji 3D by Google (see `assets/emoji/NOTICE.txt`).
+
+## Run on macOS
+
+    brew install mpv rust
+    cargo run --release
+
+Options: `--profile NAME`, `--name NAME`, `--create`, `--join CODE`,
+`--sub SUBTITLE_FILE`, and a video file path.
+
+A profile keeps its own name, history and saved chat. Use one for the second
+window when trying a room on a single computer, so the two windows behave
+like two people.
+
+To try a room alone, open two windows:
+
+    cargo run --release -- --name Hussam
+    ./target/release/lamma --profile karim --name Karim      (in a second Terminal tab)
+
+Press ? in the app for the keyboard shortcuts.
+
+To see the design system by itself:
+
+    cd design && cargo run --release --example gallery
+
+## Installable apps
+
+macOS, on your own Mac (an app with its icon, plus a .dmg):
+
+    bash scripts/make-mac-app.sh --local     (uses Homebrew's mpv; this Mac only)
+    bash scripts/make-mac-app.sh             (packs mpv inside, to share; needs `brew install dylibbundler`)
+
+Windows and macOS installers are built by GitHub (`.github/workflows/build.yml`)
+on every push; they appear under Actions, in the latest run, as Artifacts.
+Neither is signed by a paid developer certificate, so each system warns once
+on first open.
+
+A TMDB key for an installed app goes in Lamma's data folder as `tmdb-key.txt`
+(macOS: `~/Library/Application Support/Lamma Faraway`, Windows:
+`%APPDATA%\Lamma Faraway`). It is never put inside the apps.
+
+## Tests
+
+    cargo test --release
+
+Runs two room members on one machine and checks chat, reactions and ping.
+Also fetches a file between two apps and checks the copy is identical.
+
+## Layout
+
+- `design/`        the design system: tokens, glass, characters, icons, motion
+- `src/main.rs`    the app's state and what happens in a room
+- `src/ui_player.rs`   the film with the glass pill, dock, tray and chat
+- `src/ui_lobby.rs`    the lobby
+- `src/ui_home.rs`     home and watch history
+- `src/ui_settings.rs` settings and the identity page
+- `src/ui_common.rs`   buttons, toggles and other shared controls
+- `src/emoji.rs`       emoji and character stickers inside chat text
+- `src/art.rs`         lobby backdrop, identity doodles, TMDB mark
+- `assets/art/`        those pictures, from the design canvas (TMDB mark from
+                       TMDB's logos page, via Simple Icons)
+- `assets/emoji/`      the Noto Emoji 3D pictures, packed (see NOTICE.txt)
+- `src/player.rs`  mpv engine rendering into an OpenGL texture
+- `src/net.rs`     rooms over iroh (peer-to-peer) and gossip
+- `src/media.rs`   file fingerprint and title from the file name
+- `src/tmdb.rs`    movie details and poster from TMDB
+- `src/subs.rs`    subtitle files shared through the room
+- `src/history.rs` private watch history
+- `src/settings.rs` room settings, personal settings, saved chat
+- `src/sync.rs`     the Sync now rules
+- `src/fetch.rs`    fetching the movie file from friends in the room

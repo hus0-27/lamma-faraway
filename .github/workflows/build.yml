@@ -1,0 +1,67 @@
+# Builds the installable apps on real Windows and macOS machines.
+# Results: the "Actions" tab of the repository, in the latest run, under "Artifacts".
+name: Build apps
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: ilammy/msvc-dev-cmd@v1
+      - name: Get libmpv (the build mpv.io points to for Windows)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download --repo shinchiro/mpv-winbuild-cmake --pattern "mpv-dev-x86_64-2*.7z" --dir mpv-dl
+          7z x (Get-ChildItem mpv-dl\*.7z)[0].FullName -ompv
+          cd mpv
+          lib /def:mpv.def /name:libmpv-2.dll /out:mpv.lib /machine:x64
+          "MPV_DIR=$PWD" >> $env:GITHUB_ENV
+          "$PWD" >> $env:GITHUB_PATH
+      - name: Build
+        run: cargo build --release
+      - name: Test
+        env:
+          LAMMA_NO_RELAY: "1"
+        run: cargo test --release
+      - name: Package
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force "dist\Lamma Faraway" | Out-Null
+          Copy-Item target\release\lamma.exe "dist\Lamma Faraway\Lamma Faraway.exe"
+          Copy-Item "$env:MPV_DIR\libmpv-2.dll" "dist\Lamma Faraway\"
+          Copy-Item packaging\windows-readme.txt "dist\Lamma Faraway\Read me first.txt"
+          Compress-Archive -Path "dist\Lamma Faraway" -DestinationPath dist\Lamma-Faraway-Windows.zip
+          iscc packaging\windows.iss
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Lamma-Faraway-Windows
+          path: |
+            dist/Lamma-Faraway-Setup.exe
+            dist/Lamma-Faraway-Windows.zip
+
+  mac:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Get mpv
+        run: brew install mpv dylibbundler
+      - name: Build the app and the .dmg
+        run: scripts/make-mac-app.sh
+      - name: Check it starts
+        run: |
+          otool -L "dist/Lamma Faraway.app/Contents/MacOS/lamma" | grep -i mpv
+          ! otool -L "dist/Lamma Faraway.app/Contents/MacOS/lamma" | grep -q /opt/homebrew
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Lamma-Faraway-Mac
+          path: dist/*.dmg

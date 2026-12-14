@@ -1,0 +1,391 @@
+//! The video engine: libmpv renders each frame into an OpenGL texture that
+//! the UI then draws like any other image. No separate player window.
+
+use eframe::egui;
+use eframe::glow::{self, HasContext as _};
+use libmpv2::Mpv;
+use libmpv2_sys as sys;
+use std::cell::Cell;
+use std::ffi::{CStr, c_char, c_int, c_void};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+type GlLoader<'a> = &'a dyn Fn(&CStr) -> *const c_void;
+
+thread_local! {
+    /// The window's OpenGL function loader, available only while mpv's render
+    /// context is being created (mpv resolves all GL functions at that point).
+    static GL_LOADER: Cell<Option<GlLoader<'static>>> = const { Cell::new(None) };
+}
+
+unsafe extern "C" fn get_proc_address(_: *mut c_void, name: *const c_char) -> *mut c_void {
+    let name = unsafe { CStr::from_ptr(name) };
+    GL_LOADER.with(|l| match l.get() {
+        Some(load) => load(name) as *mut c_void,
+        None => std::ptr::null_mut(),
+    })
+}
+
+unsafe extern "C" fn on_update(callback: *mut c_void) {
+    let callback = unsafe { &*(callback as *const Box<dyn Fn() + Send + Sync>) };
+    callback();
+}
+
+fn param<T>(type_: sys::mpv_render_param_type, data: *mut T) -> sys::mpv_render_param {
+    sys::mpv_render_param { type_, data: data as *mut c_void }
+}
+
+fn end() -> sys::mpv_render_param {
+    sys::mpv_render_param { type_: 0, data: std::ptr::null_mut() }
+}
+
+/// The movie being fetched from friends, if the player is reading one.
+static FETCHING: std::sync::Mutex<Option<Arc<crate::fetch::Download>>> = std::sync::Mutex::new(None);
+
+/// One open read of the fetched movie by mpv.
+struct Reader {
+    download: Arc<crate::fetch::Download>,
+    position: std::sync::atomic::AtomicU64,
+    cancel: AtomicBool,
+}
+
+// mpv reads a "lamma://" address through these functions instead of from a
+// plain file, so a read can wait for bytes that are still on their way.
+unsafe extern "C" fn stream_open(_: *mut c_void, _: *mut c_char, info: *mut sys::mpv_stream_cb_info) -> c_int {
+    let Some(download) = FETCHING.lock().unwrap().clone() else {
+        return sys::mpv_error_MPV_ERROR_LOADING_FAILED;
+    };
+    let reader = Box::new(Reader { download, position: 0.into(), cancel: AtomicBool::new(false) });
+    unsafe {
+        (*info).cookie = Box::into_raw(reader) as *mut c_void;
+        (*info).read_fn = Some(stream_read);
+        (*info).seek_fn = Some(stream_seek);
+        (*info).size_fn = Some(stream_size);
+        (*info).close_fn = Some(stream_close);
+        (*info).cancel_fn = Some(stream_cancel);
+    }
+    0
+}
+
+unsafe extern "C" fn stream_read(cookie: *mut c_void, buffer: *mut c_char, bytes: u64) -> i64 {
+    let reader = unsafe { &*(cookie as *const Reader) };
+    let buffer = unsafe { std::slice::from_raw_parts_mut(buffer as *mut u8, bytes as usize) };
+    let position = reader.position.load(Ordering::Acquire);
+    let read = reader.download.read_at(position, buffer, &reader.cancel);
+    if read > 0 {
+        reader.position.store(position + read as u64, Ordering::Release);
+    }
+    read
+}
+
+unsafe extern "C" fn stream_seek(cookie: *mut c_void, offset: i64) -> i64 {
+    let reader = unsafe { &*(cookie as *const Reader) };
+    reader.position.store(offset.max(0) as u64, Ordering::Release);
+    offset
+}
+
+unsafe extern "C" fn stream_size(cookie: *mut c_void) -> i64 {
+    unsafe { &*(cookie as *const Reader) }.download.size as i64
+}
+
+unsafe extern "C" fn stream_close(cookie: *mut c_void) {
+    drop(unsafe { Box::from_raw(cookie as *mut Reader) });
+}
+
+unsafe extern "C" fn stream_cancel(cookie: *mut c_void) {
+    let reader = unsafe { &*(cookie as *const Reader) };
+    reader.cancel.store(true, Ordering::Release);
+    reader.download.wake();
+}
+
+pub struct Player {
+    pub mpv: &'static Mpv,
+    /// mpv's render context. We talk to mpv's C API directly here: the Rust
+    /// wrapper's render call leaves the framebuffer's pixel format unset, which
+    /// made mpv guess a wrong colour depth and distort the picture.
+    render: *mut sys::mpv_render_context,
+    gl: Arc<glow::Context>,
+    fbo: glow::Framebuffer,
+    texture: glow::Texture,
+    pub texture_id: egui::TextureId,
+    size: [i32; 2],
+    frame_ready: Arc<AtomicBool>,
+}
+
+impl Player {
+    pub fn new(cc: &eframe::CreationContext<'_>, frame_tex: &mut dyn FnMut(glow::Texture) -> egui::TextureId) -> Result<Self, String> {
+        let gl = cc.gl.clone().ok_or("Lamma needs the OpenGL renderer")?;
+        let loader = cc.get_proc_address.ok_or("no OpenGL loader available")?;
+
+        let mpv = Mpv::with_initializer(|init| {
+            init.set_property("vo", "libmpv")?;
+            // Hardware decoding, with frames copied back to normal memory.
+            init.set_property("hwdec", "auto-copy-safe")?;
+            init.set_property("keep-open", "yes")?;
+            init.set_property("osc", "no")?;
+            init.set_property("input-default-bindings", "no")?;
+            init.set_property("video-timing-offset", "0")?;
+            // Extra mpv options for troubleshooting: LAMMA_MPV="name=value,name=value"
+            if let Ok(extra) = std::env::var("LAMMA_MPV") {
+                for (name, value) in extra.split(',').filter_map(|kv| kv.split_once('=')) {
+                    init.set_property(name.trim(), value.trim())?;
+                }
+            }
+            Ok(())
+        })
+        .map_err(|e| format!("could not start mpv: {e}"))?;
+        // The render context borrows mpv; both live for the whole app.
+        let mpv: &'static Mpv = Box::leak(Box::new(mpv));
+        unsafe { sys::mpv_stream_cb_add_ro(mpv.ctx.as_ptr(), c"lamma".as_ptr(), std::ptr::null_mut(), Some(stream_open)) };
+
+        // SAFETY: the loader reference is only used inside create_render_context
+        // below and cleared right after, while `cc` is still alive.
+        let loader: GlLoader<'static> = unsafe { std::mem::transmute(loader) };
+        GL_LOADER.with(|l| l.set(Some(loader)));
+        let mut init = sys::mpv_opengl_init_params {
+            get_proc_address: Some(get_proc_address),
+            get_proc_address_ctx: std::ptr::null_mut(),
+        };
+        let mut params = [
+            param(sys::mpv_render_param_type_MPV_RENDER_PARAM_API_TYPE, sys::MPV_RENDER_API_TYPE_OPENGL.as_ptr() as *mut u8),
+            param(sys::mpv_render_param_type_MPV_RENDER_PARAM_OPENGL_INIT_PARAMS, &mut init),
+            end(),
+        ];
+        let mut render = std::ptr::null_mut();
+        let status = unsafe { sys::mpv_render_context_create(&mut render, mpv.ctx.as_ptr(), params.as_mut_ptr()) };
+        GL_LOADER.with(|l| l.set(None));
+        if status < 0 || render.is_null() {
+            return Err(format!("could not attach mpv to the window (mpv error {status})"));
+        }
+
+        let frame_ready = Arc::new(AtomicBool::new(true));
+        let flag = frame_ready.clone();
+        let ctx = cc.egui_ctx.clone();
+        let callback: Box<dyn Fn() + Send + Sync> = Box::new(move || {
+            flag.store(true, Ordering::Release);
+            ctx.request_repaint();
+        });
+        // Lives as long as the app, like the render context itself.
+        let callback = Box::into_raw(Box::new(callback));
+        unsafe { sys::mpv_render_context_set_update_callback(render, Some(on_update), callback as *mut c_void) };
+
+        let (fbo, texture) = unsafe {
+            let texture = gl.create_texture()?;
+            gl.bind_texture(glow::TEXTURE_2D, Some(texture));
+            for (k, v) in [
+                (glow::TEXTURE_MIN_FILTER, glow::LINEAR),
+                (glow::TEXTURE_MAG_FILTER, glow::LINEAR),
+                (glow::TEXTURE_WRAP_S, glow::CLAMP_TO_EDGE),
+                (glow::TEXTURE_WRAP_T, glow::CLAMP_TO_EDGE),
+            ] {
+                gl.tex_parameter_i32(glow::TEXTURE_2D, k, v as i32);
+            }
+            let fbo = gl.create_framebuffer()?;
+            (fbo, texture)
+        };
+        let texture_id = frame_tex(texture);
+
+        let mut player = Self { mpv, render, gl, fbo, texture, texture_id, size: [0, 0], frame_ready };
+        player.resize([16, 16]);
+        Ok(player)
+    }
+
+    fn resize(&mut self, size: [i32; 2]) {
+        let gl = &self.gl;
+        unsafe {
+            gl.bind_texture(glow::TEXTURE_2D, Some(self.texture));
+            gl.tex_image_2d(
+                glow::TEXTURE_2D,
+                0,
+                // sRGB-tagged, because the UI's shader assumes its textures are:
+                // with a plain RGBA8 texture it brightened the picture a second
+                // time (grey-purple blacks, washed-out colours).
+                glow::SRGB8_ALPHA8 as i32,
+                size[0],
+                size[1],
+                0,
+                glow::RGBA,
+                glow::UNSIGNED_BYTE,
+                glow::PixelUnpackData::Slice(None),
+            );
+            gl.bind_framebuffer(glow::FRAMEBUFFER, Some(self.fbo));
+            gl.framebuffer_texture_2d(glow::FRAMEBUFFER, glow::COLOR_ATTACHMENT0, glow::TEXTURE_2D, Some(self.texture), 0);
+            gl.bind_framebuffer(glow::FRAMEBUFFER, None);
+        }
+        self.size = size;
+    }
+
+    /// Draw the current video frame into our texture, at `size` physical pixels.
+    /// Call once per UI frame, before the UI is painted.
+    pub fn render(&mut self, size: [i32; 2]) {
+        let size = [size[0].max(16), size[1].max(16)];
+        let resized = size != self.size;
+        if resized {
+            self.resize(size);
+        }
+        let mut new_frame = false;
+        if self.frame_ready.swap(false, Ordering::AcqRel) {
+            let flags = unsafe { sys::mpv_render_context_update(self.render) };
+            new_frame = flags & sys::mpv_render_update_flag_MPV_RENDER_UPDATE_FRAME as u64 != 0;
+        }
+        if !(new_frame || resized) {
+            return;
+        }
+        // mpv expects a clean OpenGL state; the UI sets its own again before
+        // it paints.
+        unsafe {
+            let gl = &self.gl;
+            gl.disable(glow::BLEND);
+            gl.disable(glow::SCISSOR_TEST);
+            gl.disable(glow::DEPTH_TEST);
+            gl.disable(glow::STENCIL_TEST);
+            gl.disable(glow::CULL_FACE);
+            gl.disable(glow::FRAMEBUFFER_SRGB);
+            gl.color_mask(true, true, true, true);
+            gl.pixel_store_i32(glow::UNPACK_ALIGNMENT, 4);
+            gl.use_program(None);
+            gl.bind_vertex_array(None);
+            gl.bind_buffer(glow::ARRAY_BUFFER, None);
+        }
+        let mut target = sys::mpv_opengl_fbo {
+            fbo: self.fbo.0.get() as c_int,
+            w: size[0],
+            h: size[1],
+            internal_format: glow::RGBA8 as c_int,
+        };
+        // No flip: row 0 of the texture is the top of the picture, which is
+        // how the UI samples it.
+        let mut flip: c_int = 0;
+        let mut params = [
+            param(sys::mpv_render_param_type_MPV_RENDER_PARAM_OPENGL_FBO, &mut target),
+            param(sys::mpv_render_param_type_MPV_RENDER_PARAM_FLIP_Y, &mut flip),
+            end(),
+        ];
+        unsafe {
+            sys::mpv_render_context_render(self.render, params.as_mut_ptr());
+            self.gl.bind_framebuffer(glow::FRAMEBUFFER, None);
+        }
+    }
+
+    pub fn load(&self, path: &str, play: bool) {
+        *FETCHING.lock().unwrap() = None;
+        let _ = self.mpv.set_property("cache", "auto");
+        let _ = self.mpv.set_property("force-media-title", "");
+        let _ = self.mpv.set_property("pause", !play);
+        let _ = self.mpv.command("loadfile", &[path, "replace"]);
+    }
+
+    /// Play a movie that is still being fetched from friends. mpv buffers
+    /// ahead and waits by itself whenever playback catches up with what has
+    /// arrived.
+    pub fn load_fetching(&self, download: Arc<crate::fetch::Download>, play: bool) {
+        let _ = self.mpv.set_property("force-media-title", download.name.as_str());
+        *FETCHING.lock().unwrap() = Some(download);
+        let _ = self.mpv.set_property("cache", "yes");
+        let _ = self.mpv.set_property("pause", !play);
+        let _ = self.mpv.command("loadfile", &["lamma://movie", "replace"]);
+    }
+
+    /// True while playback is stopped waiting for more of the movie to arrive.
+    pub fn buffering(&self) -> bool {
+        self.get_bool("paused-for-cache")
+    }
+
+    pub fn get_f64(&self, name: &str) -> Option<f64> {
+        self.mpv.get_property::<f64>(name).ok()
+    }
+
+    pub fn get_bool(&self, name: &str) -> bool {
+        self.mpv.get_property::<bool>(name).unwrap_or(false)
+    }
+
+    /// The subtitle tracks of the open video: (id, label, selected).
+    pub fn sub_tracks(&self) -> Vec<(i64, String, bool)> {
+        let count = self.mpv.get_property::<i64>("track-list/count").unwrap_or(0);
+        let mut tracks = Vec::new();
+        for n in 0..count {
+            let field = |name: &str| self.get_string(&format!("track-list/{n}/{name}"));
+            if field("type").as_deref() != Some("sub") {
+                continue;
+            }
+            let Ok(id) = self.mpv.get_property::<i64>(&format!("track-list/{n}/id")) else { continue };
+            let label = match (field("title"), field("lang")) {
+                (Some(title), Some(lang)) => format!("{title} ({lang})"),
+                (Some(one), None) | (None, Some(one)) => one,
+                (None, None) => format!("Track {id}"),
+            };
+            let selected = self.mpv.get_property::<bool>(&format!("track-list/{n}/selected")).unwrap_or(false);
+            tracks.push((id, label, selected));
+        }
+        tracks
+    }
+
+    /// Add a subtitle file to the open video and switch to it.
+    pub fn add_subtitle(&self, path: &str, title: &str) -> bool {
+        self.mpv.command("sub-add", &[path, "select", title]).is_ok()
+    }
+
+    /// Show the subtitle track with this id, or none.
+    pub fn select_subtitle(&self, id: Option<i64>) {
+        let _ = match id {
+            Some(id) => self.mpv.set_property("sid", id),
+            None => self.mpv.set_property("sid", "no"),
+        };
+    }
+
+    /// The film's own texture, for the frosted glass to blur.
+    pub fn gl_texture(&self) -> glow::Texture {
+        self.texture
+    }
+
+    /// The size the film was last drawn at, in pixels.
+    pub fn size(&self) -> [i32; 2] {
+        self.size
+    }
+
+    /// The audio tracks of the open video: (id, label, selected).
+    pub fn audio_tracks(&self) -> Vec<(i64, String, bool)> {
+        let count = self.mpv.get_property::<i64>("track-list/count").unwrap_or(0);
+        let mut tracks = Vec::new();
+        for n in 0..count {
+            let field = |name: &str| self.get_string(&format!("track-list/{n}/{name}"));
+            if field("type").as_deref() != Some("audio") {
+                continue;
+            }
+            let Ok(id) = self.mpv.get_property::<i64>(&format!("track-list/{n}/id")) else { continue };
+            let channels = self.mpv.get_property::<i64>(&format!("track-list/{n}/demux-channel-count")).ok().map(|c| match c {
+                1 => "mono".to_string(),
+                2 => "stereo".to_string(),
+                6 => "5.1".to_string(),
+                8 => "7.1".to_string(),
+                c => format!("{c} ch"),
+            });
+            let name = field("title").or_else(|| field("lang")).unwrap_or_else(|| format!("Track {id}"));
+            let label = match channels {
+                Some(c) => format!("{name} · {c}"),
+                None => name,
+            };
+            let selected = self.mpv.get_property::<bool>(&format!("track-list/{n}/selected")).unwrap_or(false);
+            tracks.push((id, label, selected));
+        }
+        tracks
+    }
+
+    pub fn select_audio(&self, id: i64) {
+        let _ = self.mpv.set_property("aid", id);
+    }
+
+    /// Raise the subtitles (0 = where the file puts them, 100 = top) so
+    /// they clear the controls floating over the film.
+    pub fn set_sub_lift(&self, percent: i64) {
+        let _ = self.mpv.set_property("sub-pos", 100 - percent.clamp(0, 60));
+    }
+
+    pub fn get_string(&self, name: &str) -> Option<String> {
+        self.mpv.get_property::<String>(name).ok()
+    }
+
+    pub fn seek_to(&self, seconds: f64) {
+        let _ = self.mpv.command("seek", &[&seconds.to_string(), "absolute"]);
+    }
+}
