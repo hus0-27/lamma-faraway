@@ -46,10 +46,35 @@ pub fn read_key() -> Option<String> {
     if let Ok(exe) = std::env::current_exe() {
         folders.extend(exe.ancestors().skip(1).take(3).map(|p| p.to_path_buf()));
     }
-    folders.iter().find_map(|folder| {
-        let key = std::fs::read_to_string(folder.join("tmdb-key.txt")).ok()?.trim().to_string();
-        (!key.is_empty()).then_some(key)
-    })
+    // A key file someone puts in place wins; otherwise the one built into the app.
+    folders
+        .iter()
+        .find_map(|folder| {
+            let key = std::fs::read_to_string(folder.join("tmdb-key.txt")).ok()?.trim().to_string();
+            (!key.is_empty()).then_some(key)
+        })
+        .or_else(builtin_key)
+}
+
+/// The key put inside the app when it was built (see build.rs), if there was one.
+fn builtin_key() -> Option<String> {
+    const SCRAMBLE: [u8; 8] = [0x4c, 0x61, 0x6d, 0x6d, 0x61, 0x21, 0x7f, 0x13];
+    let hex = option_env!("LAMMA_TMDB_BUILTIN")?;
+    let bytes: Option<Vec<u8>> = (0..hex.len()).step_by(2).enumerate().map(|(i, at)| Some(u8::from_str_radix(hex.get(at..at + 2)?, 16).ok()? ^ SCRAMBLE[i % SCRAMBLE.len()])).collect();
+    String::from_utf8(bytes?).ok().filter(|k| !k.is_empty())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_scrambled_key_turns_back() {
+        const SCRAMBLE: [u8; 8] = [0x4c, 0x61, 0x6d, 0x6d, 0x61, 0x21, 0x7f, 0x13];
+        let key = "0123456789abcdef0123456789abcdef";
+        let hex: String = key.bytes().enumerate().map(|(i, b)| format!("{:02x}", b ^ SCRAMBLE[i % 8])).collect();
+        assert!(!hex.contains("0123"));
+        let back: Vec<u8> = (0..hex.len()).step_by(2).enumerate().map(|(i, at)| u8::from_str_radix(&hex[at..at + 2], 16).unwrap() ^ SCRAMBLE[i % 8]).collect();
+        assert_eq!(String::from_utf8(back).unwrap(), key);
+    }
 }
 
 fn agent() -> ureq::Agent {

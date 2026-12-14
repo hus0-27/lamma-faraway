@@ -33,6 +33,8 @@ jobs:
           "MPV_DIR=$PWD" >> $env:GITHUB_ENV
           "$PWD" >> $env:GITHUB_PATH
       - name: Build
+        env:
+          TMDB_KEY: ${{ secrets.TMDB_KEY }}
         run: cargo build --release
       - name: Test
         env:
@@ -64,6 +66,8 @@ jobs:
       - name: Get mpv
         run: brew install mpv dylibbundler
       - name: Build the app and the .dmg
+        env:
+          TMDB_KEY: ${{ secrets.TMDB_KEY }}
         run: scripts/make-mac-app.sh
       - name: Check it starts
         run: |

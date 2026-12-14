@@ -123,9 +123,10 @@ on every push; they appear on the repository's Releases page, under "Latest buil
 Neither is signed by a paid developer certificate, so each system warns once
 on first open.
 
-A TMDB key for an installed app goes in Lamma's data folder as `tmdb-key.txt`
-(macOS: `~/Library/Application Support/Lamma Faraway`, Windows:
-`%APPDATA%\Lamma Faraway`). It is never put inside the apps.
+The TMDB key is built into the apps: GitHub's builds take it from the
+repository secret `TMDB_KEY`, and builds on your own computer from
+`tmdb-key.txt` in the project folder. It never goes into the code on GitHub.
+A `tmdb-key.txt` in Lamma's data folder still wins over the built-in one.
 
 ## Tests
 
