@@ -4,7 +4,7 @@ The phone's own screens over the shared parts: rooms, syncing, history and the f
 come from `../core`, colours, characters and phone controls from `../design`.
 
     ./build.sh          # app/build/outputs/apk/debug/app-debug.apk
-    ./build.sh check    # the same, with a page under "You" that tries typing, films and rooms
+    ./build.sh check    # the same, with a page under "You" that tries typing and films
 
 `build.sh` lists what it needs and where it looks. The tests run on a computer:
 

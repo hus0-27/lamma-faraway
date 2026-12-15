@@ -48,6 +48,7 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
     private final Runnable frame = () -> surface.requestRender();
     /** Sits over a text box drawn by Rust while someone types in it. */
     private EditText box;
+    private Typeface letters;
     private int turn;
     /** Text being put in the box by us, not typed. */
     private boolean filling;
@@ -82,6 +83,19 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
         setContentView(root);
         if (Build.VERSION.SDK_INT >= 33) back = Native::back;
         Native.window = this;
+        // Not again when Android brings the app back by itself.
+        if (saved == null) invited(getIntent());
+    }
+
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        invited(intent);
+    }
+
+    /** A tapped invite link fills in the join sheet. */
+    private void invited(Intent intent) {
+        boolean again = (intent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0;
+        if (!again && Intent.ACTION_VIEW.equals(intent.getAction()) && intent.getData() != null) Native.invite(intent.getDataString());
     }
 
     @Override protected void onDestroy() {
@@ -154,12 +168,12 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
 
     // --- What Rust asks for (rust/src/app.rs, `Ask`) ---
 
-    void ask(int what, int turn, boolean on, String text, String hint, int x, int y, int width, int height) {
+    void ask(int what, int turn, int how, String text, String hint, int x, int y, int width, int height) {
         switch (what) {
-            case 1 -> startTyping(turn, text, hint, x, y, width, height);
+            case 1 -> startTyping(turn, how, text, hint, x, y, width, height);
             case 2 -> place(x, y, width, height);
             case 3 -> stopTyping();
-            case 4 -> holdBack(on);
+            case 4 -> holdBack(how != 0);
             case 5 -> pickFilm(text);
             case 6 -> paste();
             case 7 -> getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("Lamma", text));
@@ -175,8 +189,7 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
         b.setBackground(null);
         b.setPadding(0, 0, 0, 0);
         b.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
-        b.setTypeface(plex());
-        b.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16);
+        letters = plex();
         b.setTextColor(0xFFF2EBDD);
         b.setHintTextColor(0xFF9C96AB);
         b.setHighlightColor(0x46FFB547);
@@ -187,8 +200,6 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
             b.setTextCursorDrawable(cursor);
         }
         b.setSingleLine(true);
-        b.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES | InputType.TYPE_TEXT_FLAG_AUTO_CORRECT);
-        b.setImeOptions(EditorInfo.IME_ACTION_SEND | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
         b.setTextDirection(View.TEXT_DIRECTION_FIRST_STRONG);
         b.setTextAlignment(View.TEXT_ALIGNMENT_TEXT_START);
         b.addTextChangedListener(new TextWatcher() {
@@ -217,9 +228,22 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
         }
     }
 
-    private void startTyping(int turn, String text, String hint, int x, int y, int width, int height) {
+    /** What each kind of box offers: a message, a room's code, a name (rust/src/field.rs, `Writing`). */
+    private void dress(int how) {
+        boolean code = how == 1;
+        int words = how == 2 ? InputType.TYPE_TEXT_FLAG_CAP_WORDS : InputType.TYPE_TEXT_FLAG_CAP_SENTENCES | InputType.TYPE_TEXT_FLAG_AUTO_CORRECT;
+        box.setInputType(InputType.TYPE_CLASS_TEXT | (code ? InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS : words));
+        box.setImeOptions(EditorInfo.IME_FLAG_NO_EXTRACT_UI | (code ? EditorInfo.IME_ACTION_GO : how == 2 ? EditorInfo.IME_ACTION_DONE : EditorInfo.IME_ACTION_SEND));
+        File mono = new File(getFilesDir(), "fonts/IBMPlexMono-Medium.ttf");
+        box.setTypeface(code && mono.exists() ? Typeface.createFromFile(mono) : letters);
+        box.setTextSize(TypedValue.COMPLEX_UNIT_DIP, code ? 22 : 16);
+        box.setLetterSpacing(code ? 0.04f : 0);
+    }
+
+    private void startTyping(int turn, int how, String text, String hint, int x, int y, int width, int height) {
         this.turn = turn;
         filling = true;
+        dress(how);
         box.setText(text);
         box.setSelection(box.length());
         filling = false;
@@ -287,6 +311,6 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
 
     private void paste() {
         ClipData clip = getSystemService(ClipboardManager.class).getPrimaryClip();
-        if (clip != null && clip.getItemCount() > 0) Native.pasted(clip.getItemAt(0).coerceToText(this).toString());
+        Native.pasted(clip != null && clip.getItemCount() > 0 ? clip.getItemAt(0).coerceToText(this).toString() : "");
     }
 }

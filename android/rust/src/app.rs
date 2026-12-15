@@ -1,8 +1,10 @@
 //! Everything the phone app keeps between frames, and which screen shows.
 
-use crate::field::{Typed, Typing};
+use crate::field::{Typed, Typing, Writing};
 use crate::friends::Friends;
 use crate::home::{self, Home};
+use crate::join::Join;
+use crate::room::Leaving;
 use egui::{CentralPanel, Context, Frame as Ground, Rect, TextureHandle, Ui, pos2, vec2};
 use lamma_core::player::Player;
 use lamma_core::session::{Link, Session};
@@ -10,6 +12,7 @@ use lamma_design::avatar::AvatarKit;
 use lamma_design::logo::Logo;
 use lamma_design::mobile::insets::Insets;
 use lamma_design::mobile::navbar::{self, Tab};
+use lamma_design::mobile::sheet::Floor;
 use lamma_design::mobile::tokens::{EDGE, NAVBAR_H, text};
 use lamma_design::mobile::widgets;
 use lamma_design::motion::Motion;
@@ -21,7 +24,7 @@ use std::time::Duration;
 /// Something only Android can do.
 pub enum Ask {
     /// Open the keyboard, with Android's text box over `rect`.
-    Type { turn: i32, rect: Rect, text: String, hint: String },
+    Type { turn: i32, rect: Rect, text: String, hint: String, writing: Writing },
     MoveTyping { rect: Rect },
     StopTyping,
     /// Whether the back gesture closes something here, or leaves the app.
@@ -42,6 +45,8 @@ pub struct News {
     pub typed: Vec<Typed>,
     pub back: bool,
     pub pasted: Option<String>,
+    /// An invite link that was tapped somewhere on the phone.
+    pub invite: Option<String>,
     /// The open file of a film that was just picked.
     pub film: Option<i32>,
 }
@@ -58,6 +63,12 @@ pub struct App {
     /// Saved posters, by TMDB path; `None` when the file is missing or broken.
     pub posters: HashMap<String, Option<TextureHandle>>,
     pub typing: Typing,
+    pub join: Join,
+    pub leaving: Leaving,
+    /// The screen behind a sheet, blurred. A sheet about to open wants a new one, and waits
+    /// for the frame without it to be drawn first.
+    pub veil: Option<TextureHandle>,
+    pub veil_wanted: bool,
     pub asks: Vec<Ask>,
     holds_back: bool,
     keyboard_was_up: bool,
@@ -92,6 +103,10 @@ impl App {
             home: Home::default(),
             posters: HashMap::new(),
             typing: Typing::default(),
+            join: Join::default(),
+            leaving: Leaving::default(),
+            veil: None,
+            veil_wanted: false,
             asks: Vec::new(),
             holds_back: false,
             keyboard_was_up: false,
@@ -106,20 +121,21 @@ impl App {
         self.logo = Logo::default();
         self.home = Home::default();
         self.posters.clear();
+        self.veil = None;
         self.session.poster = None;
         self.session.backdrop = None;
-        if let Some(old) = std::mem::replace(&mut self.session.player, player.ok()) {
-            // The old player can't move to the new surface (that needs a change in the core),
-            // so at least it stops playing.
-            let _ = old.mpv.command("stop", &[]);
-            std::mem::forget(old);
-        }
+        self.session.player = player.ok();
     }
 
     pub fn frame(&mut self, ctx: &Context, news: News) {
         self.motion = Motion { reduced: news.reduced_motion }.with_override(self.session.prefs.reduce_motion);
         self.session.reduced_motion = self.motion.reduced;
         self.session.tick(ctx);
+        // The core only looks at connections while in a room, so a notice about someone we lost
+        // touch with would stay up after leaving. Looking once more takes it down.
+        if !self.session.in_room() && !self.session.troubled.is_empty() {
+            self.session.watch_connections();
+        }
         self.meet_friends();
 
         // Putting the keyboard away (its own back gesture) ends typing.
@@ -129,20 +145,28 @@ impl App {
         }
         self.keyboard_was_up = keyboard_up;
         self.typing.take_in(news.typed);
+        // A sheet opened during this frame shows in the next one, over a picture of this one.
+        let (join, leave) = (self.join.open, self.leaving.open);
         if news.back {
-            if self.typing.is_open() {
-                self.typing.close(&mut self.asks);
-            } else {
-                self.tab = Tab::Home;
-            }
+            self.back();
+        }
+        if let Some(link) = news.invite {
+            self.invited(&link);
+        }
+        if let Some(words) = news.pasted {
+            self.join.pasted(&words);
         }
         #[cfg(feature = "check")]
-        self.check.take_in(&mut self.session, news.pasted, news.film);
+        self.check.take_in(&mut self.session, news.film);
 
         let screen = ctx.screen_rect();
         let insets = news.insets;
         CentralPanel::default().frame(Ground::NONE.fill(color::NIGHT)).show(ctx, |ui| {
-            let page = Rect::from_min_max(insets.shrink(screen).min, pos2(screen.right() - insets.right, screen.bottom() - insets.bottom - NAVBAR_H));
+            let safe = insets.shrink(screen);
+            if self.session.in_room() {
+                return self.room_screen(ui, safe);
+            }
+            let page = Rect::from_min_max(safe.min, pos2(screen.right() - insets.right, screen.bottom() - insets.bottom - NAVBAR_H));
             match self.tab {
                 Tab::Home => self.home_tab(ui, page),
                 #[cfg(feature = "check")]
@@ -154,17 +178,42 @@ impl App {
                 self.tab = tab;
             }
         });
-        let toasts = pos2(screen.center().x, screen.bottom() - insets.bottom - NAVBAR_H - 12.0);
+        let floor = Floor { screen, top_inset: insets.top, bottom_inset: insets.bottom, keyboard: news.keyboard, behind: self.veil.as_ref().map(|v| v.id()) };
+        self.join_sheet(ctx, &floor, join);
+        self.leave_sheet(ctx, &floor, leave);
+        // Clear of the bottom bar, or of a sheet.
+        let toasts = if join || leave { insets.top + 84.0 } else { screen.bottom() - insets.bottom - NAVBAR_H - 12.0 };
+        let toasts = pos2(screen.center().x, toasts);
         self.session.toasts.show(ctx, toasts, Backdrop::None, &self.motion, &mut self.avatars);
 
-        let holds = self.typing.is_open() || self.tab != Tab::Home;
+        let holds = self.typing.is_open() || self.join.open || self.in_or_entering() || self.tab != Tab::Home;
         if holds != self.holds_back {
             self.holds_back = holds;
             self.asks.push(Ask::Back(holds));
         }
         // Friends' status keeps moving in a room; at rest the phone draws nothing at all.
-        if self.session.in_room() || matches!(self.session.link, Link::Connecting) {
+        if self.in_or_entering() {
             ctx.request_repaint_after(Duration::from_millis(500));
+        }
+    }
+
+    fn in_or_entering(&self) -> bool {
+        !matches!(self.session.link, Link::Solo)
+    }
+
+    /// The back gesture closes the top thing first. In a room it asks before leaving; with
+    /// nothing left to close Android never sends it here.
+    fn back(&mut self) {
+        if self.typing.is_open() {
+            self.typing.close(&mut self.asks);
+        } else if self.leaving.open {
+            self.leaving.open = false;
+        } else if self.session.in_room() {
+            self.ask_to_leave();
+        } else if self.in_or_entering() || self.join.open {
+            self.close_join();
+        } else {
+            self.tab = Tab::Home;
         }
     }
 
@@ -175,8 +224,13 @@ impl App {
             Some(Tapped::Me) => return self.tab = Tab::You,
             Some(Tapped::SeeAll) => return self.tab = Tab::History,
             Some(Tapped::Start) => "Starting a room comes with the lobby.",
-            Some(Tapped::Join) => "Joining is the next screen.",
-            Some(Tapped::Rejoin) => "Rejoining comes with the lobby.",
+            // One room at a time: let the one being found answer first.
+            Some(Tapped::Join | Tapped::Rejoin) if self.in_or_entering() => return,
+            Some(Tapped::Join) => {
+                self.open_join("");
+                return;
+            }
+            Some(Tapped::Rejoin) => return self.session.rejoin_room(),
             Some(Tapped::Resume) => "Resuming comes with the lobby.",
         };
         self.session.toasts.info(soon);

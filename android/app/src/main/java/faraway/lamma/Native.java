@@ -23,6 +23,7 @@ final class Native {
     static native void typed(int turn, String text, boolean done, boolean sent);
     static native void back();
     static native void pasted(String text);
+    static native void invite(String link);
     static native void film(int file);
 
     /** From Rust, on any thread: something changed, draw. */
@@ -32,8 +33,8 @@ final class Native {
     }
 
     /** From Rust, on the drawing thread: do something only Android can. */
-    static void ask(int what, int turn, boolean on, String text, String hint, int x, int y, int width, int height) {
+    static void ask(int what, int turn, int how, String text, String hint, int x, int y, int width, int height) {
         MainActivity w = window;
-        if (w != null) w.runOnUiThread(() -> w.ask(what, turn, on, text, hint, x, y, width, height));
+        if (w != null) w.runOnUiThread(() -> w.ask(what, turn, how, text, hint, x, y, width, height));
     }
 }

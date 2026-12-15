@@ -6,6 +6,7 @@ use egui::epaint::RectShape;
 use egui::text::{LayoutJob, TextFormat, TextWrapping};
 use egui::{Align, Color32, ColorImage, FontId, Galley, Painter, Pos2, Rect, ScrollArea, Sense, Stroke, StrokeKind, TextureHandle, Ui, UiBuilder, Vec2, WidgetInfo, WidgetType, pos2, vec2};
 use lamma_core::history::{self, History};
+use lamma_core::session::Link;
 use lamma_design::icons::{self, Icon};
 use lamma_design::mobile::scene::{Scene, Scenes};
 use lamma_design::mobile::shelf::Shelf;
@@ -213,7 +214,7 @@ impl App {
             } else {
                 widgets::faces(&p, &mut self.avatars, pos2(row.left() + 15.0, row.center().y - 14.0), 28.0, &faces, None).right() + 12.0
             };
-            let action = p.layout_no_wrap("Rejoin".into(), theme::semibold(text::SMALL), color::AMBER);
+            let action = p.layout_no_wrap(if matches!(self.session.link, Link::Connecting) { "Joining…" } else { "Rejoin" }.into(), theme::semibold(text::SMALL), color::AMBER);
             let room = row.right() - 15.0 - action.size().x;
             p.galley(pos2(room, row.center().y - action.size().y / 2.0), action, color::AMBER);
             let when = friends::day(last.at, chrono::Local::now());

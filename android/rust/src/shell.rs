@@ -7,6 +7,7 @@ use crate::app::{App, Ask, News};
 use crate::field::Typed;
 use egui::{Context, Event, Modifiers, PointerButton, Pos2, RawInput, Rect, TouchDeviceId, TouchId, TouchPhase, ViewportId, pos2, vec2};
 use glow::HasContext as _;
+use crate::veil;
 use jni::objects::{GlobalRef, JClass, JObject, JString, JValue};
 use jni::sys::{jboolean, jfloat, jint};
 use jni::{JNIEnv, JavaVM};
@@ -61,9 +62,10 @@ struct Input {
     typed: Vec<Typed>,
     back: bool,
     pasted: Option<String>,
+    invite: Option<String>,
     film: Option<i32>,
 }
-static INPUT: Mutex<Input> = Mutex::new(Input { size: [1, 1], density: 1.0, edges: [0.0; 5], reduced_motion: false, events: Vec::new(), typed: Vec::new(), back: false, pasted: None, film: None });
+static INPUT: Mutex<Input> = Mutex::new(Input { size: [1, 1], density: 1.0, edges: [0.0; 5], reduced_motion: false, events: Vec::new(), typed: Vec::new(), back: false, pasted: None, invite: None, film: None });
 
 /// Change what the next frame will see, and have it drawn.
 fn input(change: impl FnOnce(&mut Input)) {
@@ -104,10 +106,10 @@ fn wake() {
 
 fn ask(env: &mut JNIEnv, density: f32, ask: Ask) {
     let Some(setup) = SETUP.get() else { return };
-    let (mut turn, mut on, mut words, mut hint, mut at) = (0, false, String::new(), String::new(), Rect::ZERO);
+    let (mut turn, mut how, mut words, mut hint, mut at) = (0, 0, String::new(), String::new(), Rect::ZERO);
     let what = match ask {
-        Ask::Type { turn: t, rect, text, hint: h } => {
-            (turn, at, words, hint) = (t, rect, text, h);
+        Ask::Type { turn: t, rect, text, hint: h, writing } => {
+            (turn, how, at, words, hint) = (t, writing.number(), rect, text, h);
             1
         }
         Ask::MoveTyping { rect } => {
@@ -116,7 +118,7 @@ fn ask(env: &mut JNIEnv, density: f32, ask: Ask) {
         }
         Ask::StopTyping => 3,
         Ask::Back(holds) => {
-            on = holds;
+            how = holds.into();
             4
         }
         Ask::PickFilm { folder } => {
@@ -133,7 +135,7 @@ fn ask(env: &mut JNIEnv, density: f32, ask: Ask) {
     let class: &JClass = setup.native.as_obj().into();
     let sent = (|| {
         let (words, hint) = (env.new_string(words)?, env.new_string(hint)?);
-        env.call_static_method(class, "ask", "(IIZLjava/lang/String;Ljava/lang/String;IIII)V", &[JValue::Int(what), JValue::Int(turn), JValue::Bool(on.into()), JValue::Object(&words), JValue::Object(&hint), px(at.left()), px(at.top()), px(at.width()), px(at.height())])
+        env.call_static_method(class, "ask", "(IIILjava/lang/String;Ljava/lang/String;IIII)V", &[JValue::Int(what), JValue::Int(turn), JValue::Int(how), JValue::Object(&words), JValue::Object(&hint), px(at.left()), px(at.top()), px(at.width()), px(at.height())])
     })();
     if let Err(error) = sent {
         log(&format!("Android did not take request {what}: {error}"));
@@ -147,6 +149,7 @@ fn write_fonts(files: &Path) -> std::io::Result<PathBuf> {
     std::fs::create_dir_all(&folder)?;
     for (name, bytes) in [
         ("IBMPlexSans-Regular.ttf", include_bytes!("../../../design/assets/fonts/IBMPlexSans-Regular.ttf").as_slice()),
+        ("IBMPlexMono-Medium.ttf", include_bytes!("../../../design/assets/fonts/IBMPlexMono-Medium.ttf").as_slice()),
         ("IBMPlexSansArabic-Regular.ttf", include_bytes!("../../../design/assets/fonts/IBMPlexSansArabic-Regular.ttf").as_slice()),
     ] {
         let file = folder.join(name);
@@ -193,12 +196,18 @@ pub extern "system" fn Java_faraway_lamma_Native_surface(_: JNIEnv, _: JClass) {
     let Some(setup) = SETUP.get() else { return };
     let mut stage = STAGE.lock().unwrap();
     let gl = Arc::new(unsafe { glow::Context::from_loader_function_cstr(gl_function) });
+    // First of all: the film lets go of the old surface before anything is made on this one.
+    let film = stage.as_mut().and_then(|s| s.0.app.session.player.take()).map(Player::detach);
     let mut painter = match egui_glow::Painter::new(gl.clone(), "", None, true) {
         Ok(painter) => painter,
         Err(error) => return log(&format!("cannot draw: {error}")),
     };
     let ctx = stage.as_ref().map_or_else(Context::default, |s| s.0.ctx.clone());
-    let player = Player::new(gl.clone(), &gl_function, ctx.clone(), &mut |texture| painter.register_native_texture(texture));
+    let mut register = |texture| painter.register_native_texture(texture);
+    let player = match film {
+        Some(film) => Player::reattach(film, gl.clone(), &gl_function, ctx.clone(), &mut register),
+        None => Player::new(gl.clone(), &gl_function, ctx.clone(), &mut register),
+    };
     if let Err(error) = &player {
         log(&format!("no player: {error}"));
     }
@@ -280,10 +289,50 @@ pub extern "system" fn Java_faraway_lamma_Native_pasted(mut env: JNIEnv, _: JCla
     input(|i| i.pasted = Some(text));
 }
 
+/// An invite link was tapped, here or in another app.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_faraway_lamma_Native_invite(mut env: JNIEnv, _: JClass, link: JString) {
+    let link: String = env.get_string(&link).map(Into::into).unwrap_or_default();
+    input(|i| i.invite = Some(link));
+}
+
 /// A film was picked; the open file is ours from here on.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_faraway_lamma_Native_film(_: JNIEnv, _: JClass, file: jint) {
     input(|i| i.film = Some(file));
+}
+
+/// What is on the screen right now, small and blurred, to lie behind a sheet. Without it (an
+/// odd phone) the sheet just darkens the screen.
+fn behind(gl: &glow::Context, ctx: &Context, size: [u32; 2], density: f32) -> Option<egui::TextureHandle> {
+    let full = size.map(|v| v as i32);
+    let small = full.map(|v| (v / veil::SMALLER).max(1));
+    let mut pixels = vec![0u8; (small[0] * small[1] * 4) as usize];
+    let read = unsafe {
+        let store = gl.create_renderbuffer().ok()?;
+        let target = gl.create_framebuffer().ok()?;
+        gl.bind_renderbuffer(glow::RENDERBUFFER, Some(store));
+        gl.renderbuffer_storage(glow::RENDERBUFFER, glow::RGBA8, small[0], small[1]);
+        gl.bind_framebuffer(glow::FRAMEBUFFER, Some(target));
+        gl.framebuffer_renderbuffer(glow::FRAMEBUFFER, glow::COLOR_ATTACHMENT0, glow::RENDERBUFFER, Some(store));
+        gl.bind_framebuffer(glow::READ_FRAMEBUFFER, None);
+        gl.disable(glow::SCISSOR_TEST);
+        gl.blit_framebuffer(0, 0, full[0], full[1], 0, 0, small[0], small[1], glow::COLOR_BUFFER_BIT, glow::LINEAR);
+        gl.bind_framebuffer(glow::FRAMEBUFFER, Some(target));
+        gl.pixel_store_i32(glow::PACK_ALIGNMENT, 4);
+        gl.read_pixels(0, 0, small[0], small[1], glow::RGBA, glow::UNSIGNED_BYTE, glow::PixelPackData::Slice(Some(&mut pixels)));
+        gl.bind_framebuffer(glow::FRAMEBUFFER, None);
+        gl.bind_renderbuffer(glow::RENDERBUFFER, None);
+        gl.delete_framebuffer(target);
+        gl.delete_renderbuffer(store);
+        gl.get_error() == glow::NO_ERROR
+    };
+    if !read {
+        log("no blurred picture for the sheet");
+        return None;
+    }
+    let reach = (4.5 * density / veil::SMALLER as f32 - 0.5).round().max(1.0) as usize;
+    Some(ctx.load_texture("lamma-veil", veil::soften(&pixels, small.map(|v| v as usize), reach), egui::TextureOptions::LINEAR))
 }
 
 /// Draw one frame. Answers in how many milliseconds the next is wanted, or -1 for "when
@@ -314,6 +363,7 @@ pub extern "system" fn Java_faraway_lamma_Native_draw(mut env: JNIEnv, _: JClass
             typed: std::mem::take(&mut i.typed),
             back: std::mem::take(&mut i.back),
             pasted: i.pasted.take(),
+            invite: i.invite.take(),
             film: i.film.take(),
         };
         (i.size, density, raw, news)
@@ -337,6 +387,12 @@ pub extern "system" fn Java_faraway_lamma_Native_draw(mut env: JNIEnv, _: JClass
     unsafe { stage.gl.bind_framebuffer(glow::FRAMEBUFFER, None) };
     stage.painter.clear(size, lamma_design::tokens::color::NIGHT.to_normalized_gamma_f32());
     stage.painter.paint_and_update_textures(size, out.pixels_per_point, &shapes, &out.textures_delta);
+
+    if std::mem::take(&mut app.veil_wanted) {
+        app.veil = behind(&stage.gl, &stage.ctx, size, density);
+        stage.ctx.request_repaint();
+        return 0;
+    }
 
     let next = out.viewport_output.get(&ViewportId::ROOT).map_or(Duration::MAX, |v| v.repaint_delay);
     if next > Duration::from_secs(3600) { -1 } else { next.as_millis() as jint }
