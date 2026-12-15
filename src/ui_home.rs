@@ -5,7 +5,7 @@ use crate::ld::theme;
 use crate::ld::tokens::{color, radius, text};
 use crate::ui_common::{self as common, Look};
 use crate::ui_lobby::runtime;
-use crate::{App, Link, Page, clock, history, media, settings};
+use crate::{App, Link, Page, clock, history, media, settings, shows};
 use eframe::egui::{self, Align, Color32, CornerRadius, Layout, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
 
 fn weekday(unix_seconds: i64) -> String {
@@ -210,22 +210,50 @@ impl App {
         ui.add_space(30.0);
 
         // --- Watch history ---
+        // For "Next: S1 E5" on a show's card: look once for the file after the last one finished.
+        let wanted: Vec<(String, String)> = self.history.movies.iter().filter(|m| m.episode.is_some() && m.finished() && !self.next_cache.contains_key(&m.fingerprint)).map(|m| (m.fingerprint.clone(), m.path.clone())).collect();
+        for (fingerprint, path) in wanted {
+            let next = shows::next_after(std::path::Path::new(&path)).map(|(p, e)| (p.to_string_lossy().into_owned(), e.season_or_one(), e.episode));
+            self.next_cache.insert(fingerprint, next);
+        }
+        // Films, series and anime each have their own shelf.
+        let count = |tab: usize| match tab {
+            0 => self.history.movies.iter().filter(|m| m.episode.is_none()).count(),
+            _ => {
+                let mut seen: Vec<String> = self.history.movies.iter().filter_map(|m| m.episode.as_ref()).filter(|e| e.anime == (tab == 2)).map(|e| shows::normal(&e.show_title)).collect();
+                seen.sort();
+                seen.dedup();
+                seen.len()
+            }
+        };
+        let names = [format!("Films  {}", count(0)), format!("Series  {}", count(1)), format!("Anime  {}", count(2))];
         ui.horizontal(|ui| {
-            common::label(ui, "Watch history", theme::semibold(text::TITLE), color::WOOL);
+            ui.spacing_mut().item_spacing.x = 18.0;
+            common::label(ui, "Library", theme::semibold(text::TITLE), color::WOOL);
+            if let Some(tab) = common::segmented(ui, &[names[0].as_str(), names[1].as_str(), names[2].as_str()], Some(self.library_tab)) {
+                self.library_tab = tab;
+                self.screen_since = std::time::Instant::now();
+            }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 common::label(ui, "Only on this computer. Friends never see it.", theme::body(text::SMALL), color::TEXT_2);
             });
         });
-        ui.add_space(10.0);
-        if self.history.movies.is_empty() {
-            common::label(ui, "Nothing yet. Films you watch will appear here.", theme::body(text::BODY), color::TEXT_3);
+        ui.add_space(12.0);
+        if count(self.library_tab) == 0 {
+            let words = match self.library_tab {
+                0 => "Nothing yet. Films you watch will appear here.",
+                1 => "No series yet. Open an episode (a file named like \"Show S01E01\") and the whole show gathers here, season by season.",
+                _ => "No anime yet. Open an episode (a file named like \"Show - 01\") and the whole show gathers here. An anime film goes with the films.",
+            };
+            common::label(ui, words, theme::body(text::BODY), color::TEXT_3);
         }
         let mut resume: Option<(String, f64)> = None;
         let mut together: Option<(String, f64)> = None;
         let mut remove: Option<String> = None;
         let row_w = ui.available_width();
         let entered = self.screen_since.elapsed().as_secs_f32();
-        for (index, movie) in self.history.movies.iter().enumerate() {
+        let films = self.history.movies.iter().filter(|m| m.episode.is_none() && self.library_tab == 0);
+        for (index, movie) in films.enumerate() {
             let Some(latest) = movie.latest() else { continue };
             let (slot, row_response) = ui.allocate_exact_size(vec2(row_w, 88.0), Sense::click());
             // Rows arrive one after another as the page opens.
@@ -299,9 +327,211 @@ impl App {
             }
             ui.painter().hline(rect.x_range(), rect.bottom(), Stroke::new(1.0_f32, color::LINE.gamma_multiply(0.6)));
         }
+        // --- Series and anime: one card per show, opening into its seasons and episodes ---
+        let mut toggle_show: Option<String> = None;
+        let mut pick_season: Option<u32> = None;
+        if self.library_tab > 0 {
+            let anime = self.library_tab == 2;
+            let mut groups: Vec<(String, Vec<&history::Movie>)> = Vec::new();
+            for movie in &self.history.movies {
+                let Some(ep) = movie.episode.as_ref().filter(|e| e.anime == anime) else { continue };
+                let id = shows::normal(&ep.show_title);
+                match groups.iter_mut().find(|g| g.0 == id) {
+                    Some(group) => group.1.push(movie),
+                    None => groups.push((id, vec![movie])),
+                }
+            }
+            for (index, (id, entries)) in groups.iter().enumerate() {
+                let newest = entries[0];
+                let (Some(ep), Some(latest)) = (newest.episode.as_ref(), newest.latest()) else { continue };
+                let known = self.shows.shows.get(&ep.show);
+                let open = self.open_show.as_ref().filter(|o| o.0 == *id);
+                let (slot, row_response) = ui.allocate_exact_size(vec2(row_w, 104.0), Sense::click());
+                let arrive = if self.motion.reduced { 1.0 } else { crate::ld::motion::ease_out_cubic(((entered - 0.05 * index.min(8) as f32) / 0.35).clamp(0.0, 1.0)) };
+                if arrive < 1.0 {
+                    ui.ctx().request_repaint();
+                }
+                let rect = slot.translate(vec2(0.0, (1.0 - arrive) * 14.0));
+                let mut painter = ui.painter().clone();
+                painter.set_opacity(arrive);
+                let hover = ui.ctx().animate_bool_with_time(row_response.id.with("h"), row_response.hovered(), 0.14);
+                let opened = ui.ctx().animate_bool_with_time(row_response.id.with("open"), open.is_some(), 0.18);
+                painter.rect_filled(rect, radius::M, color::NIGHT_2.gamma_multiply(opened).lerp_to_gamma(color::SMOKE, 0.5 * hover * (1.0 - opened)));
+                painter.rect_filled(rect, radius::M, color::WHITE_08.gamma_multiply(hover * (1.0 - opened)));
+                let thumb = Rect::from_center_size(rect.min + vec2(45.0, 52.0 - 2.0 * hover), vec2(63.0, 84.0) * (1.0 + 0.05 * hover));
+                painter.rect_filled(thumb, radius::S, color::SMOKE);
+                match newest.poster.as_ref().and_then(|p| self.history_posters.get(p)) {
+                    Some(Some(texture)) => {
+                        painter.add(egui::epaint::RectShape::filled(thumb, radius::S, Color32::WHITE).with_texture(texture.id(), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0))));
+                    }
+                    _ => icons::paint(&painter, Rect::from_center_size(thumb.center(), Vec2::splat(22.0)), Icon::Film, color::TEXT_3),
+                }
+                let x = rect.left() + 100.0;
+                let title = painter.layout(ep.show_title.clone(), theme::semibold(19.0), color::WOOL, f32::INFINITY);
+                painter.with_clip_rect(Rect::from_min_max(pos2(x, rect.top()), pos2(rect.left() + row_w * 0.5, rect.bottom()))).galley(pos2(x, rect.center().y - 30.0), title, color::WOOL);
+                let seasons_seen: std::collections::BTreeSet<u32> = entries.iter().filter_map(|m| m.episode.as_ref()).map(|e| e.season).collect();
+                let total: usize = known.map_or(0, |k| seasons_seen.iter().filter_map(|n| k.seasons.get(n)).map(Vec::len).sum());
+                let done = entries.iter().filter(|m| m.finished()).count();
+                let mut facts = vec![if total > 0 { format!("{done} of {total} episodes watched") } else if entries.len() == 1 { "1 episode".to_string() } else { format!("{} episodes", entries.len()) }];
+                facts.push(if seasons_seen.len() == 1 { format!("Season {}", ep.season) } else { format!("{} seasons", seasons_seen.len()) });
+                if known.is_some_and(|k| k.intro.is_some()) {
+                    facts.push("intro marked".to_string());
+                }
+                painter.text(pos2(x, rect.center().y + 2.0), egui::Align2::LEFT_CENTER, facts.join(" · "), theme::mono(text::SMALL), color::TEXT_3);
+                let company = if latest.with.is_empty() { String::new() } else { format!(" · with {}", latest.with.join(", ")) };
+                painter.text(pos2(x, rect.center().y + 24.0), egui::Align2::LEFT_CENTER, format!("Last watched {}{company}", weekday(latest.last)), theme::body(text::SMALL), color::TEXT_2);
+                if total > 0 {
+                    // The season so far, as a line under the poster.
+                    let line = Rect::from_min_size(pos2(thumb.left(), rect.bottom() - 9.0), vec2(63.0, 3.0));
+                    painter.rect_filled(line, 1.5, color::WHITE_16);
+                    painter.rect_filled(Rect::from_min_size(line.min, vec2(line.width() * (done as f32 / total as f32).min(1.0), 3.0)), 1.5, color::TEAL);
+                }
+
+                let mut row = ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink2(vec2(14.0, 0.0))).layout(Layout::right_to_left(Align::Center)));
+                row.spacing_mut().item_spacing.x = 10.0;
+                // The arrow turns as the show opens.
+                let (arrow, _) = row.allocate_exact_size(Vec2::splat(28.0), Sense::hover());
+                let turn = 1.0 - 2.0 * opened;
+                let c = arrow.center();
+                row.painter().line(vec![c + vec2(-6.0, -3.0 * turn), c + vec2(0.0, 3.0 * turn), c + vec2(6.0, -3.0 * turn)], Stroke::new(1.8_f32, color::TEXT_2.lerp_to_gamma(color::WOOL, hover)));
+                // Continue: the episode you stopped in, or the one after the last you finished.
+                let next = if newest.finished() {
+                    self.next_cache.get(&newest.fingerprint).cloned().flatten().map(|(path, season, episode)| (format!("Next: S{season} E{episode}"), path, 0.0))
+                } else {
+                    here_path(&newest.path).then(|| (format!("Resume S{} E{} · {}", ep.season, ep.episode, clock(latest.position)), newest.path.clone(), (latest.position - 5.0).max(0.0)))
+                };
+                match next {
+                    Some((words, path, spot)) => {
+                        if !connecting && common::button(&mut row, "With friends", None, Look::Plain, true).on_hover_text("Open a room with this episode. Friends who join start here with you.").clicked() {
+                            together = Some((path.clone(), spot));
+                        }
+                        if common::button(&mut row, &words, None, Look::Amber, true).clicked() {
+                            resume = Some((path, spot));
+                        }
+                    }
+                    None => {
+                        common::label(&mut row, if newest.finished() { "Up to date here" } else { "File moved" }, theme::body(text::SMALL), color::TEXT_3);
+                    }
+                }
+                if row_response.clicked() {
+                    toggle_show = Some(id.clone());
+                }
+                if row_response.hovered() {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                }
+
+                let Some((_, season, files)) = open else {
+                    ui.add_space(4.0);
+                    continue;
+                };
+                // Seasons, then the chosen season's episodes.
+                let mut seasons = seasons_seen.clone();
+                seasons.extend(known.iter().flat_map(|k| k.seasons.keys().copied()));
+                seasons.extend(files.keys().map(|k| k.0));
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    ui.add_space(100.0);
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    for n in &seasons {
+                        let label = format!("Season {n}");
+                        if common::button(ui, &label, None, if n == season { Look::Wool } else { Look::Plain }, true).clicked() {
+                            pick_season = Some(*n);
+                        }
+                    }
+                });
+                ui.add_space(6.0);
+                let listed = known.and_then(|k| k.seasons.get(season));
+                let mut numbers: std::collections::BTreeSet<u32> = listed.into_iter().flatten().map(|e| e.number).collect();
+                numbers.extend(entries.iter().filter_map(|m| m.episode.as_ref()).filter(|e| e.season == *season).map(|e| e.episode));
+                numbers.extend(files.keys().filter(|k| k.0 == *season).map(|k| k.1));
+                for number in numbers {
+                    let watched = entries.iter().find(|m| m.episode.as_ref().is_some_and(|e| (e.season, e.episode) == (*season, number)));
+                    let info = listed.and_then(|l| l.iter().find(|e| e.number == number));
+                    let file = files.get(&(*season, number));
+                    let (line, line_response) = ui.allocate_exact_size(vec2(row_w, 54.0), Sense::hover());
+                    let lit = ui.ctx().animate_bool_with_time(line_response.id.with("h"), line_response.hovered(), 0.12);
+                    let painter = ui.painter();
+                    painter.rect_filled(Rect::from_min_max(pos2(line.left() + 88.0, line.top() + 2.0), pos2(line.right(), line.bottom() - 2.0)), radius::S, color::WHITE_08.gamma_multiply(lit));
+                    let cy = line.center().y;
+                    let x = line.left() + 100.0;
+                    let finished = watched.is_some_and(|m| m.finished());
+                    painter.text(pos2(x, cy), egui::Align2::LEFT_CENTER, format!("E{number:02}"), theme::mono_medium(13.0), if watched.is_some() { color::AMBER } else { color::TEXT_3 });
+                    let name = watched.and_then(|m| m.episode.as_ref()).map(|e| e.name.clone()).filter(|n| !n.is_empty()).or_else(|| info.map(|e| e.name.clone())).unwrap_or_else(|| format!("Episode {number}"));
+                    let name = painter.layout(name, theme::medium(15.5), color::WOOL, f32::INFINITY);
+                    painter.with_clip_rect(Rect::from_min_max(pos2(x, line.top()), pos2(line.left() + row_w * 0.47, line.bottom()))).galley(pos2(x + 50.0, cy - name.size().y / 2.0), name, if watched.is_some() { color::WOOL } else { color::TEXT_2 });
+                    let sx = line.left() + row_w * 0.49;
+                    match watched.and_then(|m| Some((m, m.latest()?))) {
+                        Some(_) if finished => {
+                            icons::paint(painter, Rect::from_center_size(pos2(sx + 7.0, cy), Vec2::splat(14.0)), Icon::Check, color::TEAL);
+                            painter.text(pos2(sx + 22.0, cy), egui::Align2::LEFT_CENTER, "Watched", theme::body(text::SMALL), color::TEAL);
+                        }
+                        Some((m, last)) => {
+                            let bar = Rect::from_min_size(pos2(sx, cy - 1.5), vec2(90.0, 3.0));
+                            painter.rect_filled(bar, 1.5, color::WHITE_16);
+                            painter.rect_filled(Rect::from_min_size(bar.min, vec2(90.0 * (last.position / m.duration.max(1.0)).clamp(0.0, 1.0) as f32, 3.0)), 1.5, color::AMBER);
+                            painter.text(pos2(sx + 100.0, cy), egui::Align2::LEFT_CENTER, clock(last.position), theme::mono(text::SMALL), color::TEXT_2);
+                        }
+                        None => {
+                            let words = info.filter(|e| e.runtime > 0).map_or("Not watched".to_string(), |e| format!("{} min", e.runtime));
+                            painter.text(pos2(sx, cy), egui::Align2::LEFT_CENTER, words, theme::body(text::SMALL), color::TEXT_3);
+                        }
+                    }
+                    let mut buttons = ui.new_child(egui::UiBuilder::new().max_rect(line.shrink2(vec2(14.0, 0.0))).layout(Layout::right_to_left(Align::Center)));
+                    buttons.spacing_mut().item_spacing.x = 8.0;
+                    let path = watched.map(|m| m.path.clone()).filter(|p| here_path(p)).or_else(|| file.map(|p| p.to_string_lossy().into_owned()));
+                    if let Some(m) = watched {
+                        if common::icon_button(&mut buttons, Icon::Close, "Remove this episode from history").clicked() {
+                            remove = Some(m.fingerprint.clone());
+                        }
+                    }
+                    match path {
+                        Some(path) => {
+                            let spot = watched.filter(|m| !m.finished()).and_then(|m| m.latest()).map_or(0.0, |l| (l.position - 5.0).max(0.0));
+                            if !connecting && common::button(&mut buttons, "With friends", None, Look::Plain, true).clicked() {
+                                together = Some((path.clone(), spot));
+                            }
+                            let words = if watched.is_none() { "Play" } else if finished { "Watch again" } else { "Resume" };
+                            if common::button(&mut buttons, words, None, if watched.is_some() && !finished { Look::Amber } else { Look::Plain }, true).clicked() {
+                                resume = Some((path, spot));
+                            }
+                        }
+                        None => {
+                            common::label(&mut buttons, "Not on this computer", theme::body(text::SMALL), color::TEXT_3);
+                        }
+                    }
+                }
+                ui.add_space(14.0);
+            }
+        }
         ui.add_space(28.0);
         self.art.tmdb_credit(ui);
         self.avatars = avatars;
+
+        if let Some(season) = pick_season {
+            if let Some(open) = &mut self.open_show {
+                open.1 = season;
+            }
+        }
+        if let Some(id) = toggle_show {
+            if self.open_show.as_ref().is_some_and(|o| o.0 == id) {
+                self.open_show = None;
+            } else {
+                // Look once for this show's episode files beside the ones already watched.
+                let entries: Vec<&history::Movie> = self.history.movies.iter().filter(|m| m.episode.as_ref().is_some_and(|e| shows::normal(&e.show_title) == id)).collect();
+                let mut files = std::collections::BTreeMap::new();
+                let mut folders: Vec<std::path::PathBuf> = Vec::new();
+                for m in &entries {
+                    let path = std::path::Path::new(&m.path);
+                    let (Some(folder), Some(parsed)) = (path.parent(), shows::parse(path)) else { continue };
+                    if !folders.iter().any(|f| f == folder) {
+                        folders.push(folder.to_path_buf());
+                        files.extend(shows::episodes_in(folder, &parsed.show));
+                    }
+                }
+                let season = entries.first().and_then(|m| m.episode.as_ref()).map_or(1, |e| e.season);
+                self.open_show = Some((id, season, files));
+            }
+        }
 
         if start && self.file.is_none() {
             // Choosing the film starts the room with it.

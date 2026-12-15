@@ -32,6 +32,7 @@ pub enum Icon {
     Lobby,
     Keyboard,
     Home,
+    Next,
 }
 
 impl Icon {
@@ -62,6 +63,7 @@ impl Icon {
             Icon::Lobby => "Back to the lobby",
             Icon::Keyboard => "Keyboard shortcuts",
             Icon::Home => "Home",
+            Icon::Next => "Next",
         }
     }
 }
@@ -298,6 +300,10 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
                 painter.circle_filled(g.at(x, y), g.s(1.15), color);
             }
             g.line(&[(8.0, 14.5), (16.0, 14.5)]);
+        }
+        Icon::Next => {
+            g.fill(&[(5.0, 5.5), (15.5, 12.0), (5.0, 18.5)]);
+            painter.rect_filled(Rect::from_min_max(g.at(16.8, 5.5), g.at(19.6, 18.5)), g.s(1.2), color);
         }
         Icon::Home => {
             g.line(&[(3.5, 11.5), (12.0, 4.5), (20.5, 11.5)]);

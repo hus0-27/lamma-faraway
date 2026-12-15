@@ -20,6 +20,19 @@ pub struct Session {
     pub position: f64,
 }
 
+/// Set on a history entry that is an episode of a series or an anime.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct EpisodeRef {
+    /// The show's key in the shows store.
+    pub show: String,
+    pub show_title: String,
+    pub season: u32,
+    pub episode: u32,
+    /// The episode's own name, if known.
+    pub name: String,
+    pub anime: bool,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Movie {
     pub fingerprint: String,
@@ -33,6 +46,9 @@ pub struct Movie {
     pub duration: f64,
     /// Oldest first.
     pub sessions: Vec<Session>,
+    /// `None` for a film.
+    #[serde(default)]
+    pub episode: Option<EpisodeRef>,
 }
 
 impl Movie {
@@ -56,6 +72,7 @@ pub struct Now<'a> {
     pub duration: f64,
     pub position: f64,
     pub with: &'a [String],
+    pub episode: Option<EpisodeRef>,
 }
 
 #[derive(Serialize, Deserialize, Default, Debug, PartialEq)]
@@ -111,6 +128,7 @@ impl History {
                     poster: None,
                     duration: 0.0,
                     sessions: Vec::new(),
+                    episode: None,
                 });
                 self.movies.len() - 1
             }
@@ -119,6 +137,7 @@ impl History {
         movie.file_name = now.file_name.to_string();
         movie.path = now.path.to_string();
         movie.title = now.title.to_string();
+        movie.episode = now.episode;
         movie.year = now.year.to_string();
         movie.poster = now.poster.map(str::to_string).or(movie.poster);
         if now.duration > 0.0 {
@@ -155,7 +174,7 @@ mod tests {
     use super::*;
 
     fn now<'a>(fingerprint: &'a str, position: f64, with: &'a [String]) -> Now<'a> {
-        Now { fingerprint, file_name: "a.mkv", path: "/movies/a.mkv", title: "A Film", year: "2024", poster: None, duration: 6000.0, position, with }
+        Now { fingerprint, file_name: "a.mkv", path: "/movies/a.mkv", title: "A Film", year: "2024", poster: None, duration: 6000.0, position, with, episode: None }
     }
 
     #[test]

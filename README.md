@@ -88,6 +88,22 @@ Film details come from TMDB. This product uses the TMDB API but is not
 endorsed or certified by TMDB. Fonts: IBM Plex, SIL Open Font License.
 Emoji: Noto Emoji 3D by Google (see `assets/emoji/NOTICE.txt`).
 
+### Series and anime
+
+- A file named like `Show S01E03`, `Show 1x03` or `[Group] Show - 03` is an episode. Lamma looks the
+  show up on TMDB and shows the season, episode and episode name. A Japanese animated series is
+  an anime; an anime film is a film.
+- **Library** on Home has three shelves: Films, Series and Anime. A show is one card that opens
+  into its seasons and episodes, with what you watched, where you stopped, and Play for episodes
+  whose files sit beside the ones you watched.
+- **Next episode** appears at the top of the film in the last moments of an episode, when the
+  next file is in the same folder. In a room it opens the next episode for everyone, paused at
+  the start. A friend who does not have the file is taken to the lobby to fetch it.
+- **Skip intro**: beside play, press **Mark intro** when the opening starts and again when it
+  ends (once per show; the room shares it). Every later episode shows **Skip intro** until it is
+  used. An opening at the very start is skipped to its end; one that comes after a scene is
+  skipped by its length from where you press. "Mark the intro again" is in the title menu.
+
 ## Run on macOS
 
     brew install mpv rust

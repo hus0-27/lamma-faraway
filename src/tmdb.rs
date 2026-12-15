@@ -28,6 +28,53 @@ pub struct MovieCard {
     pub backdrop: Option<String>,
 }
 
+/// A series or anime episode: the show, and the episode that is open.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct ShowCard {
+    pub id: u64,
+    pub title: String,
+    pub year: String,
+    /// Japanese animation. An anime film is a film, not this.
+    pub anime: bool,
+    pub rating: f32,
+    pub genres: Vec<String>,
+    pub overview: String,
+    pub poster: Option<String>,
+    pub backdrop: Option<String>,
+    pub season: u32,
+    pub episode: u32,
+    pub episode_name: String,
+    pub episode_overview: String,
+    /// Minutes; 0 if unknown.
+    pub runtime: u32,
+    /// The episodes of this season.
+    pub episodes: Vec<crate::shows::EpisodeInfo>,
+    /// How many seasons the show has (specials not counted).
+    pub seasons: u32,
+}
+
+impl ShowCard {
+    /// The same details in the shape the film screens already show.
+    pub fn as_movie(&self) -> MovieCard {
+        MovieCard {
+            title: self.title.clone(),
+            year: self.year.clone(),
+            runtime: self.runtime,
+            rating: self.rating,
+            genres: self.genres.clone(),
+            overview: if self.episode_overview.is_empty() { self.overview.clone() } else { self.episode_overview.clone() },
+            poster: self.poster.clone(),
+            backdrop: self.backdrop.clone(),
+        }
+    }
+
+    /// "Season 1 · Episode 3 · Name"
+    pub fn line(&self) -> String {
+        let name = if self.episode_name.is_empty() || self.episode_name == format!("Episode {}", self.episode) { String::new() } else { format!(" · {}", self.episode_name) };
+        format!("Season {} · Episode {}{name}", self.season, self.episode)
+    }
+}
+
 fn api_base() -> String {
     std::env::var("LAMMA_TMDB_API").unwrap_or_else(|_| "https://api.themoviedb.org/3".into())
 }
@@ -66,6 +113,15 @@ fn builtin_key() -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn anime_numbering_counts_through_the_seasons() {
+        let counts = [(1, 61), (2, 16), (3, 14)];
+        assert_eq!(super::from_absolute(&counts, 61), Some((1, 61)));
+        assert_eq!(super::from_absolute(&counts, 62), Some((2, 1)));
+        assert_eq!(super::from_absolute(&counts, 80), Some((3, 3)));
+        assert_eq!(super::from_absolute(&counts, 500), None);
+    }
+
     #[test]
     fn the_lobby_still_is_a_wordless_one_other_than_the_main_backdrop() {
         let details = serde_json::json!({
@@ -168,6 +224,74 @@ fn pick_backdrop(details: &serde_json::Value) -> Option<String> {
         .unwrap_or_default();
     stills.sort_by(|a, b| b.1.total_cmp(&a.1).then(b.2.cmp(&a.2)));
     stills.iter().map(|s| s.0).find(|path| Some(*path) != main).or(main).map(str::to_string)
+}
+
+/// Where episode number `absolute` falls when a show's seasons are counted through, as anime
+/// releases number them ("One Piece - 1071"). `counts` is (season, episodes in it).
+fn from_absolute(counts: &[(u32, u32)], absolute: u32) -> Option<(u32, u32)> {
+    let mut left = absolute;
+    for (season, count) in counts {
+        if left <= *count {
+            return Some((*season, left));
+        }
+        left -= count;
+    }
+    None
+}
+
+/// Find a series by name, and the episode asked for. `season` is `None` when the file name
+/// only had an episode number. `Ok(None)` means no match.
+pub fn lookup_show(key: &str, title: &str, season: Option<u32>, episode: u32) -> Result<Option<ShowCard>, String> {
+    let found = get(key, "/search/tv", &[("query", title), ("include_adult", "false")])?;
+    let Some(id) = found["results"].as_array().and_then(|r| r.first()).and_then(|first| first["id"].as_u64()) else { return Ok(None) };
+    let details = get(key, &format!("/tv/{id}"), &[("append_to_response", "images"), ("include_image_language", "null")])?;
+    let text = |v: &serde_json::Value| v.as_str().unwrap_or_default().to_string();
+    let counts: Vec<(u32, u32)> = details["seasons"]
+        .as_array()
+        .map(|all| all.iter().filter_map(|s| Some((s["season_number"].as_u64()? as u32, s["episode_count"].as_u64()? as u32))).filter(|(n, _)| *n > 0).collect())
+        .unwrap_or_default();
+    // "Show - 30" with no season: season 1 if it has that many, else count through the seasons.
+    let (season, episode) = match season {
+        Some(season) => (season, episode),
+        None if counts.first().is_none_or(|(_, count)| episode <= *count) => (1, episode),
+        None => from_absolute(&counts, episode).unwrap_or((1, episode)),
+    };
+    let episodes: Vec<crate::shows::EpisodeInfo> = get(key, &format!("/tv/{id}/season/{season}"), &[])
+        .ok()
+        .and_then(|s| s["episodes"].as_array().cloned())
+        .unwrap_or_default()
+        .iter()
+        .take(400)
+        .map(|e| crate::shows::EpisodeInfo { number: e["episode_number"].as_u64().unwrap_or(0) as u32, name: text(&e["name"]).chars().take(80).collect(), runtime: e["runtime"].as_u64().unwrap_or(0) as u32 })
+        .collect();
+    let this = get(key, &format!("/tv/{id}/season/{season}/episode/{episode}"), &[]).unwrap_or(serde_json::Value::Null);
+    let trim = |mut words: String| {
+        if words.chars().count() > 600 {
+            words = words.chars().take(597).collect::<String>() + "...";
+        }
+        words
+    };
+    let genres: Vec<String> = details["genres"].as_array().map(|g| g.iter().map(|x| text(&x["name"])).filter(|n| !n.is_empty()).collect()).unwrap_or_default();
+    let japanese = details["original_language"].as_str() == Some("ja") || details["origin_country"].as_array().is_some_and(|c| c.iter().any(|x| x.as_str() == Some("JP")));
+    let listed = episodes.iter().find(|e| e.number == episode);
+    Ok(Some(ShowCard {
+        id,
+        title: text(&details["name"]),
+        year: text(&details["first_air_date"]).chars().take(4).collect(),
+        anime: japanese && genres.iter().any(|g| g == "Animation"),
+        rating: details["vote_average"].as_f64().unwrap_or(0.0) as f32,
+        genres: genres.into_iter().take(3).collect(),
+        overview: trim(text(&details["overview"])),
+        poster: details["poster_path"].as_str().map(str::to_string),
+        backdrop: this["still_path"].as_str().map(str::to_string).or_else(|| pick_backdrop(&details)),
+        season,
+        episode,
+        episode_name: this["name"].as_str().map(str::to_string).or_else(|| listed.map(|e| e.name.clone())).unwrap_or_default(),
+        episode_overview: trim(text(&this["overview"])),
+        runtime: this["runtime"].as_u64().map(|m| m as u32).or_else(|| listed.map(|e| e.runtime)).unwrap_or(0),
+        episodes,
+        seasons: counts.len() as u32,
+    }))
 }
 
 /// Download a poster picture. Needs no key.

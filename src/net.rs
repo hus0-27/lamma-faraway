@@ -70,6 +70,14 @@ pub enum Body {
     Subtitle { id: u64, name: String, index: u16, total: u16, data: Vec<u8> },
     /// The room's shared settings, sent whenever someone changes one.
     Settings(crate::settings::RoomSettings),
+    /// The series or anime episode being watched, looked up by a member.
+    Show(crate::tmdb::ShowCard),
+    /// Where this show's opening titles are, marked by a member.
+    Intro { start: f64, length: f64 },
+    /// "Skip intro": a seek that also puts the button away for everyone.
+    SkipIntro { position: f64 },
+    /// Someone moved the room on to another episode (numbered as their file names it).
+    NextEpisode { season: u32, episode: u32 },
 }
 
 /// A reaction sent over the film: the sender's character doing one of its

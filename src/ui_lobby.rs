@@ -254,7 +254,7 @@ impl App {
             ui.allocate_ui_with_layout(vec2(main, 10.0), Layout::top_down(Align::Min), |ui| {
                 ui.set_width(main);
                 let shown = self.file.as_ref().map(|f| f.name.clone()).or_else(|| others.iter().find_map(|(id, _)| self.members[id].file.as_ref().map(|f| f.name.clone())));
-                let title = self.movie.as_ref().map(|m| m.title.clone()).or_else(|| shown.as_deref().map(media::title_from_name));
+                let title = self.movie.as_ref().map(|m| m.title.clone()).or_else(|| self.episode.as_ref().map(|e| e.show.clone())).or_else(|| shown.as_deref().map(media::title_from_name));
                 ui.horizontal_top(|ui| {
                     ui.spacing_mut().item_spacing.x = 28.0;
                     let poster = if main < 560.0 { vec2(150.0, 225.0) } else if compact { vec2(210.0, 315.0) } else { vec2(260.0, 390.0) };
@@ -267,6 +267,9 @@ impl App {
                             Some(title) => common::clipped(ui, title, theme::semibold(if main < 560.0 { text::HEADLINE } else if compact { 50.0 } else { 60.0 }), color::WOOL, 2),
                             None => common::label(ui, "No film chosen yet", theme::semibold(text::HEADLINE), color::TEXT_3),
                         };
+                        if let Some(line) = self.episode_line() {
+                            common::clipped(ui, &line, theme::semibold(20.0), color::AMBER, 1);
+                        }
                         let facts = self.film_facts();
                         if !facts.is_empty() {
                             ui.horizontal_wrapped(|ui| {

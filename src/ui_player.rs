@@ -34,6 +34,7 @@ enum Menu {
     Leave,
     StartRoom,
     Home,
+    Intro,
 }
 
 /// The title's menu while it is on screen. It opens with a small spring, a highlight
@@ -76,6 +77,45 @@ const MENU_ROW: f32 = 44.0;
 const MENU_PAD: f32 = 8.0;
 const MENU_HEAD: f32 = 34.0;
 const MENU_GAP: f32 = 13.0;
+
+/// What the button beside play offers for an episode.
+enum IntroButton {
+    /// No intro known for this show yet.
+    Mark,
+    /// Marking: the intro started this many seconds ago.
+    Ending(f64),
+    Skip,
+}
+
+/// The pill beside play. `look`: 0 quiet, 1 marking (amber outline that breathes), 2 amber.
+fn intro_pill(ui: &mut Ui, icon: Icon, words: &str, look: u8, tip: &str) -> egui::Response {
+    let galley = ui.painter().layout_no_wrap(words.to_owned(), theme::medium(text::BUTTON), color::WOOL);
+    let (rect, response) = ui.allocate_exact_size(vec2(galley.size().x + 52.0, size::CONTROL), Sense::click());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, words));
+    let hover = ui.ctx().animate_bool_with_time(response.id.with("h"), response.hovered(), 0.12);
+    let press = ui.ctx().animate_bool_with_time(response.id.with("p"), response.is_pointer_button_down_on(), 0.07);
+    let arrive = ui.ctx().animate_bool_with_time(response.id.with("in").with(look), true, 0.25);
+    let shown = rect.shrink(1.5 * press);
+    let painter = ui.painter();
+    let (fill, edge, ink) = match look {
+        2 => (color::AMBER.lerp_to_gamma(color::WOOL, 0.18 * hover), color::AMBER, color::NIGHT),
+        1 => {
+            let breathe = (ui.input(|i| i.time) as f32 * 3.0).sin() * 0.5 + 0.5;
+            ui.ctx().request_repaint();
+            (color::AMBER.gamma_multiply(0.14 + 0.10 * breathe + 0.08 * hover), color::AMBER, color::WOOL)
+        }
+        _ => (color::WHITE_08.gamma_multiply(1.0 + hover), color::WHITE_16, color::TEXT_2.lerp_to_gamma(color::WOOL, hover)),
+    };
+    painter.rect_filled(shown, radius::PILL, fill.gamma_multiply(arrive));
+    painter.rect_stroke(shown, radius::PILL, Stroke::new(1.0_f32, edge.gamma_multiply(arrive)), StrokeKind::Inside);
+    icons::paint(painter, Rect::from_center_size(pos2(shown.left() + 22.0, shown.center().y), Vec2::splat(16.0)), icon, ink.gamma_multiply(arrive));
+    painter.galley(pos2(shown.left() + 36.0 + 2.0 * hover * f32::from(look == 2), shown.center().y - galley.size().y / 2.0), galley, ink.gamma_multiply(arrive));
+    theme::focus_ring(painter, rect, radius::PILL, &response);
+    if response.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    response.on_hover_text(tip)
+}
 
 fn presser<'a>(who: &'a WhoPressed, slot: Slot) -> Option<Presser<'a>> {
     let (press, alpha) = who.showing(slot)?;
@@ -220,6 +260,7 @@ impl App {
         let mut top = ui.new_child(UiBuilder::new().max_rect(screen));
         top.set_clip_rect(screen);
         let dock = self.dock(&mut top, screen, backdrop, alpha, pos, dur, paused);
+        self.next_episode_pill(&mut top, rect, backdrop, pos, dur);
         let fetching = self.fetch.as_ref().is_some_and(|f| !f.finished);
         self.overlay_chat(ui, &painter, rect, rect.top() + EDGE + if fetching { 52.0 } else { 0.0 }, backdrop);
 
@@ -270,9 +311,13 @@ impl App {
         let mut faded = painter.clone();
         faded.set_opacity(alpha);
         let fade = |c: Color32| c.gamma_multiply(alpha);
-        let title = self.movie.as_ref().map(|m| m.title.clone()).or_else(|| self.file.as_ref().map(|f| crate::media::title_from_name(&f.name))).unwrap_or_else(|| "Lamma".into());
+        let title = self.movie.as_ref().map(|m| m.title.clone()).or_else(|| self.episode.as_ref().map(|e| e.show.clone())).or_else(|| self.file.as_ref().map(|f| crate::media::title_from_name(&f.name))).unwrap_or_else(|| "Lamma".into());
+        let title = match self.episode_numbers() {
+            Some((season, episode)) => format!("{title} · S{season} E{episode}"),
+            None => title,
+        };
         let title = painter.layout_no_wrap(title, theme::semibold(17.0), color::WOOL);
-        let title_w = title.size().x.min(280.0);
+        let title_w = title.size().x.min(320.0);
 
         let in_room = self.in_room();
         let people: Vec<(String, String, crate::Identity)> = std::iter::once((self.my_key(), self.name.clone(), self.my_identity()))
@@ -431,6 +476,11 @@ impl App {
             Some(Menu::Subtitle) => self.subtitle_dialog(),
             Some(Menu::Settings) => self.open_settings(0),
             Some(Menu::Keys) => self.show_keys = true,
+            Some(Menu::Intro) => {
+                self.save_intro(None);
+                self.intro_mark = None;
+                self.toasts.info("Use the Mark intro button next to play: once when the intro starts, once when it ends.");
+            }
             Some(Menu::Leave) => self.leave_room(),
             Some(Menu::StartRoom) => {
                 self.create_room();
@@ -443,6 +493,68 @@ impl App {
                 self.home = true;
             }
             None => {}
+        }
+    }
+
+    /// Which intro button to show beside play right now, if any.
+    fn intro_button(&self, pos: f64, dur: f64) -> Option<IntroButton> {
+        self.episode.as_ref()?;
+        if self.in_lobby() {
+            return None;
+        }
+        if let Some(start) = self.intro_mark {
+            return Some(IntroButton::Ending(pos - start));
+        }
+        match self.intro() {
+            Some(intro) => (!self.intro_skipped && intro.skip_from(pos, dur).is_some()).then_some(IntroButton::Skip),
+            // No intro known: offer to mark one during the first part of the episode.
+            None => (pos < if dur > 0.0 { (dur * 0.5).min(600.0) } else { 600.0 }).then_some(IntroButton::Mark),
+        }
+    }
+
+    /// "Next episode", at the top of the film, in the last moments of an episode.
+    fn next_episode_pill(&mut self, ui: &mut Ui, film: Rect, backdrop: Backdrop, pos: f64, dur: f64) {
+        let ctx = ui.ctx().clone();
+        let lead = (dur * 0.1).min(120.0).max(20.0);
+        let due = self.next_file.is_some() && dur > 0.0 && dur - pos <= lead && !self.in_lobby();
+        let t = self.motion.toggle(&ctx, Id::new("next-episode"), due, Duration::from_millis(320));
+        let Some((_, next)) = &self.next_file else { return };
+        if t <= 0.0 {
+            return;
+        }
+        let words = format!("S{} · E{}", next.season_or_one(), next.episode);
+        let painter = ui.painter().clone();
+        let label = painter.layout_no_wrap("Next episode".to_owned(), theme::semibold(16.0), color::WOOL);
+        let detail = painter.layout_no_wrap(words, theme::mono_medium(12.5), color::TEXT_2);
+        let width = 18.0 + label.size().x + 12.0 + detail.size().x + 14.0 + 36.0 + 8.0;
+        // Top centre of the film; to the right of the room's line if the window is narrow.
+        let left = (film.center().x - width / 2.0).max(self.pill_rect.right() + 16.0).min(film.right() - EDGE - width);
+        let ease = motion::ease_out_cubic(t);
+        let rect = Rect::from_min_size(pos2(left, film.top() + EDGE + 4.0 - 18.0 * (1.0 - ease)), vec2(width, 48.0));
+        let response = ui.interact(rect, Id::new("next-episode-button"), Sense::click());
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Next episode"));
+        let hover = ctx.animate_bool_with_time(response.id.with("h"), response.hovered(), 0.14);
+        let press = ctx.animate_bool_with_time(response.id.with("p"), response.is_pointer_button_down_on(), 0.07);
+        let shown = rect.expand(1.5 * hover - 1.5 * press);
+        painter.add(egui::Shadow { offset: [0, 8], blur: 24, spread: 0, color: Color32::from_black_alpha((90.0 * ease) as u8) }.as_shape(shown, radius::PILL));
+        glass::paint_with_alpha(&painter, shown, radius::PILL, GlassKind::Text, backdrop, ease);
+        painter.rect_filled(shown, radius::PILL, Color32::from_rgba_unmultiplied(16, 14, 22, (120.0 * ease) as u8));
+        painter.rect_stroke(shown, radius::PILL, Stroke::new(1.0_f32, color::AMBER.gamma_multiply((0.35 + 0.65 * hover) * ease)), StrokeKind::Inside);
+        let cy = shown.center().y;
+        let mut x = shown.left() + 18.0;
+        painter.galley(pos2(x, cy - label.size().y / 2.0), label.clone(), color::WOOL.gamma_multiply(ease));
+        x += label.size().x + 12.0;
+        painter.galley(pos2(x, cy - detail.size().y / 2.0), detail, color::TEXT_2.gamma_multiply(ease));
+        let disc = pos2(shown.right() - 8.0 - 18.0 + 2.0 * hover, cy);
+        painter.circle_filled(disc, 18.0, color::AMBER.gamma_multiply(ease));
+        icons::paint(&painter, Rect::from_center_size(disc, Vec2::splat(16.0)), Icon::Next, color::NIGHT.gamma_multiply(ease));
+        theme::focus_ring(&painter, rect, radius::PILL, &response);
+        if response.hovered() {
+            ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        let tip = if self.in_room() { "Open the next episode for everyone. It waits at the start until someone presses play." } else { "Open the next episode" };
+        if response.on_hover_text(tip).clicked() {
+            self.next_episode();
         }
     }
 
@@ -478,6 +590,9 @@ impl App {
         row(Menu::Open, Icon::Film, "Open another film…", None, false, true);
         if in_room {
             row(Menu::Subtitle, Icon::Subtitles, "Add a subtitle for everyone…", None, false, false);
+        }
+        if self.episode.is_some() && self.intro().is_some() {
+            row(Menu::Intro, Icon::History, "Mark the intro again", self.intro().map(|i| clock(i.length)), false, false);
         }
         row(Menu::Settings, Icon::Settings, "Settings", None, false, true);
         row(Menu::Keys, Icon::Keyboard, "Keyboard shortcuts", Some("?".into()), false, false);
@@ -760,12 +875,32 @@ impl App {
         let mut toggle_tray = false;
         let mut toggle_chat = false;
         let mut send_from_dock = false;
+        let (mut skip_intro, mut mark_intro) = (false, false);
         let mut react_rect = Rect::NOTHING;
         let mut cc_response = None;
         {
             let ui = &mut row_ui;
             if widgets::play_button(ui, &mut avatars, paused, backdrop, 1.0, presser(&self.who, Slot::PlayPause)).clicked() {
                 act = Some(Act::TogglePause);
+            }
+            // Series and anime: the intro button lives beside play.
+            match self.intro_button(pos, dur) {
+                Some(IntroButton::Skip) => {
+                    if intro_pill(ui, Icon::Next, "Skip intro", 2, "Jump past the opening titles, for everyone").clicked() {
+                        skip_intro = true;
+                    }
+                }
+                Some(IntroButton::Mark) => {
+                    if intro_pill(ui, Icon::Plus, "Mark intro", 0, "Press when the opening titles start, and again when they end. Later episodes then get a Skip intro button.").clicked() {
+                        mark_intro = true;
+                    }
+                }
+                Some(IntroButton::Ending(since)) => {
+                    if intro_pill(ui, Icon::Check, &format!("Intro ends here · {}", clock(since.max(0.0))), 1, "Press the moment the opening titles end").clicked() {
+                        mark_intro = true;
+                    }
+                }
+                None => {}
             }
             let (gap, _) = ui.allocate_exact_size(vec2(9.0, 28.0), Sense::hover());
             ui.painter().vline(gap.center().x, gap.y_range(), Stroke::new(1.0_f32, color::WHITE_16));
@@ -930,6 +1065,12 @@ impl App {
             self.pin_moment(sticker);
         }
 
+        if skip_intro {
+            self.skip_intro();
+        }
+        if mark_intro {
+            self.mark_intro();
+        }
         if toggle_tray {
             self.tray_open = !self.tray_open;
         }

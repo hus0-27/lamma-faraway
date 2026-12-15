@@ -16,6 +16,7 @@ mod media;
 mod net;
 mod player;
 mod settings;
+mod shows;
 mod subs;
 mod sync;
 mod tmdb;
@@ -148,6 +149,7 @@ struct Fetching {
 /// Results coming back from the background downloads.
 enum Fetched {
     Movie { asked: String, found: Result<Option<MovieCard>, String> },
+    Show { asked: String, found: Result<Option<tmdb::ShowCard>, String> },
     Poster { path: String, bytes: Result<Vec<u8>, String> },
     /// The lobby's wide still, already decoded (it is large).
     Backdrop { path: String, image: Option<egui::ColorImage> },
@@ -204,6 +206,26 @@ struct App {
     room_menu: Option<ui_player::RoomMenu>,
     /// How visible the player's controls are (0 hidden, 1 shown), for what lines up with them.
     controls_alpha: f32,
+    /// Every series and anime watched here: its episodes and its intro.
+    shows: shows::Store,
+    /// What the open file's name says: which episode of which show. `None` for a film.
+    episode: Option<shows::Episode>,
+    /// The open episode as TMDB knows it.
+    show: Option<tmdb::ShowCard>,
+    /// The file of the episode after this one, if it is on this computer.
+    next_file: Option<(String, shows::Episode)>,
+    /// Marking the intro: where it started.
+    intro_mark: Option<f64>,
+    /// "Skip intro" was used in this episode; it comes back with the next one.
+    intro_skipped: bool,
+    /// The next file opens paused at its start, waiting for the room.
+    open_paused: bool,
+    /// Home's library: 0 films, 1 series, 2 anime.
+    library_tab: usize,
+    /// The show open in the library, its season, and its episode files found on this computer.
+    open_show: Option<(String, u32, std::collections::BTreeMap<(u32, u32), std::path::PathBuf>)>,
+    /// The episode file after each finished one, looked up once for the library.
+    next_cache: std::collections::HashMap<String, Option<(String, u32, u32)>>,
     /// Held while this window uses the profile's lasting network key.
     _key_lock: Option<std::fs::File>,
     /// While set, we are paused by "Sync now" and resume at this moment.
@@ -429,6 +451,17 @@ impl App {
             copied: None,
             room_menu: None,
             controls_alpha: 1.0,
+            shows: data_folder.as_deref().map(shows::Store::load).unwrap_or_default(),
+            episode: None,
+            show: None,
+            next_file: None,
+            intro_mark: None,
+            intro_skipped: false,
+            open_paused: false,
+            // Open the library on the shelf last watched from.
+            library_tab: data_folder.as_deref().map(history::History::load).and_then(|h| h.movies.first().map(|m| m.episode.as_ref().map_or(0, |e| if e.anime { 2 } else { 1 }))).unwrap_or(0),
+            open_show: None,
+            next_cache: Default::default(),
             _key_lock: key_lock,
             hold_until: None,
             toasts: ld::toast::Toasts::new(),
@@ -549,6 +582,7 @@ impl App {
         }
         // Close the book on whatever was playing before.
         self.record_history();
+        self.next_cache.clear();
         self.watched = false;
         self.home = false;
         self.page = Page::Main;
@@ -576,9 +610,16 @@ impl App {
         self.net.share.set_allowed(self.prefs.share_file);
         self.file = Some(file);
         self.persist_chat();
+        // A series or anime episode, by its name; and the one after it, if it is here.
+        self.episode = shows::parse(std::path::Path::new(path));
+        self.show = None;
+        self.next_file = self.episode.as_ref().and_then(|_| shows::next_after(std::path::Path::new(path))).map(|(p, e)| (p.to_string_lossy().into_owned(), e));
+        self.intro_mark = None;
+        self.intro_skipped = false;
+        let wait = std::mem::take(&mut self.open_paused);
         if let Some(p) = &self.player {
             // Alone, a file plays at once. In a room (or on the way into one) it waits.
-            p.load(path, !(self.in_lobby() || matches!(self.link, Link::Connecting)));
+            p.load(path, !(wait || self.in_lobby() || matches!(self.link, Link::Connecting)));
         }
         self.ready = false;
         self.send_presence();
@@ -682,9 +723,10 @@ impl App {
         self.last_record = Instant::now();
         let (true, Some(folder), Some(file), Some(position)) = (self.watched, &self.data_folder, &self.file, self.my_position()) else { return };
         let from_name = media::title_from_name(&file.name);
-        let (title, year) = match &self.movie {
-            Some(movie) => (movie.title.clone(), movie.year.clone()),
-            None => {
+        let (title, year) = match (&self.movie, &self.episode) {
+            (Some(movie), _) => (movie.title.clone(), movie.year.clone()),
+            (None, Some(ep)) => (ep.show.clone(), String::new()),
+            (None, None) => {
                 let (title, year) = media::split_year(&from_name);
                 (title.to_string(), year.unwrap_or_default().to_string())
             }
@@ -706,6 +748,17 @@ impl App {
                 duration: self.my_duration(),
                 position,
                 with: &with,
+                episode: self.episode.as_ref().map(|ep| {
+                    let (season, episode) = self.episode_numbers().unwrap_or((ep.season_or_one(), ep.episode));
+                    history::EpisodeRef {
+                        show: self.show_key().unwrap_or_default(),
+                        show_title: self.show.as_ref().map_or(ep.show.clone(), |s| s.title.clone()),
+                        season,
+                        episode,
+                        name: self.show.as_ref().map(|s| s.episode_name.clone()).unwrap_or_default(),
+                        anime: self.show.as_ref().is_some_and(|s| s.anime),
+                    }
+                }),
             },
         );
         if let Err(error) = self.history.save(folder) {
@@ -755,6 +808,18 @@ impl App {
         let (Some(key), Some(file)) = (self.tmdb_key.clone(), &self.file) else { return };
         let asked = media::title_from_name(&file.name);
         let (tx, ctx) = (self.fetch_tx.clone(), self.ctx.clone());
+        if let Some(ep) = self.episode.clone() {
+            // An episode: look the show up, not a film of that name.
+            self.movie = None;
+            self.poster = None;
+            self.backdrop = None;
+            std::thread::spawn(move || {
+                let found = tmdb::lookup_show(&key, &ep.show, ep.season, ep.episode);
+                let _ = tx.send(Fetched::Show { asked: ep.show, found });
+                ctx.request_repaint();
+            });
+            return;
+        }
         std::thread::spawn(move || {
             let (title, year) = media::split_year(&asked);
             let found = tmdb::lookup(&key, title, year);
@@ -806,6 +871,14 @@ impl App {
                     self.set_movie(card);
                 }
                 Fetched::Movie { asked, found: Ok(None) } => self.toast(format!("TMDB has no match for \"{asked}\"")),
+                Fetched::Show { found: Ok(Some(card)), .. } => {
+                    if self.in_room() {
+                        self.net.send(Cmd::Send(Body::Show(card.clone())));
+                    }
+                    self.set_show(card);
+                }
+                Fetched::Show { asked, found: Ok(None) } => self.toast(format!("TMDB has no series called \"{asked}\"")),
+                Fetched::Show { found: Err(error), .. } => self.toast(error),
                 Fetched::Movie { found: Err(error), .. } => self.toast(error),
                 Fetched::Poster { path, bytes: Ok(bytes) } => {
                     // Only keep it if it is still the poster we want.
@@ -906,8 +979,13 @@ impl App {
                             // Introduce ourselves to the newcomer right away,
                             // and tell them what we're watching.
                             self.send_presence();
-                            if let Some(card) = &self.movie {
+                            if let Some(card) = &self.show {
+                                self.net.send(Cmd::Send(Body::Show(card.clone())));
+                            } else if let Some(card) = &self.movie {
                                 self.net.send(Cmd::Send(Body::Movie(card.clone())));
+                            }
+                            if let Some(intro) = self.intro() {
+                                self.net.send(Cmd::Send(Body::Intro { start: intro.start, length: intro.length }));
                             }
                             self.send_subtitle();
                             if self.room.rev > 0 {
@@ -972,7 +1050,47 @@ impl App {
                             self.toasts.about(identity, format!("{} left", m.name));
                         }
                     }
-                    Body::Movie(card) => self.set_movie(card),
+                    Body::Movie(card) => {
+                        if self.episode.is_none() {
+                            self.set_movie(card);
+                        }
+                    }
+                    Body::Show(card) => self.set_show(card),
+                    Body::Intro { start, length } => {
+                        let intro = shows::Intro { start, length };
+                        if self.episode.is_some() && self.intro() != Some(intro) && length >= 5.0 {
+                            self.save_intro(Some(intro));
+                            let who = self.members.get(&from).map_or("Someone".to_string(), |m| m.name.clone());
+                            let identity = self.identity_of(&from);
+                            self.toasts.about(identity, format!("{who} marked the intro ({})", clock(length)));
+                        }
+                    }
+                    Body::SkipIntro { position } => {
+                        if self.room.controller.as_ref().is_some_and(|c| *c != from) || self.stage != Stage::Watching {
+                            continue;
+                        }
+                        if let Some(m) = self.members.get_mut(&from) {
+                            m.position = Some(position);
+                            m.last_seen = at;
+                        }
+                        if let Some(p) = &self.player {
+                            p.seek_to(position);
+                        }
+                        if self.hold_until.take().is_some() {
+                            self.set_paused(false);
+                        }
+                        self.intro_skipped = true;
+                        let who = self.members.get(&from).map_or("Someone".to_string(), |m| m.name.clone());
+                        let identity = self.identity_of(&from);
+                        self.toasts.about(identity, format!("{who} skipped the intro"));
+                    }
+                    Body::NextEpisode { season, episode } => {
+                        if self.room.controller.as_ref().is_some_and(|c| *c != from) {
+                            continue;
+                        }
+                        let who = self.members.get(&from).map_or("Someone".to_string(), |m| m.name.clone());
+                        self.follow_to_episode(season, episode, &who, &from);
+                    }
                     Body::Subtitle { id, name, index, total, data } => {
                         if self.subtitle.as_ref().is_some_and(|s| s.id == id) {
                             continue;
@@ -1585,6 +1703,150 @@ impl App {
         }
         self.messages.push(message);
         self.persist_chat();
+    }
+
+    /// The open show's key in the shows store.
+    fn show_key(&self) -> Option<String> {
+        let ep = self.episode.as_ref()?;
+        Some(shows::key_for(self.show.as_ref().map(|s| s.id), &ep.show))
+    }
+
+    /// (season, episode) of what is open: TMDB's numbering once known, else the file name's.
+    fn episode_numbers(&self) -> Option<(u32, u32)> {
+        let ep = self.episode.as_ref()?;
+        Some(self.show.as_ref().map_or((ep.season_or_one(), ep.episode), |s| (s.season, s.episode)))
+    }
+
+    /// "Season 1 · Episode 3 · Name", for an episode.
+    fn episode_line(&self) -> Option<String> {
+        let (season, episode) = self.episode_numbers()?;
+        Some(self.show.as_ref().map_or_else(|| format!("Season {season} · Episode {episode}"), tmdb::ShowCard::line))
+    }
+
+    fn intro(&self) -> Option<shows::Intro> {
+        self.shows.shows.get(&self.show_key()?)?.intro
+    }
+
+    fn save_shows(&self) {
+        if let Some(folder) = &self.data_folder {
+            self.shows.save(folder);
+        }
+    }
+
+    fn save_intro(&mut self, intro: Option<shows::Intro>) {
+        let (Some(key), Some(ep)) = (self.show_key(), &self.episode) else { return };
+        let title = ep.show.clone();
+        let show = self.shows.shows.entry(key).or_default();
+        if show.title.is_empty() {
+            show.title = title;
+        }
+        show.intro = intro;
+        self.save_shows();
+    }
+
+    /// TMDB's details for the open episode: shown like a film's, and kept for the library.
+    fn set_show(&mut self, card: tmdb::ShowCard) {
+        let Some(ep) = &self.episode else { return };
+        // Details for another episode (a friend one ahead, a slow answer) are not ours.
+        if ep.season.is_some_and(|season| (season, ep.episode) != (card.season, card.episode)) {
+            return;
+        }
+        let key = shows::key_for(Some(card.id), "");
+        self.shows.adopt(&shows::key_for(None, &ep.show), &key);
+        let show = self.shows.shows.entry(key).or_default();
+        show.title = card.title.clone();
+        show.year = card.year.clone();
+        show.anime = card.anime;
+        show.poster = card.poster.clone();
+        if !card.episodes.is_empty() {
+            show.seasons.insert(card.season, card.episodes.clone());
+        }
+        self.save_shows();
+        self.set_movie(card.as_movie());
+        self.show = Some(card);
+    }
+
+    /// The intro button, first press: the opening starts here. Second press: it ends here.
+    fn mark_intro(&mut self) {
+        let Some(position) = self.my_position() else { return };
+        match self.intro_mark.take() {
+            None => {
+                self.intro_mark = Some(if position < 3.0 { 0.0 } else { position });
+                self.toasts.info("Press it again the moment the intro ends.");
+            }
+            Some(start) if position - start >= 5.0 => {
+                let intro = shows::Intro { start, length: position - start };
+                self.save_intro(Some(intro));
+                self.intro_skipped = true;
+                if self.in_room() {
+                    self.net.send(Cmd::Send(Body::Intro { start: intro.start, length: intro.length }));
+                }
+                self.toasts.success(format!("Intro saved: {}. The next episodes get a Skip intro button.", clock(intro.length)));
+            }
+            Some(_) => self.toasts.info("That was too short to be an intro. Mark where it starts again."),
+        }
+    }
+
+    /// Jump past the opening titles, for the whole room. The button then stays away until the next episode.
+    fn skip_intro(&mut self) {
+        let (Some(intro), Some(position)) = (self.intro(), self.my_position()) else { return };
+        let Some(to) = intro.skip_from(position, self.my_duration()) else { return };
+        if self.in_room() && !self.can_control() {
+            self.toast("Only the person steering this room can skip the intro".into());
+            return;
+        }
+        if let Some(p) = &self.player {
+            p.seek_to(to);
+        }
+        if self.in_room() {
+            self.net.send(Cmd::Send(Body::SkipIntro { position: to }));
+        }
+        self.intro_skipped = true;
+    }
+
+    /// The next episode, for the whole room: it opens at its start and waits for play.
+    fn next_episode(&mut self) {
+        let Some((path, ep)) = self.next_file.clone() else { return };
+        if self.in_room() && !self.can_control() {
+            self.toast("Only the person steering this room can move to the next episode".into());
+            return;
+        }
+        if self.in_room() {
+            self.net.send(Cmd::Send(Body::NextEpisode { season: ep.season_or_one(), episode: ep.episode }));
+            self.open_paused = true;
+            self.hold_until = None;
+        }
+        self.open_path(&path);
+    }
+
+    /// A friend moved the room to another episode: open ours, or go and fetch it.
+    fn follow_to_episode(&mut self, season: u32, episode: u32, who: &str, from: &str) {
+        let (Some(file), Some(ep)) = (&self.file, &self.episode) else { return };
+        if (ep.season_or_one(), ep.episode) == (season, episode) {
+            return;
+        }
+        let folder = std::path::Path::new(&file.path).parent().map(std::path::Path::to_path_buf);
+        let exact = folder.as_deref().and_then(|f| shows::find_in(f, &ep.show, season, episode)).map(|p| p.to_string_lossy().into_owned());
+        // Named differently here, but the one after ours is the same episode.
+        let mine = exact.or_else(|| self.next_file.as_ref().map(|(path, _)| path.clone()));
+        let identity = self.identity_of(from);
+        match mine {
+            Some(path) => {
+                self.open_paused = true;
+                self.hold_until = None;
+                self.open_path(&path);
+                self.toasts.about(identity, format!("{who} started episode {episode}. Press play when everyone is set."));
+            }
+            None => {
+                // Not on this computer: step out to the lobby, where it can be fetched or opened.
+                self.record_history();
+                self.set_paused(true);
+                self.stage = Stage::Lobby;
+                self.ready = false;
+                self.send_presence();
+                self.toasts.about(identity, format!("{who} started episode {episode}, which is not on this computer. Fetch it here, or open your copy."));
+            }
+        }
     }
 
     fn can_control(&self) -> bool {
