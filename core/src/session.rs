@@ -274,6 +274,11 @@ pub struct Session {
     pub troubled: HashMap<String, Trouble>,
     /// Paused until these members are back (someone pressed Sync for them).
     pub waiting_for: Vec<String>,
+    /// Whose colour the player wears: the last person to press play, pause, seek or Sync
+    /// (`None` is you), and since when, so the change can glide.
+    pub accent_by: Option<Identity>,
+    pub accent_since: Instant,
+    accent_from: Color32,
 }
 
 impl Session {
@@ -402,6 +407,9 @@ impl Session {
             outbox: Vec::new(),
             troubled: Default::default(),
             waiting_for: Vec::new(),
+            accent_by: None,
+            accent_since: Instant::now(),
+            accent_from: Color32::TRANSPARENT,
         }
     }
 
@@ -1305,6 +1313,7 @@ impl Session {
                 })
             }
             Body::SyncNow => {
+                self.wear_colour_of(Some(identity));
                 self.who.record(Control::Sync, who, Some(identity));
                 self.autohide.wake();
                 self.sync_now(Some((who, identity)));
@@ -1316,6 +1325,7 @@ impl Session {
         let chosen = |p: f64| self.start_at.is_some_and(|at| (at - p).abs() < 0.6) && self.stage == Stage::Lobby;
         let control = control.filter(|c| !(*c == ld::who_pressed::Control::Seek && self.my_position().is_some_and(chosen)));
         if let Some(control) = control {
+            self.wear_colour_of(Some(identity));
             let mut line = self.who.record(control, who, Some(identity));
             if let (Control::Seek, Some(position)) = (control, self.my_position()) {
                 line = format!("{who} jumped to {}", clock(position));
@@ -1334,6 +1344,9 @@ impl Session {
             let who = self.room.controller.as_ref().and_then(|id| self.members.get(id)).map_or("one person".to_string(), |m| m.name.clone());
             self.toast(format!("Only {who} can play, pause and seek in this room"));
             return;
+        }
+        if matches!(act, Act::TogglePause | Act::Seek(_) | Act::SyncNow) && !self.in_lobby() {
+            self.wear_colour_of(None);
         }
         match act {
             Act::TogglePause if self.in_lobby() => {
@@ -1522,7 +1535,7 @@ impl Session {
                 let text = if want.character != got.character {
                     format!("{} was taken, so you're {} here", want.character.label(), got.character.label())
                 } else {
-                    format!("{} {} was taken, so you're {} here", want.badge.label(), want.character.label(), got.badge.label().to_lowercase())
+                    format!("{} is someone else's colour here, so you're {} here", want.badge.label(), got.badge.label().to_lowercase())
                 };
                 self.toast(text);
             }
@@ -2075,6 +2088,50 @@ impl Session {
                 self.send_presence();
             }
         }
+    }
+
+    /// Everyone still fetching this film (you included), each with how much has arrived
+    /// (0 to 1), most first: drawn on the timeline in each person's colour.
+    pub fn fetch_fills(&self) -> Vec<(Identity, f32)> {
+        let mut fills = Vec::new();
+        if let Some(f) = self.fetch.as_ref().filter(|f| !f.finished) {
+            let (done, total) = f.download.progress();
+            fills.push((self.my_identity(), (done as f64 / total.max(1) as f64) as f32));
+        }
+        let mine = self.file.as_ref().map(|f| f.fingerprint.as_str());
+        for (id, m) in &self.members {
+            if let Some((file, pct)) = m.file.as_ref().and_then(|f| Some((f, f.fetching?))) {
+                if m.fresh() && Some(file.fingerprint.as_str()) == mine.or(Some(file.fingerprint.as_str())) {
+                    fills.push((self.identity_of(id), f32::from(pct.min(100)) / 100.0));
+                }
+            }
+        }
+        fills.sort_by(|a, b| b.1.total_cmp(&a.1));
+        fills
+    }
+
+    /// The player takes on this person's colour (`None`: yours), gliding from the old one.
+    pub fn wear_colour_of(&mut self, who: Option<Identity>) {
+        let from = self.accent();
+        self.accent_by = who;
+        self.accent_since = Instant::now();
+        self.accent_from = from;
+    }
+
+    /// The player's colour right now: the play button, the seek bar, the volume.
+    pub fn accent(&self) -> Color32 {
+        let to = self.accent_by.map_or_else(|| self.my_identity().badge, |i| i.badge).color();
+        let t = if self.reduced_motion { 1.0 } else { (self.accent_since.elapsed().as_secs_f32() / 0.45).min(1.0) };
+        if self.accent_from == Color32::TRANSPARENT || t >= 1.0 {
+            return to;
+        }
+        let t = 1.0 - (1.0 - t).powi(3);
+        self.accent_from.lerp_to_gamma(to, t)
+    }
+
+    /// Is the player's colour still gliding (keep drawing)?
+    pub fn accent_moving(&self) -> bool {
+        !self.reduced_motion && self.accent_since.elapsed().as_secs_f32() < 0.45
     }
 
     /// Pause here until the friends with connection trouble are back.

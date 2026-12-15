@@ -368,6 +368,8 @@ impl App {
         self.doodle_tint = Some(now);
         let drift = if self.motion.reduced { 0.0 } else { self.art_clock() * 0.012 };
         self.art.doodles_in_colour(&painter, ctx.screen_rect(), fade, now, drift);
+        // Your colours fade away down the page, onto a faint map.
+        self.art.fade_to_map(&painter, ctx.screen_rect(), fade);
         if moving || !self.motion.reduced {
             ctx.request_repaint_after(std::time::Duration::from_millis(if moving { 16 } else { 50 }));
         }
@@ -410,7 +412,10 @@ impl App {
                             common::label(ui, "Display name", theme::medium(text::SMALL), color::TEXT_2);
                             self.name_field(ui, (ui.available_width() - 30.0).max(160.0));
                             common::label(ui, shown.describe(), theme::body(text::BODY), color::TEXT_2);
-                            let (words, tint) = if shown != wish {
+                            let (words, tint) = if shown.character == wish.character && shown.badge != wish.badge {
+                                let taker = holders.iter().find(|h| h.1 == wish.badge).map_or("someone".to_string(), |h| h.2.clone());
+                                (format!("{} is {taker}'s colour here, so the room shows you in {}.", wish.badge.label(), shown.badge.label().to_lowercase()), color::WARN)
+                            } else if shown != wish {
                                 let taker = holders.iter().find(|h| h.0 == wish.character).map_or("someone".to_string(), |h| h.2.clone());
                                 (format!("{} is {taker}'s here, so the room shows you as {}.", wish.character.label(), shown.character.label()), color::WARN)
                             } else if self.in_room() {
@@ -466,21 +471,36 @@ impl App {
                     ui.add_space(14.0);
                     common::label(ui, "Colour", theme::medium(16.0), color::WOOL);
                     ui.add_space(4.0);
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 14.0;
+                    // Each colour belongs to one person in a room: a friend's colour shows their face.
+                    let colours_left = holders.len() + 1 <= Badge::ALL.len();
+                    let n = Badge::ALL.len() as f32;
+                    let cell = ((ui.available_width() - (n - 1.0) * 8.0) / n).clamp(38.0, 48.0);
+                    let r = cell / 2.0 - 3.0;
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing = vec2(8.0, 10.0);
                         for badge in Badge::ALL {
-                            let (rect, response) = ui.allocate_exact_size(Vec2::splat(48.0), Sense::click());
-                            response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::RadioButton, true, wish.badge == *badge, badge.label()));
+                            let holder = holders.iter().find(|h| h.1 == *badge);
+                            let blocked = colours_left && holder.is_some();
+                            let (rect, response) = ui.allocate_exact_size(Vec2::splat(cell), if blocked { Sense::hover() } else { Sense::click() });
+                            response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::RadioButton, !blocked, wish.badge == *badge, badge.label()));
                             let c = rect.center();
-                            ui.painter().circle_filled(c, 21.0, badge.color());
-                            ui.painter().circle_filled(c - vec2(6.0, 7.0), 7.0, Color32::from_white_alpha(70));
+                            let dim = if blocked { 0.35 } else { 1.0 };
+                            ui.painter().circle_filled(c, r, badge.color().gamma_multiply(dim));
+                            ui.painter().circle_filled(c - vec2(r * 0.29, r * 0.33), r * 0.33, Color32::from_white_alpha((70.0 * dim) as u8));
                             if wish.badge == *badge {
-                                ui.painter().circle_stroke(c, 23.0, Stroke::new(2.5_f32, color::WOOL));
+                                ui.painter().circle_stroke(c, r + 2.0, Stroke::new(2.5_f32, color::WOOL));
+                            }
+                            if let Some(h) = holder {
+                                avatars.paint_identity(ui.painter(), Rect::from_center_size(c + vec2(r * 0.6, r * 0.6), Vec2::splat(r)), &h.3);
                             }
                             if response.has_focus() {
-                                ui.painter().circle_stroke(c, 26.0, Stroke::new(2.0_f32, color::AMBER));
+                                ui.painter().circle_stroke(c, r + 5.0, Stroke::new(2.0_f32, color::AMBER));
                             }
-                            if response.on_hover_text(badge.label()).clicked() {
+                            let tip = match holder {
+                                Some(h) => format!("{} · {}'s colour here", badge.label(), h.2),
+                                None => badge.label().to_string(),
+                            };
+                            if response.on_hover_text(tip).clicked() && !blocked {
                                 pick.badge = *badge;
                             }
                         }

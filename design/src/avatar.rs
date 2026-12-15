@@ -97,6 +97,10 @@ fn badge_bytes(b: Badge) -> &'static [u8] {
         Badge::Green => include_bytes!("../assets/avatars/badges/green.png"),
         Badge::Blue => include_bytes!("../assets/avatars/badges/blue.png"),
         Badge::Pink => include_bytes!("../assets/avatars/badges/pink.png"),
+        Badge::Purple => include_bytes!("../assets/avatars/badges/purple.png"),
+        Badge::Cyan => include_bytes!("../assets/avatars/badges/cyan.png"),
+        Badge::Lime => include_bytes!("../assets/avatars/badges/lime.png"),
+        Badge::Caramel => include_bytes!("../assets/avatars/badges/caramel.png"),
     }
 }
 

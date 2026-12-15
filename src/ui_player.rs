@@ -860,14 +860,20 @@ impl App {
             self.seeking = None;
         }
         painter.rect_filled(Rect::from_min_max(pos2(x0, cy - 2.0), pos2(x1, cy + 2.0)), 2.0, fade(color::WHITE_16));
-        if let Some(f) = self.fetch.as_ref().filter(|f| !f.finished) {
-            // How much of a film still being fetched has arrived.
-            let (done, total) = f.download.progress();
-            let arrived = x0 + (done as f32 / total.max(1) as f32) * (x1 - x0);
-            painter.rect_filled(Rect::from_min_max(pos2(x0, cy - 2.0), pos2(arrived, cy + 2.0)), 2.0, fade(color::WHITE_16));
+        // A film still arriving, for whoever is fetching it and whoever is sending it: each
+        // fetcher's colour fills the bar as their copy arrives.
+        let fills = self.fetch_fills();
+        if !fills.is_empty() {
+            common::fetch_fills(&painter, x0, x1, cy, 6.0, &fills, self.started.elapsed().as_secs_f32(), alpha, self.motion.reduced);
+            ctx.request_repaint_after(Duration::from_millis(50));
         }
         let thumb = at(shown);
-        painter.rect_filled(Rect::from_min_max(pos2(x0, cy - 2.0), pos2(thumb, cy + 2.0)), 2.0, fade(color::AMBER));
+        // The bar and the play button wear the colour of whoever pressed last (you, at first).
+        let accent = self.accent();
+        if self.accent_moving() {
+            ctx.request_repaint();
+        }
+        painter.rect_filled(Rect::from_min_max(pos2(x0, cy - 2.0), pos2(thumb, cy + 2.0)), 2.0, fade(accent));
         let grow = ctx.animate_bool_with_time(seek.id.with("h"), seek.hovered() || seek.dragged(), 0.12);
         painter.circle_filled(pos2(thumb, cy), 7.0 + grow * 2.0, fade(color::WOOL));
         theme::focus_ring(&painter, rail, radius::XS, &seek);
@@ -941,7 +947,7 @@ impl App {
         let mut cc_response = None;
         {
             let ui = &mut row_ui;
-            if widgets::play_button(ui, &mut avatars, paused, backdrop, 1.0, presser(&self.who, Slot::PlayPause)).clicked() {
+            if widgets::play_button_in(ui, &mut avatars, paused, backdrop, 1.0, presser(&self.who, Slot::PlayPause), accent).clicked() {
                 act = Some(Act::TogglePause);
             }
             // Series and anime: the intro button lives beside play.

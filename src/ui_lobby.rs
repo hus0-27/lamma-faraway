@@ -233,6 +233,13 @@ impl App {
             let line = Rect::from_min_max(pos2(screen.left(), screen.bottom() - thick), screen.max);
             painter.rect_filled(line, 0.0, color::WHITE_16.gamma_multiply(fade));
             let end = x_of(position);
+            // A film still arriving: each fetcher's colour fills the line as their copy comes in.
+            let fills = self.fetch_fills();
+            if !fills.is_empty() {
+                let thick = 5.0 + 2.0 * near;
+                common::fetch_fills(painter, screen.left(), screen.right(), screen.bottom() - thick / 2.0, thick, &fills, self.started.elapsed().as_secs_f32(), fade, self.motion.reduced);
+                ctx.request_repaint_after(std::time::Duration::from_millis(50));
+            }
             painter.rect_filled(Rect::from_min_max(line.min, pos2(end, line.bottom())), 0.0, color::AMBER.gamma_multiply(fade));
             // A tick for each saved chat line, then the moments above them.
             for message in self.messages.iter().take(400) {

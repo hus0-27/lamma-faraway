@@ -18,6 +18,8 @@ pub enum Accent {
     Teal,
     Rose,
     Wool,
+    /// A person's colour: the player wears the colour of whoever pressed last.
+    Colour(Color32),
 }
 
 impl Accent {
@@ -28,6 +30,7 @@ impl Accent {
             Accent::Teal => Some(color::TEAL),
             Accent::Rose => Some(color::ROSE),
             Accent::Wool => Some(color::WOOL),
+            Accent::Colour(c) => Some(c),
         }
     }
 }
@@ -184,6 +187,25 @@ impl<'a> DockButton<'a> {
         };
         response.on_hover_text(tip)
     }
+}
+
+/// The play/pause button (52 pt) in a person's colour.
+pub fn play_button_in(
+    ui: &mut Ui,
+    avatars: &mut AvatarKit,
+    paused: bool,
+    backdrop: Backdrop,
+    alpha: f32,
+    presser: Option<Presser<'_>>,
+    colour: Color32,
+) -> Response {
+    let icon = if paused { Icon::Play } else { Icon::Pause };
+    DockButton::new(icon, "Play or pause (Space)", backdrop)
+        .accent(Accent::Colour(colour), true)
+        .side(size::PLAY)
+        .alpha(alpha)
+        .presser(presser)
+        .show(ui, avatars)
 }
 
 /// The amber play/pause button (52 pt).

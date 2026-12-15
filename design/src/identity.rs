@@ -53,7 +53,7 @@ named_enum!(
 );
 
 named_enum!(
-    /// The six colour badges.
+    /// The colour badges. New ones only ever go at the end (the room's messages number them).
     Badge {
         Red => "red", "Red",
         Orange => "orange", "Orange",
@@ -61,6 +61,10 @@ named_enum!(
         Green => "green", "Green",
         Blue => "blue", "Blue",
         Pink => "pink", "Pink",
+        Purple => "purple", "Purple",
+        Cyan => "cyan", "Cyan",
+        Lime => "lime", "Lime",
+        Caramel => "caramel", "Caramel",
     }
 );
 
@@ -106,6 +110,10 @@ impl Badge {
             Badge::Green => C::from_rgb(0x2F, 0xD0, 0x8A),
             Badge::Blue => C::from_rgb(0x4C, 0x8D, 0xFF),
             Badge::Pink => C::from_rgb(0xFF, 0x6F, 0xC8),
+            Badge::Purple => C::from_rgb(0xA7, 0x7B, 0xFF),
+            Badge::Cyan => C::from_rgb(0x2E, 0xC9, 0xD9),
+            Badge::Lime => C::from_rgb(0x9B, 0xD6, 0x2F),
+            Badge::Caramel => C::from_rgb(0xD0, 0x8A, 0x55),
         }
     }
 }
@@ -193,6 +201,8 @@ pub struct Resolved {
 
 /// The room's rule. `strict` = one character per person (the default room setting).
 /// Off: characters may repeat, but never the same character in the same colour.
+/// Either way each person has a colour of their own while there are colours to go round:
+/// it is their colour in the player (the play button, fetch progress, who pressed what).
 pub fn resolve(claims: &[Claim], strict: bool) -> Vec<Resolved> {
     let mut order: Vec<&Claim> = claims.iter().collect();
     order.sort_by(|a, b| {
@@ -202,6 +212,7 @@ pub fn resolve(claims: &[Claim], strict: bool) -> Vec<Resolved> {
     });
     let mut taken_chars: HashSet<Character> = HashSet::new();
     let mut taken_pairs: HashSet<(Character, Badge)> = HashSet::new();
+    let mut taken_badges: HashSet<Badge> = HashSet::new();
     let mut out = Vec::with_capacity(order.len());
     for c in order {
         let want = c.identity;
@@ -213,12 +224,16 @@ pub fn resolve(claims: &[Claim], strict: bool) -> Vec<Resolved> {
                     free_strict(ch, &taken_chars)
                 });
             }
-        } else if taken_pairs.contains(&(want.character, want.badge)) {
-            // Keep the character and move the colour; when all six colours of it are used,
+        }
+        let colours_left = taken_badges.len() < Badge::ALL.len();
+        if colours_left && taken_badges.contains(&got.badge) {
+            got.badge = nearest(Badge::ALL, want.badge, |b| !taken_badges.contains(&b));
+        } else if !colours_left && taken_pairs.contains(&(got.character, got.badge)) {
+            // Keep the character and move the colour; when every colour of it is used,
             // move to the next character (same colour first).
             let nc = Character::ALL.len();
             let nb = Badge::ALL.len();
-            let (c0, b0) = (want.character.index(), want.badge.index());
+            let (c0, b0) = (got.character.index(), got.badge.index());
             if let Some((c, b)) = (0..nc)
                 .flat_map(|ci| {
                     (0..nb)
@@ -231,6 +246,7 @@ pub fn resolve(claims: &[Claim], strict: bool) -> Vec<Resolved> {
             }
         }
         taken_chars.insert(got.character);
+        taken_badges.insert(got.badge);
         taken_pairs.insert((got.character, got.badge));
         out.push(Resolved {
             member: c.member.clone(),
@@ -328,6 +344,22 @@ mod tests {
             .map(|x| (x.identity.character, x.identity.badge))
             .collect();
         assert_eq!(set.len(), 30);
+    }
+
+    #[test]
+    fn each_person_gets_a_colour_of_their_own() {
+        for strict in [true, false] {
+            let cs = vec![
+                claim("a", Character::Owl, Badge::Blue, 1),
+                claim("b", Character::Cat, Badge::Blue, 2),
+                claim("c", Character::Sun, Badge::Blue, 3),
+            ];
+            let r = resolve(&cs, strict);
+            let colours: HashSet<Badge> = r.iter().map(|x| x.identity.badge).collect();
+            assert_eq!(colours.len(), 3, "strict {strict}");
+            assert_eq!(r[0].identity.badge, Badge::Blue);
+            assert_eq!(r[1].identity.character, Character::Cat, "keeps the character");
+        }
     }
 
     #[test]

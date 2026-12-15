@@ -23,12 +23,60 @@ const STARS: [(f32, f32, f32); 12] = [(140.0, 70.0, 1.4), (320.0, 130.0, 1.0), (
 pub struct Art {
     textures: [Option<TextureHandle>; 6],
     started: Instant,
+    /// A faint black-and-white contour map, made once (identity page).
+    map: Option<TextureHandle>,
 }
 
 impl Default for Art {
     fn default() -> Self {
-        Self { textures: Default::default(), started: Instant::now() }
+        Self { textures: Default::default(), started: Instant::now(), map: None }
     }
+}
+
+/// Smooth value noise that wraps every `period` cells, so the map tiles without seams.
+fn value_noise(x: f32, y: f32, period: i32) -> f32 {
+    let hash = |i: i32, j: i32| {
+        let (i, j) = (i.rem_euclid(period) as u32, j.rem_euclid(period) as u32);
+        let mut h = i.wrapping_mul(374_761_393) ^ j.wrapping_mul(668_265_263) ^ 0x5bd1_e995;
+        h = (h ^ (h >> 13)).wrapping_mul(1_274_126_177);
+        (h ^ (h >> 16)) as f32 / u32::MAX as f32
+    };
+    let (i, j) = (x.floor() as i32, y.floor() as i32);
+    let (fx, fy) = (x - x.floor(), y - y.floor());
+    let s = |t: f32| t * t * (3.0 - 2.0 * t);
+    let (u, v) = (s(fx), s(fy));
+    let top = hash(i, j) + (hash(i + 1, j) - hash(i, j)) * u;
+    let bottom = hash(i, j + 1) + (hash(i + 1, j + 1) - hash(i, j + 1)) * u;
+    top + (bottom - top) * v
+}
+
+/// A tiling contour map: thin pale lines where the land crosses each height, a little grain.
+fn contour_map(side: usize) -> egui::ColorImage {
+    let mut pixels = vec![Color32::TRANSPARENT; side * side];
+    let cells = 6.0;
+    for y in 0..side {
+        for x in 0..side {
+            let (px, py) = (x as f32 / side as f32 * cells, y as f32 / side as f32 * cells);
+            let mut h = 0.0;
+            let mut amp = 1.0;
+            let mut freq = 1.0;
+            for _ in 0..4 {
+                h += amp * value_noise(px * freq, py * freq, (cells * freq) as i32);
+                amp *= 0.5;
+                freq *= 2.0;
+            }
+            let levels = h * 9.0;
+            let d = (levels - levels.round()).abs();
+            // Every fifth line a little stronger, as on a real map.
+            let major = (levels.round() as i32).rem_euclid(5) == 0;
+            let width = if major { 0.07 } else { 0.045 };
+            let line = (1.0 - d / width).clamp(0.0, 1.0);
+            let grain = value_noise(x as f32 * 0.9, y as f32 * 0.9, (side as f32 * 0.9) as i32) * 0.25;
+            let a = (line * if major { 255.0 } else { 170.0 } + grain * 60.0).min(255.0) as u8;
+            pixels[y * side + x] = Color32::from_white_alpha(a);
+        }
+    }
+    egui::ColorImage { size: [side, side], pixels }
 }
 
 fn load(ctx: &egui::Context, name: &str, bytes: &[u8], options: TextureOptions) -> Option<TextureHandle> {
@@ -179,6 +227,54 @@ impl Art {
     /// The doodles in three colours that flow into each other across the screen and drift
     /// slowly: `colours` is the one to the left, the chosen one, and the one to the right.
     /// Soft pools of the same colours glow behind them.
+    /// Over the coloured doodles: they fade from full at the top to nothing near the bottom,
+    /// and a faint black-and-white map shows through where they have gone.
+    pub fn fade_to_map(&mut self, painter: &Painter, rect: Rect, alpha: f32) {
+        let ground = crate::ld::tokens::color::NIGHT;
+        let mut mesh = egui::Mesh::default();
+        let steps = 24;
+        for i in 0..=steps {
+            let t = i as f32 / steps as f32;
+            let y = rect.top() + rect.height() * t;
+            // Clear for the top third, then easing to solid night by 90%.
+            let k = ((t - 0.3) / 0.6).clamp(0.0, 1.0);
+            let a = k * k * (3.0 - 2.0 * k);
+            let c = ground.gamma_multiply(a * alpha);
+            mesh.colored_vertex(pos2(rect.left(), y), c);
+            mesh.colored_vertex(pos2(rect.right(), y), c);
+            if i > 0 {
+                let n = (i * 2) as u32;
+                mesh.add_triangle(n - 2, n - 1, n);
+                mesh.add_triangle(n - 1, n + 1, n);
+            }
+        }
+        painter.add(egui::Shape::mesh(mesh));
+        let ctx = painter.ctx();
+        let map = self.map.get_or_insert_with(|| {
+            let options = TextureOptions { wrap_mode: egui::TextureWrapMode::Repeat, ..TextureOptions::LINEAR };
+            ctx.load_texture("lamma-map", contour_map(512), options)
+        });
+        // The map rises out of the dark: nothing at the top, faint at the bottom.
+        let tile = 620.0;
+        let uv = |p: egui::Pos2| pos2((p.x - rect.left()) / tile, (p.y - rect.top()) / tile);
+        let mut mesh = egui::Mesh::with_texture(map.id());
+        for i in 0..=steps {
+            let t = i as f32 / steps as f32;
+            let y = rect.top() + rect.height() * t;
+            let k = ((t - 0.25) / 0.75).clamp(0.0, 1.0);
+            let c = Color32::from_white_alpha((k * 30.0 * alpha) as u8);
+            let (l, r) = (pos2(rect.left(), y), pos2(rect.right(), y));
+            mesh.vertices.push(egui::epaint::Vertex { pos: l, uv: uv(l), color: c });
+            mesh.vertices.push(egui::epaint::Vertex { pos: r, uv: uv(r), color: c });
+            if i > 0 {
+                let n = (i * 2) as u32;
+                mesh.add_triangle(n - 2, n - 1, n);
+                mesh.add_triangle(n - 1, n + 1, n);
+            }
+        }
+        painter.add(egui::Shape::mesh(mesh));
+    }
+
     pub fn doodles_in_colour(&mut self, painter: &Painter, rect: Rect, alpha: f32, colours: [[f32; 3]; 3], drift: f32) {
         let tone = |c: [f32; 3], a: f32| Color32::from_rgba_unmultiplied(c[0] as u8, c[1] as u8, c[2] as u8, (a * alpha).clamp(0.0, 255.0) as u8);
         // The pools: the chosen colour in the middle of the screen, its neighbours towards the corners.

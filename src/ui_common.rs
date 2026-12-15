@@ -411,3 +411,31 @@ pub fn shimmer(painter: &egui::Painter, rect: Rect, corner: impl Into<CornerRadi
     painter.with_clip_rect(rect.intersect(painter.clip_rect())).add(mesh);
     painter.ctx().request_repaint();
 }
+
+/// Films arriving from friends, on a timeline: each fetcher's colour fills the rail like a
+/// liquid up to how much has arrived, with a bright rounded head and a slow sheen moving
+/// through it. The most-arrived is drawn first, so everyone's level shows.
+pub fn fetch_fills(painter: &egui::Painter, x0: f32, x1: f32, cy: f32, thick: f32, fills: &[(lamma_design::identity::Identity, f32)], seconds: f32, alpha: f32, reduced: bool) {
+    let r = thick / 2.0;
+    for (identity, part) in fills {
+        let tint = identity.badge.color();
+        let end = x0 + (x1 - x0) * part.clamp(0.0, 1.0);
+        if end <= x0 + 0.5 {
+            continue;
+        }
+        let pill = Rect::from_min_max(Pos2::new(x0, cy - r), Pos2::new(end.max(x0 + thick), cy + r));
+        painter.rect_filled(pill, r, tint.gamma_multiply(0.55 * alpha));
+        // The sheen: a lighter band drifting toward the head, as if it were pouring in.
+        if !reduced {
+            let span = (end - x0).max(1.0);
+            let at = x0 + (seconds * 90.0) % (span + 60.0) - 30.0;
+            let band = Rect::from_min_max(Pos2::new((at - 24.0).max(x0), cy - r), Pos2::new((at + 24.0).min(end), cy + r));
+            if band.width() > 0.0 {
+                painter.rect_filled(band, r, Color32::from_white_alpha((40.0 * alpha) as u8));
+            }
+        }
+        // The head: a fuller, rounded cap with a soft glow, where the film has arrived to.
+        painter.circle_filled(Pos2::new(end, cy), r + 3.0, tint.gamma_multiply(0.25 * alpha));
+        painter.circle_filled(Pos2::new(end, cy), r + 1.0, tint.gamma_multiply(alpha));
+    }
+}

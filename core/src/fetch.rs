@@ -109,6 +109,10 @@ async fn serve(share: Arc<FileShare>, remote: EndpointId, mut send: iroh::endpoi
         // Nothing to send: closing the stream empty tells the asker so.
         _ => return send.finish().map_err(|e| e.to_string()),
     };
+    // Test only: serve slowly, to watch a fetch fill up.
+    if let Some(ms) = std::env::var("LAMMA_SERVE_DELAY").ok().and_then(|v| v.parse::<u64>().ok()) {
+        tokio::time::sleep(Duration::from_millis(ms)).await;
+    }
     let data = tokio::task::spawn_blocking(move || -> std::io::Result<Vec<u8>> {
         let mut file = File::open(path)?;
         file.seek(SeekFrom::Start(request.offset))?;
