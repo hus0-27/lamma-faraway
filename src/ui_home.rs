@@ -6,7 +6,7 @@ use crate::ld::tokens::{color, radius, text};
 use crate::ui_common::{self as common, Look};
 use crate::ui_lobby::runtime;
 use crate::{App, Link, Page, clock, history, media, settings};
-use eframe::egui::{self, Align, Color32, Layout, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
+use eframe::egui::{self, Align, Color32, CornerRadius, Layout, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
 
 fn weekday(unix_seconds: i64) -> String {
     chrono::DateTime::from_timestamp(unix_seconds, 0).map(|t| t.with_timezone(&chrono::Local).format("%a %-d %b").to_string()).unwrap_or_default()
@@ -74,11 +74,29 @@ impl App {
                 ui.spacing_mut().item_spacing.x = 12.0;
                 // Your character and name open the identity page.
                 let name = ui.painter().layout_no_wrap(self.name.clone(), theme::medium(text::BUTTON), color::WOOL);
-                let (rect, response) = ui.allocate_exact_size(vec2(name.size().x + 70.0, 44.0), Sense::click());
-                ui.painter().rect_filled(rect, radius::M, color::NIGHT_2);
-                ui.painter().rect_stroke(rect, radius::M, Stroke::new(1.0_f32, color::LINE), StrokeKind::Inside);
-                avatars.paint_identity(ui.painter(), Rect::from_min_size(rect.min + vec2(8.0, 6.0), Vec2::splat(32.0)), &me);
-                ui.painter().galley(pos2(rect.left() + 50.0, rect.center().y - name.size().y / 2.0), name, color::WOOL);
+                let (rect, response) = ui.allocate_exact_size(vec2(name.size().x + 88.0, 44.0), Sense::click());
+                // Under the pointer the tag warms up, your character hops, and a small
+                // arrow says it leads somewhere.
+                let reduced = self.motion.reduced;
+                let on = ui.ctx().animate_bool_with_time(response.id.with("hover"), response.hovered() || response.has_focus(), if reduced { 0.08 } else { 0.22 });
+                let press = ui.ctx().animate_bool_with_time(response.id.with("press"), response.is_pointer_button_down_on(), 0.08);
+                let tag = rect.shrink(1.2 * press);
+                let painter = ui.painter();
+                painter.rect_filled(tag.expand(3.0 * on), CornerRadius::same(radius::M.nw + 3), color::AMBER.gamma_multiply(0.06 * on));
+                painter.rect_filled(tag, radius::M, color::NIGHT_2.lerp_to_gamma(color::SMOKE, 0.7 * on));
+                painter.rect_stroke(tag, radius::M, Stroke::new(1.0_f32, color::LINE.lerp_to_gamma(color::AMBER.gamma_multiply(0.55), on)), StrokeKind::Inside);
+                let hop = if reduced { 0.0 } else { crate::ld::motion::ease_out_back(on) };
+                let face = Rect::from_center_size(pos2(tag.left() + 24.0, tag.center().y - 2.0 * hop), Vec2::splat(32.0 * (1.0 + 0.12 * hop)));
+                painter.circle_filled(face.center(), 18.0 + 2.0 * on, color::AMBER.gamma_multiply(0.16 * on));
+                avatars.paint_identity(painter, face, &me);
+                let tone = color::TEXT_2.lerp_to_gamma(color::WOOL, 0.6 + 0.4 * on);
+                painter.galley(pos2(tag.left() + 50.0 + 2.0 * on, tag.center().y - name.size().y / 2.0), name, tone);
+                let ax = tag.right() - 16.0 - 4.0 * (1.0 - on);
+                let cy = tag.center().y;
+                painter.line(vec![pos2(ax - 3.5, cy - 5.0), pos2(ax + 1.5, cy), pos2(ax - 3.5, cy + 5.0)], Stroke::new(1.8_f32, color::TEXT_3.lerp_to_gamma(color::AMBER, on).gamma_multiply(0.45 + 0.55 * on)));
+                if response.hovered() {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                }
                 theme::focus_ring(ui.painter(), rect, radius::M, &response);
                 if response.on_hover_text("Your name, character and colour").clicked() {
                     self.page = Page::Identity;

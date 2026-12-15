@@ -29,6 +29,9 @@ pub enum Icon {
     Leave,
     Check,
     Copy,
+    Lobby,
+    Keyboard,
+    Home,
 }
 
 impl Icon {
@@ -56,6 +59,9 @@ impl Icon {
             Icon::Leave => "Leave room",
             Icon::Check => "Done",
             Icon::Copy => "Copy",
+            Icon::Lobby => "Back to the lobby",
+            Icon::Keyboard => "Keyboard shortcuts",
+            Icon::Home => "Home",
         }
     }
 }
@@ -277,6 +283,26 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
         Icon::Copy => {
             g.round_rect(9.0, 9.0, 20.0, 20.0, 2.5);
             g.round_rect(4.0, 4.0, 15.0, 15.0, 2.5);
+        }
+        Icon::Lobby => {
+            // A sofa: the lobby is where everyone sits before the film.
+            g.round_rect(6.0, 6.0, 18.0, 12.5, 2.5);
+            g.line(&[(4.0, 10.5), (4.0, 17.0), (20.0, 17.0), (20.0, 10.5)]);
+            g.line(&[(4.0, 13.5), (20.0, 13.5)]);
+            g.line(&[(6.5, 17.0), (6.5, 19.5)]);
+            g.line(&[(17.5, 17.0), (17.5, 19.5)]);
+        }
+        Icon::Keyboard => {
+            g.round_rect(3.0, 6.0, 21.0, 18.0, 2.5);
+            for (x, y) in [(7.0, 10.0), (10.3, 10.0), (13.7, 10.0), (17.0, 10.0)] {
+                painter.circle_filled(g.at(x, y), g.s(1.15), color);
+            }
+            g.line(&[(8.0, 14.5), (16.0, 14.5)]);
+        }
+        Icon::Home => {
+            g.line(&[(3.5, 11.5), (12.0, 4.5), (20.5, 11.5)]);
+            g.line(&[(6.0, 9.5), (6.0, 19.5), (18.0, 19.5), (18.0, 9.5)]);
+            g.line(&[(10.0, 19.5), (10.0, 14.5), (14.0, 14.5), (14.0, 19.5)]);
         }
     }
 }

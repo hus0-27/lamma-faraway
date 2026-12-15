@@ -200,6 +200,10 @@ struct App {
     net_error: Option<String>,
     /// When the invite was last copied, and from where (0 the invite pill, 1 the empty seat).
     copied: Option<(Instant, u8)>,
+    /// The title's menu while it is on screen (opening, open or closing).
+    room_menu: Option<ui_player::RoomMenu>,
+    /// How visible the player's controls are (0 hidden, 1 shown), for what lines up with them.
+    controls_alpha: f32,
     /// While set, we are paused by "Sync now" and resume at this moment.
     hold_until: Option<Instant>,
     /// Short notes over the video about what just happened in the room.
@@ -407,6 +411,8 @@ impl App {
             last_presence: Instant::now(),
             net_error: None,
             copied: None,
+            room_menu: None,
+            controls_alpha: 1.0,
             hold_until: None,
             toasts: ld::toast::Toasts::new(),
             me: String::new(),
@@ -1478,7 +1484,7 @@ impl App {
         if let Link::InRoom { invite } = &self.link {
             self.ctx.copy_text(invite.clone());
             self.copied = Some((Instant::now(), from));
-            if from > 1 {
+            if from > 2 {
                 self.toasts.success("Invite copied. Send it to your friends.");
             }
         }
@@ -1722,6 +1728,19 @@ impl App {
         use ld::keymap::Action;
         let typing = ctx.wants_keyboard_input();
         let on_player = self.page == Page::Main && self.player_showing();
+        // While the title's menu is open it has the keyboard: arrows and Enter move in it,
+        // Esc closes it and nothing else.
+        if self.room_menu.as_ref().is_some_and(|m| m.seen.elapsed() > Duration::from_millis(400)) {
+            self.room_menu = None;
+        }
+        if self.room_menu.as_ref().is_some_and(|m| m.closing.is_none()) {
+            if ld::keymap::read(ctx).contains(&Action::Close) {
+                if let Some(menu) = &mut self.room_menu {
+                    menu.close();
+                }
+            }
+            return;
+        }
         // Enter on the film: start writing to the room straight away.
         if on_player && !typing && self.in_room() && ctx.input(|i| i.key_pressed(egui::Key::Enter)) {
             self.autohide.wake();

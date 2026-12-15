@@ -67,6 +67,21 @@ fn builtin_key() -> Option<String> {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn the_lobby_still_is_a_wordless_one_other_than_the_main_backdrop() {
+        let details = serde_json::json!({
+            "backdrop_path": "/main.jpg",
+            "images": { "backdrops": [
+                { "file_path": "/main.jpg", "iso_639_1": null, "width": 3840, "vote_average": 9.0, "vote_count": 9 },
+                { "file_path": "/titled.jpg", "iso_639_1": "en", "width": 3840, "vote_average": 8.0, "vote_count": 9 },
+                { "file_path": "/small.jpg", "iso_639_1": null, "width": 780, "vote_average": 7.0, "vote_count": 9 },
+                { "file_path": "/still.jpg", "iso_639_1": null, "width": 1920, "vote_average": 5.5, "vote_count": 3 }
+            ]}
+        });
+        assert_eq!(super::pick_backdrop(&details).as_deref(), Some("/still.jpg"));
+        assert_eq!(super::pick_backdrop(&serde_json::json!({ "backdrop_path": "/main.jpg" })).as_deref(), Some("/main.jpg"));
+    }
+
+    #[test]
     fn a_scrambled_key_turns_back() {
         const SCRAMBLE: [u8; 8] = [0x4c, 0x61, 0x6d, 0x6d, 0x61, 0x21, 0x7f, 0x13];
         let key = "0123456789abcdef0123456789abcdef";
@@ -118,7 +133,9 @@ pub fn lookup(key: &str, title: &str, year: Option<&str>) -> Result<Option<Movie
     };
     let Some(id) = first["id"].as_u64() else { return Ok(None) };
     // The search result lacks runtime and genre names; the details have them.
-    let details = get(key, &format!("/movie/{id}"), &[]).unwrap_or_else(|_| first.clone());
+    // With the details come the film's pictures without words on them: real stills,
+    // unlike the main backdrop, which is often the poster's own artwork.
+    let details = get(key, &format!("/movie/{id}"), &[("append_to_response", "images"), ("include_image_language", "null")]).unwrap_or_else(|_| first.clone());
     let text = |v: &serde_json::Value| v.as_str().unwrap_or_default().to_string();
     let mut overview = text(&details["overview"]);
     if overview.chars().count() > 600 {
@@ -132,8 +149,25 @@ pub fn lookup(key: &str, title: &str, year: Option<&str>) -> Result<Option<Movie
         genres: details["genres"].as_array().map(|g| g.iter().map(|x| text(&x["name"])).filter(|n| !n.is_empty()).take(3).collect()).unwrap_or_default(),
         overview,
         poster: details["poster_path"].as_str().map(str::to_string),
-        backdrop: details["backdrop_path"].as_str().map(str::to_string),
+        backdrop: pick_backdrop(&details),
     }))
+}
+
+/// A still from the film for behind the lobby: the best-liked one without words that is
+/// not the main backdrop, then the main backdrop if there is nothing else.
+fn pick_backdrop(details: &serde_json::Value) -> Option<String> {
+    let main = details["backdrop_path"].as_str();
+    let mut stills: Vec<(&str, f64, u64)> = details["images"]["backdrops"]
+        .as_array()
+        .map(|all| {
+            all.iter()
+                .filter(|b| b["iso_639_1"].is_null() && b["width"].as_u64().unwrap_or(0) >= 1280)
+                .filter_map(|b| Some((b["file_path"].as_str()?, b["vote_average"].as_f64().unwrap_or(0.0), b["vote_count"].as_u64().unwrap_or(0))))
+                .collect()
+        })
+        .unwrap_or_default();
+    stills.sort_by(|a, b| b.1.total_cmp(&a.1).then(b.2.cmp(&a.2)));
+    stills.iter().map(|s| s.0).find(|path| Some(*path) != main).or(main).map(str::to_string)
 }
 
 /// Download a poster picture. Needs no key.

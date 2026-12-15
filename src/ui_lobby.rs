@@ -337,19 +337,18 @@ impl App {
                 let rect = Rect::from_min_size(pos2(band.right() - 182.0, band.top() + 5.0), Vec2::splat(180.0));
                 let response = ui.interact(rect, ui.id().with("ready"), if can_ready { Sense::click() } else { Sense::hover() });
                 response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, can_ready, title));
-                let a = if can_ready { 1.0 } else { 0.5 };
-                let hover = ui.ctx().animate_bool_with_time(response.id.with("h"), response.hovered() && can_ready, 0.12);
-                let lit = self.ready || in_progress;
-                ui.painter().circle_filled(rect.center(), 90.0, if lit { tint.gamma_multiply(0.2) } else { color::NIGHT_2 });
-                ui.painter().circle_filled(rect.center(), 90.0, color::WHITE_08.gamma_multiply(hover));
-                ui.painter().circle_stroke(rect.center(), 89.0, Stroke::new(if lit { 2.0_f32 } else { 1.0 }, tint.gamma_multiply(a)));
-                icons::paint(ui.painter(), Rect::from_center_size(rect.center() - vec2(0.0, 34.0), Vec2::splat(30.0)), if in_progress { Icon::Play } else { Icon::Check }, color::WOOL.gamma_multiply(a));
-                ui.painter().text(rect.center() + vec2(0.0, 6.0), egui::Align2::CENTER_CENTER, title, theme::semibold(text::TITLE), color::WOOL.gamma_multiply(a));
-                let sub = ui.painter().layout(sub, theme::body(text::SMALL), color::TEXT_2.gamma_multiply(a), 140.0);
-                ui.painter().galley(pos2(rect.center().x - sub.size().x / 2.0, rect.center().y + 24.0), sub, color::TEXT_2);
-                if response.has_focus() {
-                    ui.painter().circle_stroke(rect.center(), 93.0, Stroke::new(2.0_f32, color::AMBER));
-                }
+                let seats_total = others.len() + 1;
+                ready_button(ui, &response, ReadyLook {
+                    title,
+                    sub,
+                    tint,
+                    can: can_ready,
+                    mine: self.ready,
+                    playing: in_progress,
+                    ready: ready_count,
+                    seats: seats_total,
+                    reduced: self.motion.reduced,
+                });
                 if response.clicked() {
                     act = Some(if in_progress { Act::JoinMovie } else { Act::ToggleReady });
                 }
@@ -537,6 +536,178 @@ impl App {
 /// One seat in the lobby: face in a ring, name, and how they stand.
 #[allow(clippy::too_many_arguments)]
 #[allow(clippy::too_many_arguments)]
+/// What the ready button shows.
+struct ReadyLook {
+    title: &'static str,
+    sub: String,
+    tint: Color32,
+    can: bool,
+    mine: bool,
+    playing: bool,
+    ready: usize,
+    seats: usize,
+    reduced: bool,
+}
+
+/// Points along a circle from `from` to `to` (radians, 0 at the top, clockwise).
+fn arc(center: egui::Pos2, r: f32, from: f32, to: f32) -> Vec<egui::Pos2> {
+    let steps = (((to - from).abs() * r / 4.0).ceil() as usize).max(2);
+    (0..=steps).map(|i| {
+        let a = from + (to - from) * i as f32 / steps as f32;
+        center + vec2(a.sin(), -a.cos()) * r
+    }).collect()
+}
+
+/// A smooth glow inside a circle of radius `r` around `edge_center`: `color` at `hot`,
+/// fading to nothing at the rim. One mesh, so there are no bands.
+fn radial(painter: &egui::Painter, hot: egui::Pos2, edge_center: egui::Pos2, r: f32, color: Color32) {
+    let mut mesh = egui::Mesh::default();
+    let rings = 10;
+    let sides = 64;
+    for ring in 0..=rings {
+        let f = ring as f32 / rings as f32;
+        let centre = hot + (edge_center - hot) * f;
+        let fade = 1.0 - f * f;
+        for k in 0..sides {
+            let a = k as f32 / sides as f32 * std::f32::consts::TAU;
+            mesh.colored_vertex(centre + vec2(a.cos(), a.sin()) * r * f, color.gamma_multiply(fade));
+        }
+    }
+    for ring in 0..rings {
+        for k in 0..sides {
+            let (i0, i1) = (ring * sides + k, ring * sides + (k + 1) % sides);
+            let (o0, o1) = (i0 + sides, i1 + sides);
+            mesh.add_triangle(i0 as u32, o0 as u32, o1 as u32);
+            mesh.add_triangle(i0 as u32, o1 as u32, i1 as u32);
+        }
+    }
+    painter.add(egui::Shape::mesh(mesh));
+}
+
+/// The big round ready button: it breathes while it waits for you, springs under the
+/// pointer, bursts when you tap it, and its ring fills seat by seat as everyone gets ready.
+fn ready_button(ui: &mut Ui, response: &egui::Response, look: ReadyLook) {
+    use crate::ld::motion::{ease_out_back, ease_out_cubic, paint_sparkle};
+    use std::f32::consts::TAU;
+    let ctx = ui.ctx().clone();
+    let painter = ui.painter().clone();
+    let now = ctx.input(|i| i.time) as f32;
+    let id = response.id;
+    let lit = look.mine || look.playing;
+    let a = if look.can { 1.0 } else { 0.5 };
+    let hover = ctx.animate_bool_with_time(id.with("h"), response.hovered() && look.can, 0.16);
+    let press = ctx.animate_bool_with_time(id.with("p"), response.is_pointer_button_down_on() && look.can, 0.07);
+    let on = ctx.animate_bool_with_time(id.with("on"), lit, if look.reduced { 0.1 } else { 0.35 });
+
+    // When your own "ready" changes, remember when: the burst and the tick play from there.
+    let changed_at: f32 = ctx.data_mut(|d| {
+        let (was, at) = d.get_temp::<(bool, f32)>(id.with("since")).unwrap_or((look.mine, -10.0));
+        let at = if was != look.mine { now } else { at };
+        d.insert_temp(id.with("since"), (look.mine, at));
+        at
+    });
+    let since = now - changed_at;
+
+    let c = response.rect.center();
+    let spring = if look.reduced { 1.0 } else { 1.0 + 0.035 * ease_out_back(hover) - 0.05 * press + 0.06 * (1.0 - ease_out_cubic((since / 0.45).min(1.0))) * f32::from(look.mine) };
+    let r = 82.0 * spring;
+    let accent = if look.playing { color::AMBER } else if lit { color::TEAL } else { color::AMBER };
+
+    // Waiting for you: soft rings drift out of the button, inviting a tap.
+    if look.can && !lit && !look.reduced {
+        for k in 0..2 {
+            let t = ((now / 2.6 + k as f32 * 0.5) % 1.0).max(0.0);
+            let rr = r + 4.0 + 26.0 * ease_out_cubic(t);
+            painter.circle_stroke(c, rr, Stroke::new(1.5_f32, accent.gamma_multiply(0.32 * (1.0 - t) * (0.6 + 0.4 * hover))));
+        }
+    }
+    // Glow behind, stronger when lit or hovered.
+    for (k, grow) in [22.0_f32, 12.0, 5.0].into_iter().enumerate() {
+        let strength = (0.04 + 0.05 * on + 0.04 * hover) * (k as f32 + 1.0) / 3.0;
+        painter.circle_filled(c, r + grow, accent.gamma_multiply(strength * a));
+    }
+    // The face of the button: night, warming toward the accent from the centre out.
+    painter.circle_filled(c, r, color::NIGHT_2);
+    let warmth = if look.can { 0.16 + 0.10 * hover + 0.18 * on } else { 0.04 };
+    radial(&painter, c - vec2(0.0, 12.0), c, r, accent.gamma_multiply(warmth));
+    painter.circle_filled(c, r, color::WHITE_08.gamma_multiply(0.6 * hover));
+    // A thin highlight on the top edge, like the glass elsewhere.
+    painter.line(arc(c, r - 1.5, -0.9, 0.9), Stroke::new(1.0_f32, egui::Color32::from_white_alpha((40.0 * a) as u8)));
+
+    // The ring: one arc per seat, filled for each friend who is ready.
+    let ring = r + 9.0;
+    let seats = look.seats.max(1);
+    let gap = if seats > 1 { 0.16 } else { 0.0 };
+    let span = TAU / seats as f32;
+    let filled = ctx.animate_value_with_time(id.with("filled"), look.ready as f32, if look.reduced { 0.05 } else { 0.5 });
+    for i in 0..seats {
+        let from = i as f32 * span + gap / 2.0;
+        let to = from + span - gap;
+        painter.line(arc(c, ring, from, to), Stroke::new(3.0_f32, color::WHITE_08.gamma_multiply(a * 1.6)));
+        let part = (filled - i as f32).clamp(0.0, 1.0);
+        if part > 0.0 {
+            painter.line(arc(c, ring, from, from + (to - from) * part), Stroke::new(3.5_f32, color::TEAL.gamma_multiply(a)));
+        }
+    }
+    // Ready and waiting for others: a bright comet circles the ring.
+    if look.mine && look.ready < seats && !look.reduced {
+        let head = now * 1.8 % TAU;
+        for k in 0..14 {
+            let t = k as f32 / 14.0;
+            painter.circle_filled(c + vec2((head - t * 0.9).sin(), -(head - t * 0.9).cos()) * ring, 2.6 * (1.0 - t), color::TEAL.gamma_multiply(1.0 - t));
+        }
+    }
+    painter.circle_stroke(c, r, Stroke::new(if lit { 2.0_f32 } else { 1.2 }, look.tint.gamma_multiply(a)));
+
+    // Icon: a tick that draws itself when you get ready; a play sign while the film runs.
+    let icon_c = c - vec2(0.0, 30.0 + 3.0 * ease_out_back(hover).min(1.2));
+    if look.playing {
+        icons::paint(&painter, Rect::from_center_size(icon_c, Vec2::splat(30.0)), Icon::Play, color::WOOL);
+    } else {
+        let pts = [vec2(-10.0, 0.5), vec2(-3.5, 7.0), vec2(10.5, -7.5)];
+        let draw = if look.mine && !look.reduced { ease_out_cubic(((since - 0.05) / 0.35).clamp(0.0, 1.0)) } else { 1.0 };
+        let (l1, l2) = ((pts[1] - pts[0]).length(), (pts[2] - pts[1]).length());
+        let len = draw * (l1 + l2);
+        let mut line = vec![icon_c + pts[0]];
+        if len <= l1 {
+            line.push(icon_c + pts[0] + (pts[1] - pts[0]) * (len / l1));
+        } else {
+            line.push(icon_c + pts[1]);
+            line.push(icon_c + pts[1] + (pts[2] - pts[1]) * ((len - l1) / l2));
+        }
+        let tick = if look.mine { color::TEAL.lerp_to_gamma(color::WOOL, 0.35) } else { color::WOOL.gamma_multiply(a) };
+        if look.mine {
+            painter.circle_filled(icon_c, 19.0, color::TEAL.gamma_multiply(0.22));
+        }
+        painter.line(line, Stroke::new(3.0_f32, tick));
+    }
+    painter.text(c + vec2(0.0, 6.0), egui::Align2::CENTER_CENTER, look.title, theme::semibold(text::TITLE * spring.min(1.04)), color::WOOL.gamma_multiply(a));
+    let sub = painter.layout(look.sub, theme::body(text::SMALL), color::TEXT_2.gamma_multiply(a), 132.0);
+    painter.galley(pos2(c.x - sub.size().x / 2.0, c.y + 24.0), sub, color::TEXT_2);
+
+    // The burst: a ripple and a ring of sparkles when you become ready.
+    if look.mine && since < 0.9 && !look.reduced {
+        let t = since / 0.9;
+        painter.circle_stroke(c, r + 40.0 * ease_out_cubic(t), Stroke::new(3.0 * (1.0 - t), color::TEAL.gamma_multiply(1.0 - t)));
+        for k in 0..10 {
+            let angle = k as f32 / 10.0 * TAU + 0.3;
+            let dist = r + 10.0 + 42.0 * ease_out_cubic(t);
+            let at = c + vec2(angle.sin(), -angle.cos()) * dist;
+            let tone = if k % 2 == 0 { color::TEAL } else { color::AMBER };
+            paint_sparkle(&painter, at, 6.0 * (1.0 - t), angle + t * 2.0, tone.gamma_multiply(1.0 - t * t));
+        }
+    }
+    if response.has_focus() {
+        painter.circle_stroke(c, ring + 6.0, Stroke::new(2.0_f32, color::AMBER));
+    }
+    if response.hovered() && look.can {
+        ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    if !look.reduced && (look.can || look.mine) {
+        ctx.request_repaint();
+    }
+}
+
 fn seat(ui: &mut Ui, avatars: &mut crate::ld::avatar::AvatarKit, identity: &crate::Identity, name: &str, status: (String, Color32), ready: bool, ping: Option<f32>, clickable: bool, arrived: Instant, reduced: bool) -> egui::Response {
     let (slot, response) = ui.allocate_exact_size(vec2(160.0, 190.0), if clickable { Sense::click() } else { Sense::hover() });
     // A new arrival slides up into their seat, and their character pops in after.

@@ -23,6 +23,7 @@ const CHAT_EMOJI: f32 = 30.0;
 const OVERLAY_TEXT: f32 = 20.0;
 
 /// What the room pill's menu asked for.
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum Menu {
     CopyInvite,
     Lobby,
@@ -34,6 +35,47 @@ enum Menu {
     StartRoom,
     Home,
 }
+
+/// The title's menu while it is on screen. It opens with a small spring, a highlight
+/// glides to the row under the pointer (or the keyboard), and it fades away when closed.
+pub struct RoomMenu {
+    since: Instant,
+    pub closing: Option<Instant>,
+    focus: Option<usize>,
+    /// Where the highlight is now, gliding toward the focused row.
+    glide: Option<f32>,
+    /// "Copy invite" was chosen: the row turns green, then the menu closes by itself.
+    copied: Option<Instant>,
+    /// Drawn this recently; a menu left behind by a screen change is dropped.
+    pub seen: Instant,
+}
+
+impl RoomMenu {
+    fn new() -> Self {
+        RoomMenu { since: Instant::now(), closing: None, focus: None, glide: None, copied: None, seen: Instant::now() }
+    }
+    pub fn close(&mut self) {
+        if self.closing.is_none() {
+            self.closing = Some(Instant::now());
+        }
+    }
+}
+
+struct MenuRow {
+    what: Menu,
+    icon: Icon,
+    words: &'static str,
+    hint: Option<String>,
+    danger: bool,
+    /// A thin line above this row starts a new group.
+    group: bool,
+}
+
+const MENU_W: f32 = 304.0;
+const MENU_ROW: f32 = 44.0;
+const MENU_PAD: f32 = 8.0;
+const MENU_HEAD: f32 = 34.0;
+const MENU_GAP: f32 = 13.0;
 
 fn presser<'a>(who: &'a WhoPressed, slot: Slot) -> Option<Presser<'a>> {
     let (press, alpha) = who.showing(slot)?;
@@ -57,13 +99,19 @@ impl App {
         if t <= 0.0 {
             return;
         }
-        let width = (size::CHAT_W + 24.0) * t;
+        // Margins that line up with the screen around it: in the player the panel's top meets
+        // the room pill's and its bottom stops above the dock; in the lobby it lines up with the
+        // top row and the page's own margins.
+        let (top, right, gap) = if above_dock { (EDGE, EDGE, 12.0) } else { (28.0, 28.0, 8.0) };
+        let full = gap + size::CHAT_W + right;
+        let width = full * t;
         egui::SidePanel::right("chat").frame(egui::Frame::new().fill(if above_dock { Color32::BLACK } else { Color32::TRANSPARENT })).exact_width(width).resizable(false).show_separator_line(false).show(ctx, |ui| {
             let area = ui.max_rect();
-            let bottom = if above_dock { ctx.screen_rect().bottom() - EDGE - DOCK_H - 12.0 } else { area.bottom() - 12.0 };
+            let screen = ctx.screen_rect();
+            let bottom = if above_dock { egui::lerp((screen.bottom() - EDGE)..=(screen.bottom() - EDGE - DOCK_H - 14.0), motion::ease_out_cubic(self.controls_alpha)) } else { area.bottom() - 28.0 };
             // The panel keeps its full width and slides in from the edge, so nothing inside reflows.
-            let left = area.right() - width + 12.0;
-            let panel = Rect::from_min_max(pos2(left, area.top() + 12.0), pos2(left + size::CHAT_W, bottom));
+            let left = area.right() - width + gap;
+            let panel = Rect::from_min_max(pos2(left, area.top() + top), pos2(left + size::CHAT_W, bottom));
             ui.set_clip_rect(area);
             ui.set_opacity(motion::ease_out_cubic(t));
             ui.painter().rect_filled(panel, radius::PANEL, if above_dock { color::NIGHT_2 } else { Color32::from_rgba_unmultiplied(0x16, 0x13, 0x1C, 236) });
@@ -123,7 +171,7 @@ impl App {
         // wherever the pointer was left. They stay only while paused or with a menu open.
         let keep = crate::ld::autohide::Keep {
             paused: paused || matches!(self.stage, Stage::Countdown { .. }),
-            menu_open: ctx.memory(|m| m.any_popup_open()),
+            menu_open: ctx.memory(|m| m.any_popup_open()) || self.room_menu.is_some(),
             // Writing in the dock's chat box.
             typing: self.dock_typing,
             ..Default::default()
@@ -133,6 +181,7 @@ impl App {
             self.autohide.wake();
         }
         let alpha = self.autohide.update(&ctx, &self.motion, keep, pointer.is_some_and(|at| rect.contains(at)));
+        self.controls_alpha = alpha;
         self.set_sub_lift(if alpha > 0.5 { ((DOCK_H + EDGE + 10.0) / screen.height() * 100.0) as i64 } else { 0 });
 
         if let (Stage::Countdown { at }, true) = (self.stage, self.room.countdown > 0) {
@@ -184,7 +233,9 @@ impl App {
             let seconds = self.motion.fading(timing::MORPH).as_secs_f32();
             let t = ctx.animate_bool_with_time(Id::new("chat-over"), open, seconds);
             if t > 0.0 {
-                let panel = Rect::from_min_max(pos2(rect.right() - EDGE - size::CHAT_W, rect.top() + EDGE), pos2(rect.right() - EDGE, dock.top() - 12.0));
+                // It stops above the dock, and reaches down to the bottom edge while the dock is away.
+                let bottom = egui::lerp((rect.bottom() - EDGE)..=(rect.bottom() - EDGE - DOCK_H - 14.0), motion::ease_out_cubic(alpha));
+                let panel = Rect::from_min_max(pos2(rect.right() - EDGE - size::CHAT_W, rect.top() + EDGE), pos2(rect.right() - EDGE, bottom));
                 let reveal = motion::chat_reveal(&self.motion, t, self.chat_button, panel);
                 glass::paint_with_alpha(&painter, reveal.rect, reveal.corner, GlassKind::Text, backdrop, reveal.opacity);
                 if let Some((centre, r, a)) = reveal.sparkle {
@@ -257,7 +308,7 @@ impl App {
         let title_button = ui.interact(zone, Id::new("room-title"), Sense::click());
         title_button.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Room menu"));
         let hover = ctx.animate_bool_with_time(title_button.id.with("h"), title_button.hovered() || title_button.has_focus(), 0.12);
-        let open_menu = ui.memory(|m| m.is_popup_open(Id::new("room-menu")));
+        let open_menu = self.room_menu.as_ref().is_some_and(|m| m.closing.is_none());
         painter.rect_filled(zone, CornerRadius::same(14), fade(color::WHITE_08).gamma_multiply(hover.max(f32::from(open_menu))));
         theme::focus_ring(&painter, zone, CornerRadius::same(14), &title_button);
         let mut x = zone.left() + 10.0;
@@ -266,7 +317,7 @@ impl App {
         faded.with_clip_rect(Rect::from_min_size(pos2(x, pill.top()), vec2(title_w, pill.height()))).galley(pos2(x, cy - title.size().y / 2.0), title, color::WOOL);
         x += title_w + 8.0;
         // A small chevron says it opens something; it turns over while the menu is open.
-        let flip = if open_menu { -1.0 } else { 1.0 };
+        let flip = 1.0 - 2.0 * ctx.animate_bool_with_time(Id::new("room-chevron"), open_menu, 0.18);
         let tip = pos2(x + 7.0, cy + 3.0 * flip);
         faded.line(vec![pos2(x + 2.0, cy - 2.0 * flip), tip, pos2(x + 12.0, cy - 2.0 * flip)], Stroke::new(1.8_f32, color::TEXT_2.lerp_to_gamma(color::WOOL, hover)));
         x = zone.right() + 6.0;
@@ -350,39 +401,17 @@ impl App {
         }
         let _ = tip;
 
-        // The room's menu.
-        let menu_id = Id::new("room-menu");
+        // The room's menu: a glass sheet that springs out of the title.
         if title_button.clicked() {
-            ui.memory_mut(|m| m.toggle_popup(menu_id));
+            match &mut self.room_menu {
+                Some(menu) if menu.closing.is_none() => menu.close(),
+                _ => self.room_menu = Some(RoomMenu::new()),
+            }
         }
-        let title_button = title_button.on_hover_text(if in_room { "Room menu: invite, lobby, film, settings" } else { "Menu: film, room, settings" });
-        let mut chosen = None;
-        egui::popup_above_or_below_widget(ui, menu_id, &title_button, egui::AboveOrBelow::Below, egui::PopupCloseBehavior::CloseOnClick, |ui| {
-            ui.set_min_width(240.0);
-            let mut item = |ui: &mut Ui, words: &str, what: Menu| {
-                if ui.add(egui::Button::new(egui::RichText::new(words).font(theme::medium(15.0))).frame(false).min_size(vec2(240.0, 36.0))).clicked() {
-                    chosen = Some(what);
-                }
-            };
-            if in_room {
-                item(ui, "Copy invite", Menu::CopyInvite);
-                item(ui, "Back to the lobby", Menu::Lobby);
-            } else if !matches!(self.link, Link::Connecting) {
-                item(ui, "Start a room with this film", Menu::StartRoom);
-            }
-            item(ui, "Open another film…", Menu::Open);
-            if in_room {
-                item(ui, "Add a subtitle file for everyone…", Menu::Subtitle);
-            }
-            item(ui, "Settings", Menu::Settings);
-            item(ui, "Keyboard shortcuts", Menu::Keys);
-            ui.separator();
-            if in_room {
-                item(ui, "Leave room", Menu::Leave);
-            } else {
-                item(ui, "Home", Menu::Home);
-            }
-        });
+        if self.room_menu.is_none() {
+            let _ = title_button.on_hover_text(if in_room { "Room menu: invite, lobby, film, settings" } else { "Menu: film, room, settings" });
+        }
+        let chosen = self.room_menu_sheet(ui, zone, in_room, people.len(), backdrop);
         if sync_clicked {
             self.act(Act::SyncNow);
         }
@@ -415,6 +444,219 @@ impl App {
             }
             None => {}
         }
+    }
+
+    /// Paints the title's menu (if it is on screen) and returns what was chosen.
+    fn room_menu_sheet(&mut self, ui: &mut Ui, title: Rect, in_room: bool, watching: usize, backdrop: Backdrop) -> Option<Menu> {
+        let ctx = ui.ctx().clone();
+        let menu = self.room_menu.as_mut()?;
+        menu.seen = Instant::now();
+        let reduced = self.motion.reduced;
+        let age = menu.since.elapsed().as_secs_f32();
+        let open_t = if reduced { (age / 0.12).min(1.0) } else { (age / 0.32).min(1.0) };
+        let close_t = menu.closing.map_or(0.0, |at| (at.elapsed().as_secs_f32() / if reduced { 0.1 } else { 0.16 }).min(1.0));
+        if close_t >= 1.0 {
+            self.room_menu = None;
+            ctx.request_repaint();
+            return None;
+        }
+        ctx.request_repaint();
+
+        // The rows, grouped: the room, the film, the app, then the way out.
+        let invite_code = match &self.link {
+            Link::InRoom { invite } => Some(invite.chars().take(4).chain("…".chars()).chain(invite.chars().rev().take(4).collect::<Vec<_>>().into_iter().rev()).collect::<String>().to_uppercase()),
+            _ => None,
+        };
+        let mut rows = Vec::new();
+        let mut row = |what, icon, words, hint: Option<String>, danger, group| rows.push(MenuRow { what, icon, words, hint, danger, group });
+        if in_room {
+            row(Menu::CopyInvite, Icon::Copy, "Copy invite", invite_code, false, false);
+            row(Menu::Lobby, Icon::Lobby, "Back to the lobby", None, false, false);
+        } else if !matches!(self.link, Link::Connecting) {
+            row(Menu::StartRoom, Icon::Plus, "Start a room with this film", None, false, false);
+        }
+        row(Menu::Open, Icon::Film, "Open another film…", None, false, true);
+        if in_room {
+            row(Menu::Subtitle, Icon::Subtitles, "Add a subtitle for everyone…", None, false, false);
+        }
+        row(Menu::Settings, Icon::Settings, "Settings", None, false, true);
+        row(Menu::Keys, Icon::Keyboard, "Keyboard shortcuts", Some("?".into()), false, false);
+        if in_room {
+            row(Menu::Leave, Icon::Leave, "Leave room", None, true, true);
+        } else {
+            row(Menu::Home, Icon::Home, "Home", None, false, true);
+        }
+        if rows.first().is_some_and(|r| r.group) {
+            rows[0].group = false;
+        }
+        let height = MENU_PAD + MENU_HEAD + rows.iter().map(|r| MENU_ROW + if r.group { MENU_GAP } else { 0.0 }).sum::<f32>() + MENU_PAD;
+        let origin = title.left_bottom() + vec2(0.0, 12.0);
+        let sheet = Rect::from_min_size(origin, vec2(MENU_W, height));
+
+        // Keyboard: arrows move, Enter picks. (Esc is handled with the other keys.)
+        let menu = self.room_menu.as_mut()?;
+        let open = menu.closing.is_none() && menu.copied.is_none();
+        let mut chosen = None;
+        if open {
+            let (down, up, enter) = ctx.input(|i| (i.key_pressed(egui::Key::ArrowDown) || (i.key_pressed(egui::Key::Tab) && !i.modifiers.shift), i.key_pressed(egui::Key::ArrowUp) || (i.key_pressed(egui::Key::Tab) && i.modifiers.shift), i.key_pressed(egui::Key::Enter)));
+            let n = rows.len();
+            if down {
+                menu.focus = Some(menu.focus.map_or(0, |f| (f + 1) % n));
+            }
+            if up {
+                menu.focus = Some(menu.focus.map_or(n - 1, |f| (f + n - 1) % n));
+            }
+            if enter {
+                chosen = menu.focus.map(|f| rows[f].what);
+            }
+        }
+
+        // The sheet grows out of the chevron with a little spring, and shrinks back as it goes.
+        let grow = if reduced { 1.0 } else { 0.9 + 0.1 * motion::ease_out_back(open_t) } * (1.0 - 0.04 * close_t);
+        let alpha = motion::ease_out_cubic((age / 0.14).min(1.0)) * (1.0 - close_t);
+        let pivot = pos2(title.right() - 24.0, origin.y);
+        let lift = if reduced { 0.0 } else { -6.0 * (1.0 - motion::ease_out_cubic(open_t)) - 4.0 * close_t };
+        let area = egui::Area::new(Id::new("room-menu-sheet")).order(egui::Order::Foreground).fixed_pos(origin).constrain(false);
+        let shown = area.show(&ctx, |ui| {
+            let (_, sheet_response) = ui.allocate_exact_size(sheet.size(), Sense::click());
+            let painter = ui.painter().clone();
+            // Soft shadow, then glass.
+            painter.add(egui::Shadow { offset: [0, 14], blur: 36, spread: 0, color: Color32::from_black_alpha((110.0 * alpha) as u8) }.as_shape(sheet, radius::L));
+            glass::paint_with_alpha(&painter, sheet, radius::L, GlassKind::Text, backdrop, alpha);
+            painter.rect_filled(sheet, radius::L, Color32::from_rgba_unmultiplied(16, 14, 22, (175.0 * alpha) as u8));
+
+            // Head: what this menu is for, and who is here.
+            let head_y = sheet.top() + MENU_PAD + MENU_HEAD / 2.0;
+            painter.text(pos2(sheet.left() + 18.0, head_y), egui::Align2::LEFT_CENTER, if in_room { "THIS ROOM" } else { "THIS FILM" }, theme::mono_medium(11.0), color::TEXT_3.gamma_multiply(alpha));
+            if in_room {
+                let words = format!("{watching} watching");
+                let galley = painter.layout_no_wrap(words, theme::medium(12.5), color::TEXT_2.gamma_multiply(alpha));
+                let right = sheet.right() - 18.0;
+                painter.galley(pos2(right - galley.size().x, head_y - galley.size().y / 2.0), galley.clone(), color::TEXT_2);
+                // A live dot that breathes.
+                let breathe = if reduced { 0.0 } else { (age * 2.4).sin() * 0.5 + 0.5 };
+                let dot = pos2(right - galley.size().x - 10.0, head_y);
+                painter.circle_filled(dot, 3.0 + 3.5 * breathe, color::TEAL.gamma_multiply(0.22 * alpha));
+                painter.circle_filled(dot, 3.0, color::TEAL.gamma_multiply(alpha));
+            }
+
+            // Where each row sits.
+            let mut y = sheet.top() + MENU_PAD + MENU_HEAD;
+            let mut spots = Vec::new();
+            for r in &rows {
+                if r.group {
+                    painter.hline((sheet.left() + 18.0)..=(sheet.right() - 18.0), y + MENU_GAP / 2.0, Stroke::new(1.0_f32, color::WHITE_08.gamma_multiply(alpha)));
+                    y += MENU_GAP;
+                }
+                spots.push(Rect::from_min_size(pos2(sheet.left() + MENU_PAD, y), vec2(MENU_W - 2.0 * MENU_PAD, MENU_ROW)));
+                y += MENU_ROW;
+            }
+
+            // Pointer: hovering a row moves the focus there; clicking picks it.
+            let menu = self.room_menu.as_mut().expect("menu");
+            let mut pressed = None;
+            let mut responses = Vec::new();
+            for (i, spot) in spots.iter().enumerate() {
+                let response = ui.interact(*spot, Id::new(("room-menu-row", i)), Sense::click());
+                if open && response.hovered() && ui.input(|inp| inp.pointer.delta() != Vec2::ZERO || menu.focus.is_none()) {
+                    menu.focus = Some(i);
+                }
+                if response.is_pointer_button_down_on() {
+                    pressed = Some(i);
+                }
+                if open && response.clicked() {
+                    chosen = Some(rows[i].what);
+                }
+                responses.push(response);
+            }
+            if open && !responses.iter().any(|r| r.hovered()) && sheet_response.hovered() && ui.input(|inp| inp.pointer.delta() != Vec2::ZERO) {
+                // Between rows (the head, a line): keep the last row lit, as menus do.
+            }
+
+            // The highlight glides between rows instead of jumping.
+            let dt = ui.input(|i| i.stable_dt).min(0.1);
+            let target = menu.focus.map(|f| spots[f].top());
+            if let Some(target) = target {
+                let now = menu.glide.unwrap_or(target);
+                let step = if reduced { 1.0 } else { 1.0 - (-dt * 26.0).exp() };
+                menu.glide = Some(now + (target - now) * step);
+            }
+            let lit = ctx.animate_bool_with_time(Id::new("room-menu-lit"), target.is_some() && open, 0.12);
+            if let (Some(glide_y), Some(focus)) = (menu.glide, menu.focus) {
+                let press = if pressed == Some(focus) { 1.0 } else { 0.0 };
+                let press = ctx.animate_value_with_time(Id::new("room-menu-press"), press, 0.08);
+                let band = Rect::from_min_size(pos2(sheet.left() + MENU_PAD, glide_y), vec2(MENU_W - 2.0 * MENU_PAD, MENU_ROW)).shrink(1.5 * press);
+                let danger = rows[focus].danger;
+                let fill = if danger { Color32::from_rgba_unmultiplied(214, 84, 96, 44) } else { Color32::from_rgba_unmultiplied(255, 244, 228, 16) };
+                let edge = if danger { Color32::from_rgba_unmultiplied(232, 104, 116, 70) } else { Color32::from_rgba_unmultiplied(255, 244, 228, 26) };
+                painter.rect_filled(band, CornerRadius::same(12), fill.gamma_multiply(lit * alpha * (1.0 - 0.25 * press)));
+                painter.rect_stroke(band, CornerRadius::same(12), Stroke::new(1.0_f32, edge.gamma_multiply(lit * alpha)), StrokeKind::Inside);
+            }
+
+            // The rows, arriving one after another.
+            for (i, (r, spot)) in rows.iter().zip(&spots).enumerate() {
+                let arrive = if reduced { 1.0 } else { motion::ease_out_cubic(((age - 0.05 - 0.028 * i as f32) / 0.2).clamp(0.0, 1.0)) };
+                let row_alpha = arrive * alpha;
+                let spot = spot.translate(vec2(0.0, 7.0 * (1.0 - arrive)));
+                let on = ctx.animate_bool_with_time(Id::new(("room-menu-on", i)), menu.focus == Some(i) && open, 0.14);
+                let cy = spot.center().y;
+                let tone = if r.danger { color::TEXT_2.lerp_to_gamma(color::BAD, 0.55 + 0.45 * on) } else { color::TEXT_2.lerp_to_gamma(color::WOOL, on) };
+                // Icon in a small tile that warms up under the pointer.
+                let tile = Rect::from_center_size(pos2(spot.left() + 10.0 + 16.0, cy), Vec2::splat(32.0 + 2.0 * on));
+                // Lit, the tile turns solid (amber, or red for leaving) with a dark icon, like the play button.
+                let solid = if r.danger { color::BAD } else { color::AMBER };
+                let tile_fill = color::WHITE_08.lerp_to_gamma(solid, on);
+                painter.rect_filled(tile, CornerRadius::same(10), tile_fill.gamma_multiply(row_alpha));
+                let rest = if r.danger { color::BAD } else { color::TEXT_2 };
+                let icon_tone = rest.lerp_to_gamma(color::NIGHT, on);
+                icons::paint(&painter, Rect::from_center_size(tile.center(), Vec2::splat(18.0)), r.icon, icon_tone.gamma_multiply(row_alpha));
+                // Words, nudged right a little when lit.
+                let x = tile.right() + 12.0 + 3.0 * on;
+                let words = painter.layout_no_wrap(r.words.to_string(), theme::medium(15.0), tone);
+                painter.galley(pos2(x, cy - words.size().y / 2.0), words, tone.gamma_multiply(row_alpha));
+                // Right side: a hint (the code, a key) or an arrow that slides in.
+                let right = spot.right() - 12.0;
+                if let Some(hint) = &r.hint {
+                    let galley = painter.layout_no_wrap(hint.clone(), theme::mono_medium(12.0), color::TEXT_3);
+                    let chip = Rect::from_min_max(pos2(right - galley.size().x - 14.0, cy - 11.0), pos2(right, cy + 11.0));
+                    painter.rect_stroke(chip, CornerRadius::same(7), Stroke::new(1.0_f32, color::WHITE_16.gamma_multiply(row_alpha)), StrokeKind::Inside);
+                    painter.galley(chip.center() - galley.size() / 2.0, galley, color::TEXT_3.lerp_to_gamma(color::WOOL, on).gamma_multiply(row_alpha));
+                } else if on > 0.01 {
+                    let ax = right - 6.0 - 6.0 * (1.0 - on);
+                    let arrow = tone.gamma_multiply(on * row_alpha);
+                    painter.line(vec![pos2(ax - 4.0, cy - 5.0), pos2(ax + 1.0, cy), pos2(ax - 4.0, cy + 5.0)], Stroke::new(1.8_f32, arrow));
+                }
+                if r.what == Menu::CopyInvite && menu.copied.is_some() {
+                    common::copied_slide(&painter, spot, CornerRadius::same(12), menu.copied, "Invite copied");
+                }
+            }
+            if !responses.is_empty() && open && menu.focus.is_some_and(|f| responses[f].hovered()) {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
+        });
+        ctx.set_transform_layer(shown.response.layer_id, egui::emath::TSTransform::new(vec2(pivot.x * (1.0 - grow), pivot.y * (1.0 - grow) + lift), grow));
+
+        let menu = self.room_menu.as_mut()?;
+        // A click anywhere else closes it (the title's own click toggles it above).
+        if open && ctx.input(|i| i.pointer.any_pressed()) {
+            let at = ctx.input(|i| i.pointer.interact_pos());
+            if at.is_some_and(|p| !sheet.contains(p) && !title.contains(p)) {
+                menu.close();
+            }
+        }
+        // After "Invite copied" has shown for a moment, the menu closes by itself.
+        if menu.copied.is_some_and(|at| at.elapsed() > Duration::from_millis(1100)) {
+            menu.close();
+        }
+        match chosen {
+            Some(Menu::CopyInvite) => {
+                menu.copied = Some(Instant::now());
+                menu.focus = Some(0);
+            }
+            Some(_) => menu.close(),
+            None => {}
+        }
+        chosen
     }
 
     /// The glass dock: seek rail on top, controls under it. Returns where it sits.
