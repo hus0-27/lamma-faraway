@@ -3,3 +3,4 @@ design/target/
 .DS_Store
 tmdb-key.txt
 dist/
+*.zip

@@ -33,6 +33,16 @@ pub enum Icon {
     Keyboard,
     Home,
     Next,
+    Library,
+    Person,
+    Search,
+    Share,
+    Lock,
+    SkipIntro,
+    Paste,
+    PictureInPicture,
+    Fit,
+    More,
 }
 
 impl Icon {
@@ -64,6 +74,16 @@ impl Icon {
             Icon::Keyboard => "Keyboard shortcuts",
             Icon::Home => "Home",
             Icon::Next => "Next",
+            Icon::Library => "Library",
+            Icon::Person => "You",
+            Icon::Search => "Search",
+            Icon::Share => "Share invite",
+            Icon::Lock => "Lock the controls",
+            Icon::SkipIntro => "Skip intro",
+            Icon::Paste => "Paste",
+            Icon::PictureInPicture => "Small window",
+            Icon::Fit => "Fit to screen",
+            Icon::More => "More",
         }
     }
 }
@@ -219,10 +239,25 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
             pts.extend(g.arc(21.0 - r, 4.5 + r, r, -std::f32::consts::FRAC_PI_2, 0.0));
             pts.extend(g.arc(21.0 - r, 16.5 - r, r, 0.0, std::f32::consts::FRAC_PI_2));
             pts.extend([(11.0, 16.5), (6.6, 20.4), (7.4, 16.5)]);
-            pts.extend(g.arc(3.0 + r, 16.5 - r, r, std::f32::consts::FRAC_PI_2, std::f32::consts::PI));
-            pts.extend(g.arc(3.0 + r, 4.5 + r, r, std::f32::consts::PI, 1.5 * std::f32::consts::PI));
+            pts.extend(g.arc(
+                3.0 + r,
+                16.5 - r,
+                r,
+                std::f32::consts::FRAC_PI_2,
+                std::f32::consts::PI,
+            ));
+            pts.extend(g.arc(
+                3.0 + r,
+                4.5 + r,
+                r,
+                std::f32::consts::PI,
+                1.5 * std::f32::consts::PI,
+            ));
             let pts: Vec<Pos2> = pts.iter().map(|&(x, y)| g.at(x, y)).collect();
-            g.p.add(Shape::Path(PathShape::closed_line(pts, PathStroke::new(g.w, g.c))));
+            g.p.add(Shape::Path(PathShape::closed_line(
+                pts,
+                PathStroke::new(g.w, g.c),
+            )));
         }
         Icon::Fullscreen => {
             for (a, b, c) in [
@@ -303,7 +338,79 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
         }
         Icon::Next => {
             g.fill(&[(5.0, 5.5), (15.5, 12.0), (5.0, 18.5)]);
-            painter.rect_filled(Rect::from_min_max(g.at(16.8, 5.5), g.at(19.6, 18.5)), g.s(1.2), color);
+            painter.rect_filled(
+                Rect::from_min_max(g.at(16.8, 5.5), g.at(19.6, 18.5)),
+                g.s(1.2),
+                color,
+            );
+        }
+        Icon::Library => {
+            g.round_rect(4.0, 4.5, 8.2, 19.5, 1.2);
+            g.round_rect(10.0, 4.5, 14.2, 19.5, 1.2);
+            g.line(&[
+                (15.2, 6.2),
+                (18.8, 5.2),
+                (21.6, 18.8),
+                (18.0, 19.8),
+                (15.2, 6.2),
+            ]);
+        }
+        Icon::Person => {
+            g.ring(12.0, 8.6, 3.8);
+            let pts = g.arc(
+                12.0,
+                21.0,
+                7.4,
+                std::f32::consts::PI * 1.08,
+                std::f32::consts::PI * 1.92,
+            );
+            g.line(&pts);
+        }
+        Icon::Search => {
+            g.ring(10.6, 10.6, 6.0);
+            g.line(&[(15.2, 15.2), (19.8, 19.8)]);
+        }
+        Icon::Share => {
+            g.ring(17.5, 5.8, 2.4);
+            g.ring(6.5, 12.0, 2.4);
+            g.ring(17.5, 18.2, 2.4);
+            g.line(&[(8.6, 10.8), (15.4, 7.0)]);
+            g.line(&[(8.6, 13.2), (15.4, 17.0)]);
+        }
+        Icon::Lock => {
+            g.round_rect(5.0, 10.5, 19.0, 20.0, 2.4);
+            let pts = g.arc(12.0, 8.0, 3.8, std::f32::consts::PI, std::f32::consts::TAU);
+            let mut pts = pts;
+            pts.insert(0, (8.2, 10.5));
+            pts.push((15.8, 10.5));
+            g.line(&pts);
+        }
+        Icon::SkipIntro => {
+            g.fill(&[(4.5, 6.0), (11.5, 12.0), (4.5, 18.0)]);
+            g.fill(&[(12.0, 6.0), (19.0, 12.0), (12.0, 18.0)]);
+        }
+        Icon::Paste => {
+            g.round_rect(5.5, 5.0, 18.5, 20.5, 2.4);
+            g.round_rect(9.0, 3.2, 15.0, 6.8, 1.2);
+        }
+        Icon::PictureInPicture => {
+            g.round_rect(3.5, 5.0, 20.5, 19.0, 2.6);
+            g.round_rect(11.5, 11.5, 18.0, 16.5, 1.2);
+        }
+        Icon::Fit => {
+            for (a, b, c) in [
+                ((9.0, 4.0), (9.0, 9.0), (4.0, 9.0)),
+                ((20.0, 9.0), (15.0, 9.0), (15.0, 4.0)),
+                ((15.0, 20.0), (15.0, 15.0), (20.0, 15.0)),
+                ((4.0, 15.0), (9.0, 15.0), (9.0, 20.0)),
+            ] {
+                g.line(&[a, b, c]);
+            }
+        }
+        Icon::More => {
+            for y in [5.5, 12.0, 18.5] {
+                g.dot(12.0, y, 1.7);
+            }
         }
         Icon::Home => {
             g.line(&[(3.5, 11.5), (12.0, 4.5), (20.5, 11.5)]);

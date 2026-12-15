@@ -19,8 +19,9 @@
 //! | [`keymap`] | the keyboard map and shortcut sheet |
 //! | [`motion`] | easing, reduced motion, the sparkle → panel morph |
 //! | [`logo`] | the Peek TV mark and the window icon |
+//! | [`mobile`] | the phone layer: layouts, gestures, back, sheets, bottom bar, big controls |
 //!
-//! See `HANDOFF.md` for where each piece goes in `main.rs`.
+//! See `HANDOFF.md` for where each piece goes in `main.rs`, and `ANDROID.md` for the phone.
 
 pub mod autohide;
 pub mod avatar;
@@ -30,6 +31,7 @@ pub mod icons;
 pub mod identity;
 pub mod keymap;
 pub mod logo;
+pub mod mobile;
 pub mod motion;
 pub mod reactions;
 pub mod theme;
