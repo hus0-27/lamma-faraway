@@ -30,7 +30,9 @@ pub const SHEET_RADIUS: u8 = 28;
 pub const SHEET_HANDLE: egui::Vec2 = egui::vec2(36.0, 4.0);
 pub const CHAT_SIDEWAYS_W: f32 = 300.0;
 pub const TRAY_CELL: f32 = 48.0;
-pub const SEAT_AVATAR: f32 = 52.0;
+/// A lobby seat: the face, and the ring around it.
+pub const SEAT_AVATAR: f32 = 49.0;
+pub const SEAT_RING: f32 = 60.0;
 pub const REACTION_FLOAT: f32 = 48.0;
 
 /// Phone type scale (points). Body is 16, never below 12.

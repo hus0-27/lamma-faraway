@@ -1,12 +1,12 @@
 //! Phone controls in the Lamma style. Every one is at least 48 pt where it is tapped, has
 //! pressed and focus states and an accessible name.
 
-use super::tokens::{BUTTON_H, BUTTON_H_2, SEAT_AVATAR, TOUCH, text};
-use crate::avatar::AvatarKit;
+use super::tokens::{BUTTON_H, BUTTON_H_2, SEAT_AVATAR, SEAT_RING, TOUCH, text};
+use crate::avatar::{AvatarKit, Source};
 use crate::glass::{self, Backdrop, GlassKind};
 use crate::icons::{self, Icon};
 use crate::identity::Identity;
-use crate::motion::{Motion, ease_out_cubic};
+use crate::motion::{Motion, ease_out_back, ease_out_cubic};
 use crate::theme;
 use crate::tokens::{color, radius};
 use egui::{
@@ -323,52 +323,114 @@ pub fn paint_crown(p: &Painter, avatar: Rect) {
     p.add(Shape::convex_polygon(band, color::AMBER, outline));
 }
 
-/// A lobby seat: avatar in a ring (teal when ready), the crown for the creator, name, state.
-pub fn seat(
-    ui: &mut Ui,
-    avatars: &mut AvatarKit,
-    id: &Identity,
-    name: &str,
-    ready: bool,
-    creator: bool,
-    state: &str,
-) -> Response {
-    let (rect, resp) = ui.allocate_exact_size(vec2(72.0, SEAT_AVATAR + 50.0), Sense::hover());
-    let label = format!(
-        "{name}, {state}{}",
-        if creator { ", made the room" } else { "" }
-    );
-    resp.widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, &label));
-    let ring = Rect::from_center_size(
-        pos2(rect.center().x, rect.top() + SEAT_AVATAR / 2.0 + 5.0),
-        Vec2::splat(SEAT_AVATAR + 10.0),
-    );
-    let p = ui.painter();
-    p.circle_stroke(
-        ring.center(),
-        ring.width() / 2.0 - 1.0,
-        Stroke::new(2.0_f32, if ready { color::TEAL } else { color::LINE }),
-    );
-    let av = Rect::from_center_size(ring.center(), Vec2::splat(SEAT_AVATAR));
-    avatars.paint_identity(p, av, id);
-    if creator {
-        paint_crown(p, ring);
+/// Someone in the lobby.
+pub struct Seat<'a> {
+    pub id: &'a Identity,
+    pub name: &'a str,
+    pub state: &'a str,
+    pub tone: Color32,
+    pub ready: bool,
+    /// Made the room: wears the crown.
+    pub creator: bool,
+    /// Dropped, but has not left: greyed, with the bad-network sign.
+    pub trouble: bool,
+    /// Seconds since they came in; the face pops into its place.
+    pub age: f32,
+    /// Tapping it does something (your own seat).
+    pub tap: bool,
+}
+
+/// A lobby seat around `centre`, the middle of its ring: face, ring (it fills in teal as they
+/// get ready), name and state, in `width`.
+pub fn seat(ui: &Ui, avatars: &mut AvatarKit, motion: &Motion, centre: Pos2, width: f32, seat: &Seat) -> Response {
+    let hit = Rect::from_min_max(centre - vec2(width / 2.0, SEAT_RING / 2.0), centre + vec2(width / 2.0, 76.0));
+    let resp = ui.interact(hit, ui.id().with(("seat", seat.name, hit.left() as i32)), if seat.tap { Sense::click() } else { Sense::hover() });
+    let label = format!("{}, {}{}", seat.name, seat.state, if seat.creator { ", made the room" } else { "" });
+    let kind = if seat.tap { WidgetType::Button } else { WidgetType::Label };
+    resp.widget_info(|| WidgetInfo::labeled(kind, true, &label));
+    let pop = if motion.reduced { 1.0 } else { ease_out_back((seat.age / 0.4).clamp(0.0, 1.0)) };
+    let lit = ui.ctx().animate_bool_with_time(resp.id.with("ready"), seat.ready, if motion.reduced { 0.0 } else { 0.25 });
+    if seat.age < 0.4 {
+        ui.ctx().request_repaint();
     }
-    p.text(
-        pos2(rect.center().x, ring.bottom() + 12.0),
-        egui::Align2::CENTER_CENTER,
-        name,
-        theme::medium(text::SMALL - 1.0),
-        color::WOOL,
-    );
-    p.text(
-        pos2(rect.center().x, ring.bottom() + 30.0),
-        egui::Align2::CENTER_CENTER,
-        state,
-        theme::body(text::CAPTION - 1.0),
-        if ready { color::TEAL } else { color::TEXT_3 },
-    );
+    let p = ui.painter();
+    let press = if seat.tap && resp.is_pointer_button_down_on() { 0.96 } else { 1.0 };
+    let r = SEAT_RING / 2.0 * press - 1.0;
+    p.circle_stroke(centre, r, Stroke::new(2.0_f32, color::LINE));
+    if lit >= 1.0 {
+        p.circle_stroke(centre, r, Stroke::new(2.0_f32, color::TEAL));
+    } else if lit > 0.0 {
+        let arc = (0..=48).map(|i| centre + r * Vec2::angled(std::f32::consts::TAU * (lit * i as f32 / 48.0 - 0.25)));
+        p.add(Shape::line(arc.collect(), Stroke::new(2.0_f32, color::TEAL)));
+    }
+    let face = Rect::from_center_size(centre, Vec2::splat(SEAT_AVATAR * press * (0.4 + 0.6 * pop)));
+    let tint = if seat.trouble { Color32::from_gray(110) } else { Color32::WHITE };
+    avatars.paint(p, face, seat.id.character, seat.id.face, Some(seat.id.badge), Source::Auto, tint);
+    if seat.trouble {
+        icons::bad_network(p, face.right_bottom() - Vec2::splat(5.0), 8.0, 1.0);
+    }
+    if seat.creator {
+        paint_crown(p, Rect::from_center_size(centre, Vec2::splat(SEAT_RING)));
+    }
+    let line = |words: &str, font, tone, y: f32| {
+        let mut job = egui::text::LayoutJob::simple_singleline(crate::bidi::visual(words).into_owned(), font, tone);
+        job.wrap = egui::text::TextWrapping::truncate_at_width(width - 4.0);
+        let galley = p.layout_job(job);
+        p.galley(centre + vec2(-galley.size().x / 2.0, y - galley.size().y / 2.0), galley, tone);
+    };
+    line(seat.name, theme::medium(text::SMALL - 1.0), color::WOOL, 44.5);
+    line(seat.state, theme::body(text::CAPTION - 1.0), seat.tone, 67.0);
+    theme::focus_ring(p, hit, radius::M, &resp);
     resp
+}
+
+/// The empty seat beside them: a dashed ring with a plus.
+pub fn empty_seat(ui: &Ui, centre: Pos2, width: f32, words: &str) -> Response {
+    let hit = Rect::from_min_max(centre - vec2(width / 2.0, SEAT_RING / 2.0), centre + vec2(width / 2.0, 76.0));
+    let resp = ui.interact(hit, ui.id().with("empty-seat"), Sense::click());
+    resp.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, words));
+    let p = ui.painter();
+    let r = SEAT_RING / 2.0 - 1.0;
+    let tone = if resp.is_pointer_button_down_on() { color::WOOL } else { color::TEXT_3 };
+    let ring: Vec<Pos2> = (0..=72).map(|i| centre + r * Vec2::angled(std::f32::consts::TAU * i as f32 / 72.0)).collect();
+    p.extend(Shape::dashed_line(&ring, Stroke::new(1.5_f32, tone), 5.0, 5.0));
+    icons::paint(p, Rect::from_center_size(centre, Vec2::splat(20.0)), Icon::Plus, color::WOOL);
+    p.text(centre + vec2(0.0, 44.5), egui::Align2::CENTER_CENTER, words, theme::medium(text::SMALL - 1.0), color::TEXT_2);
+    theme::focus_ring(p, hit, radius::M, &resp);
+    resp
+}
+
+/// White this thin. (`Color32::from_white_alpha` makes it far brighter than a design says.)
+const fn veil(a: u8) -> Color32 {
+    Color32::from_rgba_premultiplied(a, a, a, a)
+}
+
+/// A pill over a picture (Leave, the room's code): dark glass, 40 high, at least 48 to tap.
+pub fn over_picture(ui: &Ui, rect: Rect, name: &str) -> Response {
+    let hit = Rect::from_center_size(rect.center(), rect.size().max(Vec2::splat(TOUCH)));
+    let resp = ui.interact(hit, ui.id().with(("over", name)), Sense::click());
+    resp.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, name));
+    let p = ui.painter();
+    let fill = if resp.is_pointer_button_down_on() { 190 } else { 128 };
+    p.rect_filled(rect, radius::PILL, Color32::from_rgba_unmultiplied(11, 8, 21, fill));
+    p.rect_stroke(rect, radius::PILL, Stroke::new(1.0_f32, veil(33)), egui::StrokeKind::Inside);
+    theme::focus_ring(p, rect, radius::PILL, &resp);
+    resp
+}
+
+/// Facts in a row of small pills, as many as fit in `width`.
+pub fn facts(p: &Painter, at: Pos2, width: f32, words: &[String]) {
+    let mut x = at.x;
+    for fact in words {
+        let galley = p.layout_no_wrap(fact.clone(), theme::medium(text::SMALL - 1.0), color::WOOL);
+        let rect = Rect::from_min_size(pos2(x, at.y), vec2(galley.size().x + 25.0, 30.0));
+        if rect.right() > at.x + width {
+            break;
+        }
+        p.rect_filled(rect, radius::PILL, veil(25));
+        p.galley(rect.center() - galley.size() / 2.0, galley, color::WOOL);
+        x = rect.right() + 6.0;
+    }
 }
 
 /// Titles and headings: semibold, set a touch tighter than running text, as in the guides.
