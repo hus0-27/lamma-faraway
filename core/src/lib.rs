@@ -8,6 +8,7 @@ pub mod history;
 pub mod media;
 pub mod net;
 pub mod player;
+pub mod session;
 pub mod settings;
 pub mod shows;
 pub mod subs;

@@ -140,7 +140,7 @@ impl App {
         // Who to show: friends already in the room, oldest first, then you as the newest.
         let mut others: Vec<(String, String, crate::Identity, Instant)> = Vec::new();
         if here.is_some() {
-            for (id, m) in self.members.iter().filter(|(_, m)| m.fresh() && !m.name.is_empty()) {
+            for (id, m) in self.session.members.iter().filter(|(_, m)| m.fresh() && !m.name.is_empty()) {
                 let seen = *self.arrive_seen.entry(id.clone()).or_insert(now_i);
                 others.push((id.clone(), m.name.clone(), self.identity_of(id), seen));
             }

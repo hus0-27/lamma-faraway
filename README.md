@@ -161,7 +161,7 @@ Also fetches a file between two apps and checks the copy is identical.
 ## Layout
 
 - `design/`        the design system: tokens, glass, characters, icons, motion
-- `src/main.rs`    the app's state and what happens in a room
+- `src/main.rs`    the window, keys and which screen shows
 - `src/ui_player.rs`   the film with the glass pill, dock, tray and chat
 - `src/ui_lobby.rs`    the lobby
 - `src/ui_home.rs`     home and watch history
@@ -173,6 +173,7 @@ Also fetches a file between two apps and checks the copy is identical.
                        TMDB's logos page, via Simple Icons)
 - `assets/emoji/`      the Noto Emoji 3D pictures, packed (see NOTICE.txt)
 - `core/`          what every Lamma app shares, with nothing drawn: the files below
+- `core/src/session.rs` what happens in a room: people, chat, ready check, syncing, history
 - `core/src/player.rs`  mpv engine rendering into an OpenGL texture
 - `core/src/net.rs`     rooms over iroh (peer-to-peer) and gossip
 - `core/src/media.rs`   file fingerprint and title from the file name

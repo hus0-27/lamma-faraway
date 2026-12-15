@@ -2334,11 +2334,13 @@ version = "0.1.0"
 dependencies = [
  "blake3",
  "bytes",
+ "chrono",
  "data-encoding",
  "dirs",
  "egui",
  "flate2",
  "glow",
+ "image",
  "iroh",
  "iroh-gossip",
  "lamma_design",

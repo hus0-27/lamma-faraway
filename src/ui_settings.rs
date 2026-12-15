@@ -31,7 +31,7 @@ impl App {
         if !self.player_showing() {
             return false;
         }
-        let (Some(p), Some(blur)) = (&mut self.player, &mut self.blur) else { return false };
+        let (Some(p), Some(blur)) = (&mut self.session.player, &mut self.blur) else { return false };
         let screen = ctx.screen_rect();
         let ppp = ctx.pixels_per_point();
         p.render([(screen.width() * ppp).round() as i32, (screen.height() * ppp).round() as i32]);

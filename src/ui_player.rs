@@ -191,7 +191,7 @@ impl App {
         let painter = ui.painter_at(rect);
         painter.rect_filled(rect, 0.0, Color32::BLACK);
 
-        let Some(p) = &mut self.player else {
+        let Some(p) = &mut self.session.player else {
             let msg = self.error.clone().unwrap_or_default();
             painter.text(rect.center(), egui::Align2::CENTER_CENTER, msg, theme::body(text::BODY), color::BAD);
             return;
@@ -205,7 +205,7 @@ impl App {
         let fit = |area: Vec2, a: f32| if area.x / area.y > a { vec2(area.y * a, area.y) } else { vec2(area.x, area.x / a) };
         let scale = aspect.map_or(rect.width() / screen.width(), |a| fit(rect.size(), a).x / fit(screen.size(), a).x);
         let frame = Rect::from_center_size(rect.center(), screen.size() * scale);
-        match self.film_reveal {
+        match self.session.film_reveal {
             // Coming on: the film grows out of the poster (or the Next episode button), the
             // picture filling its shape as it goes, corners easing square.
             Some((since, from)) if since.elapsed().as_secs_f32() < REVEAL => {
@@ -218,7 +218,7 @@ impl App {
                 ctx.request_repaint();
             }
             _ => {
-                self.film_reveal = None;
+                self.session.film_reveal = None;
                 painter.image(p.texture_id, frame, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
             }
         }
@@ -252,7 +252,7 @@ impl App {
         if ctx.input(|i| i.pointer.delta() != Vec2::ZERO) {
             self.autohide.wake();
         }
-        let alpha = self.autohide.update(&ctx, &self.motion, keep, pointer.is_some_and(|at| rect.contains(at)));
+        let alpha = self.session.autohide.update(&ctx, &self.motion, keep, pointer.is_some_and(|at| rect.contains(at)));
         self.controls_alpha = alpha;
         self.set_sub_lift(if alpha > 0.5 { ((DOCK_H + EDGE + 10.0) / screen.height() * 100.0) as i64 } else { 0 });
 
@@ -323,7 +323,7 @@ impl App {
         }
 
         let above = if self.tray_open { 176.0 } else { 14.0 };
-        self.toasts.show(&ctx, pos2(dock.center().x, dock.top() - above), backdrop, &self.motion, &mut avatars);
+        self.session.toasts.show(&ctx, pos2(dock.center().x, dock.top() - above), backdrop, &self.motion, &mut avatars);
         self.avatars = avatars;
 
         if !self.floats.is_empty() || self.messages.iter().any(|m| m.overlay && m.sent.elapsed() < Duration::from_secs(self.prefs.overlay_seconds)) {
@@ -874,7 +874,7 @@ impl App {
         // Pinned moments sit on the bar: hover to see whose, click to jump there.
         let mut jump = None;
         if dur > 0.0 {
-            for m in &self.moments {
+            for m in &self.session.moments {
                 let centre = pos2(at(m.at), cy);
                 let hit = ui.interact(Rect::from_center_size(centre, Vec2::splat(22.0)), Id::new(("moment", m.id)), Sense::click());
                 let grow = ctx.animate_bool_with_time(hit.id.with("h"), hit.hovered(), 0.12);
@@ -1213,7 +1213,7 @@ impl App {
         let life = if reduced { 1.8 } else { 3.6 };
         self.floats.retain(|f| f.born.elapsed().as_secs_f32() < life);
         let side = 78.0;
-        for f in &self.floats {
+        for f in &self.session.floats {
             let p = (f.born.elapsed().as_secs_f32() / life).clamp(0.0, 1.0);
             let alpha = if p < 0.05 { p / 0.05 } else if p > 0.7 { 1.0 - (p - 0.7) / 0.3 } else { 1.0 };
             let (rise, sway, scale) = if reduced {

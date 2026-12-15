@@ -44,7 +44,7 @@ impl App {
         let mut resume_open = false;
 
         // Load a couple of saved posters per frame, so a long list opens at once.
-        if let Some(folder) = &self.data_folder {
+        if let Some(folder) = &self.session.data_folder {
             let missing: Vec<String> = self.history.movies.iter().filter_map(|m| m.poster.clone()).filter(|p| !self.history_posters.contains_key(p)).take(2).collect();
             for path in missing {
                 let texture = std::fs::read(history::poster_file(folder, &path)).ok().and_then(|bytes| image::load_from_memory(&bytes).ok()).map(|picture| {
@@ -58,8 +58,8 @@ impl App {
         }
 
         if self.chat_counts.is_empty() && !self.history.movies.is_empty() {
-            if let Some(folder) = &self.data_folder {
-                self.chat_counts = self.history.movies.iter().map(|m| (m.fingerprint.clone(), settings::load_chat(folder, &m.fingerprint).len())).collect();
+            if let Some(folder) = &self.session.data_folder {
+                self.session.chat_counts = self.history.movies.iter().map(|m| (m.fingerprint.clone(), settings::load_chat(folder, &m.fingerprint).len())).collect();
                 self.moment_counts = self.history.movies.iter().map(|m| (m.fingerprint.clone(), settings::load_moments(folder, &m.fingerprint).len())).collect();
             }
         }
@@ -234,7 +234,7 @@ impl App {
             }
         }
         let mut shelf: Vec<Shelf> = Vec::new();
-        for movie in &self.history.movies {
+        for movie in &self.session.history.movies {
             let Some(ep) = &movie.episode else {
                 shelf.push(Shelf::Film(movie));
                 continue;

@@ -479,7 +479,7 @@ impl App {
                                 act = Some(Act::ToggleReady);
                             }
                             for (id, identity) in &others {
-                                let m = &self.members[id];
+                                let m = &self.session.members[id];
                                 let (words, tint) = if m.watching { ("Watching".to_string(), color::TEAL) } else if m.ready && m.file.is_some() { ("Ready".to_string(), color::TEAL) } else { self.copy_check(m.file.as_ref()) };
                                 let theirs = seat(ui, &mut avatars, identity, &m.name, (words, tint), m.ready || m.watching, m.rtt, false, m.joined, self.motion.reduced, self.room_host.as_ref() == Some(id), !arriving);
                                 self.seat_spots.insert(id.clone(), Rect::from_center_size(theirs.rect.center() - vec2(0.0, 30.0), Vec2::splat(80.0)));
