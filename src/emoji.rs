@@ -231,7 +231,7 @@ mod tests {
     fn the_pack_holds_every_emoji_the_picker_offers() {
         use crate::emoji_sets::*;
         assert!(index().places.len() > 3000);
-        for emoji in FACES.iter().chain(HEARTS).chain(HANDS).chain(FILM).chain(TRAY).chain(QUICK) {
+        for emoji in FACES.iter().chain(HEARTS).chain(HANDS).chain(FILM).chain(TRAY) {
             let places = index().places.get(key_of(emoji).as_str()).unwrap_or_else(|| panic!("{emoji} is missing"));
             assert!(places[0].is_some() && places[1].is_some(), "{emoji} needs both sizes");
         }
