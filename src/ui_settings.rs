@@ -9,6 +9,9 @@ use crate::ui_common::{self as common, Look};
 use crate::{App, Page, settings};
 use eframe::egui::{self, Align, Color32, Layout, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
 
+/// How much of the night colour covers the blurred film under Settings.
+const FILM_DIM: f32 = 0.84;
+
 const SECTIONS: [(&str, &str, Color32); 6] = [
     ("Watching together", "How the room keeps every screen on the same frame.", color::TEAL),
     ("Chat & reactions", "What stays on screen, and what is kept.", color::WOOL),
@@ -19,8 +22,31 @@ const SECTIONS: [(&str, &str, Color32); 6] = [
 ];
 
 impl App {
+    /// Opened over a film, Settings is see-through: the film goes on playing, blurred and
+    /// dimmed, under the page. Returns false when there is no film to show.
+    fn film_under_settings(&mut self, ctx: &egui::Context) -> bool {
+        if !self.player_showing() {
+            return false;
+        }
+        let (Some(p), Some(blur)) = (&mut self.player, &mut self.blur) else { return false };
+        let screen = ctx.screen_rect();
+        let ppp = ctx.pixels_per_point();
+        p.render([(screen.width() * ppp).round() as i32, (screen.height() * ppp).round() as i32]);
+        blur.update(p.gl_texture(), p.size());
+        let crate::ld::glass::Backdrop::Film { blurred, .. } = crate::ld::glass::Backdrop::film(blur, screen) else { return false };
+        let painter = ctx.layer_painter(egui::LayerId::background());
+        painter.rect_filled(screen, 0.0, color::NIGHT);
+        painter.image(blurred, screen, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), egui::Color32::WHITE);
+        painter.rect_filled(screen, 0.0, color::NIGHT.gamma_multiply(FILM_DIM));
+        if !p.get_bool("pause") {
+            ctx.request_repaint();
+        }
+        true
+    }
+
     pub(crate) fn settings_screen(&mut self, ctx: &egui::Context) {
-        egui::SidePanel::left("settings-nav").frame(common::ground().inner_margin(egui::Margin { left: 48, right: 12, top: 40, bottom: 28 })).exact_width(300.0).resizable(false).show_separator_line(false).show(ctx, |ui| {
+        let ground = if self.film_under_settings(ctx) { egui::Frame::new() } else { common::ground() };
+        egui::SidePanel::left("settings-nav").frame(ground.inner_margin(egui::Margin { left: 48, right: 12, top: 40, bottom: 28 })).exact_width(300.0).resizable(false).show_separator_line(false).show(ctx, |ui| {
             common::label(ui, "Settings", theme::semibold(text::HEADLINE), color::WOOL);
             ui.add_space(18.0);
             for (i, (name, _, dot)) in SECTIONS.iter().enumerate() {
@@ -45,7 +71,7 @@ impl App {
             });
         });
         let fade = self.fade_in();
-        egui::CentralPanel::default().frame(common::ground().inner_margin(egui::Margin { left: 28, right: 48, top: 36, bottom: 28 })).show(ctx, |ui| {
+        egui::CentralPanel::default().frame(ground.inner_margin(egui::Margin { left: 28, right: 48, top: 36, bottom: 28 })).show(ctx, |ui| {
             ui.multiply_opacity(fade);
             egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                 let (name, about, _) = SECTIONS[self.settings_section];
