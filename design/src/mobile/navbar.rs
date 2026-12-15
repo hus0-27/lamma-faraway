@@ -41,7 +41,8 @@ pub fn navbar(ui: &mut Ui, screen: Rect, bottom_inset: f32, active: Tab) -> Opti
         screen.right_bottom(),
     );
     let p = ui.painter();
-    p.rect_filled(bar, 0.0, color::NIGHT_2);
+    // Halfway between the ground and the cards, as on the guides.
+    p.rect_filled(bar, 0.0, color::NIGHT.lerp_to_gamma(color::NIGHT_2, 0.6));
     p.hline(
         bar.x_range(),
         bar.top(),
@@ -60,7 +61,7 @@ pub fn navbar(ui: &mut Ui, screen: Rect, bottom_inset: f32, active: Tab) -> Opti
             egui::WidgetInfo::selected(egui::WidgetType::Button, true, on, tab.label())
         });
         let pill =
-            Rect::from_center_size(pos2(cell.center().x, cell.top() + 26.0), vec2(60.0, 32.0));
+            Rect::from_center_size(pos2(cell.center().x, cell.top() + 27.0), vec2(60.0, 32.0));
         let p = ui.painter();
         if on {
             p.rect_filled(pill, 16.0, crate::tokens::rgba(0xFF, 0xB5, 0x47, 46));

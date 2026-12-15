@@ -11,6 +11,8 @@
 //! | [`gestures`] | tap, double-tap a side, hold, swipe up, swipe right, pinch |
 //! | [`back`] | what the Android back gesture closes, in order |
 //! | [`sheet`] | bottom sheets with a drag handle and a scrim |
+//! | [`shelf`] | a row of cards that scrolls sideways inside a page that scrolls up and down |
+//! | [`scene`] | the little landscapes that stand in for a film with no picture yet |
 //! | [`navbar`] | the bottom bar: Home, Library, History, You |
 //! | [`widgets`] | big buttons, filter chips, 3-way switches, toggles, list rows, seats, the crown |
 //!
@@ -22,6 +24,8 @@ pub mod gestures;
 pub mod insets;
 pub mod layout;
 pub mod navbar;
+pub mod scene;
 pub mod sheet;
+pub mod shelf;
 pub mod tokens;
 pub mod widgets;

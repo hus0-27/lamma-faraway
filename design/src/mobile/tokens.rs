@@ -9,6 +9,8 @@ pub const PLAY: f32 = 60.0;
 pub const PLAY_SIDEWAYS: f32 = 54.0;
 /// Primary buttons (Start a room, I'm ready, Join room).
 pub const BUTTON_H: f32 = 56.0;
+/// Start a room, on Home.
+pub const BUTTON_H_HOME: f32 = 50.0;
 /// Secondary buttons and the message box.
 pub const BUTTON_H_2: f32 = 48.0;
 
@@ -20,7 +22,8 @@ pub const EDGE_TIGHT: f32 = 16.0;
 /// and the rounded corners, even where the system reports no cut-out.
 pub const EDGE_SIDEWAYS: f32 = 44.0;
 
-pub const NAVBAR_H: f32 = 80.0;
+/// The bottom bar above the gesture area (the guides show 84 with a 20 pt gesture area).
+pub const NAVBAR_H: f32 = 64.0;
 pub const COMPOSER_H: f32 = 72.0;
 pub const ROOM_STRIP_H: f32 = 64.0;
 pub const SHEET_RADIUS: u8 = 28;

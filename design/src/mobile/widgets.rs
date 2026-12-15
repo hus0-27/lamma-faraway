@@ -38,6 +38,19 @@ pub fn button(
     } else {
         BUTTON_H_2
     };
+    button_sized(ui, label, icon, kind, width, h, enabled)
+}
+
+/// [`button`] with its own height, where a screen asks for one (Home's Start a room is 50).
+pub fn button_sized(
+    ui: &mut Ui,
+    label: &str,
+    icon: Option<Icon>,
+    kind: Kind,
+    width: Option<f32>,
+    h: f32,
+    enabled: bool,
+) -> Response {
     let w = width.unwrap_or_else(|| ui.available_width());
     let sense = if enabled {
         Sense::click()
@@ -72,18 +85,18 @@ pub fn button(
             Color32::from_black_alpha((30.0 * press) as u8),
         );
     }
-    let font = theme::semibold(if kind == Kind::Primary {
-        text::BODY
-    } else {
-        text::SMALL + 1.0
-    });
+    let font = match kind {
+        Kind::Primary => theme::semibold(text::BODY),
+        Kind::Secondary => theme::medium(text::SMALL + 1.0),
+        Kind::Sync => theme::semibold(text::SMALL + 1.0),
+    };
     let galley = ui.fonts(|f| f.layout_no_wrap(label.to_owned(), font, fg));
-    let iw = if icon.is_some() { 20.0 + 8.0 } else { 0.0 };
+    let iw = if icon.is_some() { 21.0 + 8.0 } else { 0.0 };
     let x = r.center().x - (galley.size().x + iw) / 2.0;
     if let Some(i) = icon {
         icons::paint(
             p,
-            Rect::from_center_size(pos2(x + 10.0, r.center().y), Vec2::splat(20.0)),
+            Rect::from_center_size(pos2(x + 10.5, r.center().y), Vec2::splat(21.0)),
             i,
             fg.gamma_multiply(a),
         );
@@ -321,6 +334,24 @@ pub fn seat(
         if ready { color::TEAL } else { color::TEXT_3 },
     );
     resp
+}
+
+/// Titles and headings: semibold, set a touch tighter than running text, as in the guides.
+/// `at` is the top left. Returns what it covered.
+pub fn heading(p: &Painter, at: Pos2, words: &str, size: f32, color: Color32) -> Rect {
+    let mut job = egui::text::LayoutJob::default();
+    let format = egui::TextFormat {
+        font_id: theme::semibold(size),
+        extra_letter_spacing: -0.01 * size,
+        color,
+        line_height: Some(size * 1.25),
+        ..Default::default()
+    };
+    job.append(&crate::bidi::visual(words), 0.0, format);
+    let galley = p.layout_job(job);
+    let covered = Rect::from_min_size(at, galley.size());
+    p.galley(at, galley, color);
+    covered
 }
 
 /// Faces overlapping in a row (room strip, history cards). The first can wear the crown.
