@@ -366,3 +366,14 @@ pub fn leave_button(ui: &mut Ui, reduced: bool) -> egui::Response {
     theme::focus_ring(ui.painter(), rect, radius::M, &response);
     response
 }
+
+/// A dashed ring: an empty seat.
+pub fn dashed_circle(painter: &egui::Painter, centre: Pos2, r: f32, stroke: Stroke) {
+    let dashes = ((r * std::f32::consts::TAU) / 11.0).round().max(8.0) as usize;
+    for i in 0..dashes {
+        let a0 = i as f32 / dashes as f32 * std::f32::consts::TAU;
+        let a1 = a0 + std::f32::consts::TAU / dashes as f32 * 0.55;
+        let points: Vec<Pos2> = (0..=4).map(|k| { let a = a0 + (a1 - a0) * k as f32 / 4.0; centre + Vec2::new(a.cos(), a.sin()) * r }).collect();
+        painter.add(egui::Shape::line(points, stroke));
+    }
+}

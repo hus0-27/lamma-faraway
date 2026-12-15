@@ -67,7 +67,11 @@ impl App {
         // --- Header ---
         ui.horizontal(|ui| {
             let (mark, _) = ui.allocate_exact_size(Vec2::splat(36.0), Sense::hover());
-            self.logo.paint(ui.ctx(), ui.painter(), mark);
+            // While the app is opening, the big mark is still walking here.
+            self.home_logo = Some(mark);
+            if !self.starting() {
+                self.logo.paint(ui.ctx(), ui.painter(), mark);
+            }
             common::label(ui, "Lamma", theme::semibold(22.0), color::WOOL);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 12.0;

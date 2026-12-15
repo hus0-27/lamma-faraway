@@ -25,6 +25,7 @@ mod ui_home;
 mod ui_lobby;
 mod ui_player;
 mod ui_settings;
+mod ui_waits;
 
 use eframe::egui::{self, Color32};
 use lamma_design as ld;
@@ -240,6 +241,17 @@ struct App {
     sized: bool,
     /// The film was on screen last frame, and whether we enlarged the window for it.
     film_window: (bool, bool),
+    /// When the first frame was drawn: the opening moment plays from here.
+    first_frame: Option<Instant>,
+    /// Where Home draws its logo, so the opening mark can walk to it.
+    home_logo: Option<egui::Rect>,
+    /// Since when a room is being opened or found, how far its moment has come in, and
+    /// since when it is leaving.
+    connect_since: Option<Instant>,
+    connect_shown: f32,
+    connect_exit: Option<Instant>,
+    /// The try to open or find a room was cancelled: its late answer is not for us.
+    ignore_join: bool,
     /// Held while this window uses the profile's lasting network key.
     _key_lock: Option<std::fs::File>,
     /// While set, we are paused by "Sync now" and resume at this moment.
@@ -479,6 +491,12 @@ impl App {
             pending_host: None,
             sized: false,
             film_window: (false, false),
+            first_frame: None,
+            home_logo: None,
+            connect_since: None,
+            connect_shown: 0.0,
+            connect_exit: None,
+            ignore_join: false,
             _key_lock: key_lock,
             hold_until: None,
             toasts: ld::toast::Toasts::new(),
@@ -934,6 +952,7 @@ impl App {
     fn poll_net(&mut self) {
         while let Ok(event) = self.net.events.try_recv() {
             match event {
+                NetEvent::Joined { .. } if self.ignore_join => {}
                 NetEvent::Joined { me, invite } => {
                     println!("invite: {invite}");
                     if std::env::var_os("LAMMA_DEBUG").is_some() {
@@ -1177,6 +1196,10 @@ impl App {
                     self.net_error = Some(error);
                 }
                 NetEvent::Left => {
+                    if std::mem::take(&mut self.ignore_join) {
+                        // The cancelled try has wound down; nothing of ours to tidy.
+                        continue;
+                    }
                     self.room = RoomSettings { controller: None, ..self.prefs.room.clone() };
                     self.link = Link::Solo;
                     self.members.clear();
@@ -2239,6 +2262,9 @@ impl eframe::App for App {
         }
         ld::keymap::sheet_window(ctx, &mut self.show_keys);
         self.who.tick(ctx);
+        // The moments between screens, over whatever is under them.
+        self.connect_moment(ctx);
+        self.start_moment(ctx);
 
         // Keep clocks, the seek bar and friends' status moving.
         if self.in_room() || matches!(self.link, Link::Connecting) {

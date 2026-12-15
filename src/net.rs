@@ -228,6 +228,10 @@ fn text<E: std::fmt::Display>(what: &'static str) -> impl Fn(E) -> String {
 }
 
 async fn room(invite: Option<String>, cmds: &mut mpsc::UnboundedReceiver<Cmd>, out: &Out, share: &Arc<FileShare>, key: Option<[u8; 32]>) -> Result<(), String> {
+    // LAMMA_CONNECT_DELAY=<ms> makes opening a room slow, to look at the waiting screen.
+    if let Some(ms) = std::env::var("LAMMA_CONNECT_DELAY").ok().and_then(|v| v.parse::<u64>().ok()) {
+        tokio::time::sleep(std::time::Duration::from_millis(ms)).await;
+    }
     // LAMMA_NO_RELAY keeps everything on the local network (used for tests).
     let no_relay = std::env::var_os("LAMMA_NO_RELAY").is_some();
     let known = MemoryLookup::new();
