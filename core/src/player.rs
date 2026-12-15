@@ -1,8 +1,7 @@
 //! The video engine: libmpv renders each frame into an OpenGL texture that
 //! the UI then draws like any other image. No separate player window.
 
-use eframe::egui;
-use eframe::glow::{self, HasContext as _};
+use glow::HasContext as _;
 use libmpv2::Mpv;
 use libmpv2_sys as sys;
 use std::cell::Cell;
@@ -10,7 +9,7 @@ use std::ffi::{CStr, c_char, c_int, c_void};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-type GlLoader<'a> = &'a dyn Fn(&CStr) -> *const c_void;
+pub type GlLoader<'a> = &'a dyn Fn(&CStr) -> *const c_void;
 
 thread_local! {
     /// The window's OpenGL function loader, available only while mpv's render
@@ -113,9 +112,8 @@ pub struct Player {
 }
 
 impl Player {
-    pub fn new(cc: &eframe::CreationContext<'_>, frame_tex: &mut dyn FnMut(glow::Texture) -> egui::TextureId) -> Result<Self, String> {
-        let gl = cc.gl.clone().ok_or("Lamma needs the OpenGL renderer")?;
-        let loader = cc.get_proc_address.ok_or("no OpenGL loader available")?;
+    /// `loader` finds OpenGL's functions by name; `ctx` is asked to draw again for each new frame.
+    pub fn new(gl: Arc<glow::Context>, loader: GlLoader<'_>, ctx: egui::Context, frame_tex: &mut dyn FnMut(glow::Texture) -> egui::TextureId) -> Result<Self, String> {
 
         let mpv = Mpv::with_initializer(|init| {
             init.set_property("vo", "libmpv")?;
@@ -139,7 +137,7 @@ impl Player {
         unsafe { sys::mpv_stream_cb_add_ro(mpv.ctx.as_ptr(), c"lamma".as_ptr(), std::ptr::null_mut(), Some(stream_open)) };
 
         // SAFETY: the loader reference is only used inside create_render_context
-        // below and cleared right after, while `cc` is still alive.
+        // below and cleared right after, while the caller still holds it.
         let loader: GlLoader<'static> = unsafe { std::mem::transmute(loader) };
         GL_LOADER.with(|l| l.set(Some(loader)));
         let mut init = sys::mpv_opengl_init_params {
@@ -160,7 +158,6 @@ impl Player {
 
         let frame_ready = Arc::new(AtomicBool::new(true));
         let flag = frame_ready.clone();
-        let ctx = cc.egui_ctx.clone();
         let callback: Box<dyn Fn() + Send + Sync> = Box::new(move || {
             flag.store(true, Ordering::Release);
             ctx.request_repaint();

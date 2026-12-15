@@ -375,9 +375,12 @@ impl App {
         // The texture can only be registered with the UI once a frame exists,
         // so creation hands it back and the first update() registers it.
         let mut pending = None;
-        let player = Player::new(cc, &mut |tex| {
-            pending = Some(tex);
-            egui::TextureId::default()
+        let player = cc.gl.clone().ok_or("Lamma needs the OpenGL renderer".to_string()).and_then(|gl| {
+            let loader = cc.get_proc_address.ok_or("no OpenGL loader available")?;
+            Player::new(gl, loader, cc.egui_ctx.clone(), &mut |tex| {
+                pending = Some(tex);
+                egui::TextureId::default()
+            })
         });
         let (player, error) = match player {
             Ok(p) => (Some(p), None),
