@@ -44,11 +44,17 @@ const DIM: Color32 = color::TEXT_3;
 const GOOD: Color32 = color::GOOD;
 const WARN: Color32 = color::WARN;
 
+/// The window's first size. `LAMMA_WINDOW=1280x800` pins it (for tests); otherwise it starts
+/// here and is fitted to the monitor on the first frame.
+fn opening_size() -> [f32; 2] {
+    std::env::var("LAMMA_WINDOW").ok().and_then(|v| v.split_once('x').and_then(|(w, h)| Some([w.parse().ok()?, h.parse().ok()?]))).unwrap_or([1360.0, 880.0])
+}
+
 fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("Lamma Faraway")
-            .with_inner_size([1280.0, 800.0])
+            .with_inner_size(opening_size())
             .with_min_inner_size([980.0, 620.0])
             .with_drag_and_drop(true)
             .with_icon(ld::logo::window_icon()),
@@ -226,6 +232,14 @@ struct App {
     open_show: Option<(String, u32, std::collections::BTreeMap<(u32, u32), std::path::PathBuf>)>,
     /// The episode file after each finished one, looked up once for the library.
     next_cache: std::collections::HashMap<String, Option<(String, u32, u32)>>,
+    /// Who started the room we are in (their network id): they wear the crown.
+    room_host: Option<String>,
+    /// The host of the room being rejoined, until we are in.
+    pending_host: Option<String>,
+    /// The window has been given its opening size.
+    sized: bool,
+    /// The film was on screen last frame, and whether we enlarged the window for it.
+    film_window: (bool, bool),
     /// Held while this window uses the profile's lasting network key.
     _key_lock: Option<std::fs::File>,
     /// While set, we are paused by "Sync now" and resume at this moment.
@@ -461,6 +475,10 @@ impl App {
             library_tab: None,
             open_show: None,
             next_cache: Default::default(),
+            room_host: None,
+            pending_host: None,
+            sized: false,
+            film_window: (false, false),
             _key_lock: key_lock,
             hold_until: None,
             toasts: ld::toast::Toasts::new(),
@@ -923,6 +941,8 @@ impl App {
                     }
                     self.link = Link::InRoom { invite };
                     self.me = me;
+                    // Whoever opens a new room is its host; a rejoined room keeps the one it had.
+                    self.room_host = if self.creating { Some(self.me.clone()) } else { self.pending_host.take() };
                     self.net_error = None;
                     self.toasts.resolve("net");
                     self.home = false;
@@ -989,6 +1009,9 @@ impl App {
                             }
                             if let Some(intro) = self.intro() {
                                 self.net.send(Cmd::Send(Body::Intro { start: intro.start, length: intro.length }));
+                            }
+                            if let Some(host) = &self.room_host {
+                                self.net.send(Cmd::Send(Body::Host { id: host.clone() }));
                             }
                             self.send_subtitle();
                             if self.room.rev > 0 {
@@ -1059,6 +1082,13 @@ impl App {
                         }
                     }
                     Body::Show(card) => self.set_show(card),
+                    Body::Host { id } => {
+                        // The host's own word wins; anyone else's fills a gap.
+                        if (id == from || self.room_host.is_none()) && self.room_host.as_ref() != Some(&id) {
+                            self.room_host = Some(id);
+                            self.remember_room();
+                        }
+                    }
                     Body::Intro { start, length } => {
                         let intro = shows::Intro { start, length };
                         if self.episode.is_some() && self.intro() != Some(intro) && length >= 5.0 {
@@ -1161,6 +1191,7 @@ impl App {
                     self.chat_open = false;
                     self.tray_open = false;
                     self.chat_counts.clear();
+                    self.room_host = None;
                     self.home = true;
                     self.load_saved_chat();
                 }
@@ -1442,29 +1473,9 @@ impl App {
         }
     }
 
-    /// The six emoji one tap away in the chat: lately used first, as text to type.
-    fn quick_emoji(&self) -> Vec<String> {
-        if !self.prefs.emoji_noto {
-            return ld::identity::Reaction::ALL.iter().take(6).map(|r| emoji::sticker_char(*r).to_string()).collect();
-        }
-        let mut quick: Vec<String> = Vec::new();
-        for e in self.prefs.recent_emoji.iter().map(String::as_str).chain(emoji_sets::QUICK.iter().copied()) {
-            if quick.len() < 6 && !quick.iter().any(|q| q == e) {
-                quick.push(e.to_string());
-            }
-        }
-        quick
-    }
-
     /// Put an emoji or sticker at the end of the message being written.
     fn type_in_chat(&mut self, piece: &str) {
         self.draft.push_str(piece);
-        if emoji::known(&emoji::key_of(piece)) {
-            self.prefs.recent_emoji.retain(|e| e != piece);
-            self.prefs.recent_emoji.insert(0, piece.to_string());
-            self.prefs.recent_emoji.truncate(21);
-            self.save_prefs();
-        }
         // Keep typing where the emoji landed: in the panel's box when the panel is open.
         let id = egui::Id::new(if self.chat_open { "chat-input" } else { "dock-chat" });
         if let Some(mut state) = egui::TextEdit::load_state(&self.ctx, id) {
@@ -1547,6 +1558,7 @@ impl App {
     }
 
     fn create_room(&mut self) {
+        self.pending_host = None;
         self.net_error = None;
         self.toasts.resolve("net");
         self.creating = true;
@@ -1561,8 +1573,8 @@ impl App {
         let Some(code) = net::rejoin_code(invite, &ids) else { return };
         let title = self.movie.as_ref().map(|m| m.title.clone()).or_else(|| self.file.as_ref().map(|f| media::title_from_name(&f.name))).unwrap_or_default();
         let with: Vec<String> = self.room_people.values().cloned().collect();
-        let last = settings::LastRoom { code, title, with, at: chrono::Utc::now().timestamp() };
-        if self.prefs.last_room.as_ref().is_none_or(|old| (&old.code, &old.title, &old.with) != (&last.code, &last.title, &last.with)) {
+        let last = settings::LastRoom { code, title, with, at: chrono::Utc::now().timestamp(), host: self.room_host.clone() };
+        if self.prefs.last_room.as_ref().is_none_or(|old| (&old.code, &old.title, &old.with, &old.host) != (&last.code, &last.title, &last.with, &last.host)) {
             self.prefs.last_room = Some(last);
             self.save_prefs();
         }
@@ -1572,7 +1584,9 @@ impl App {
     fn rejoin_room(&mut self) {
         if let Some(last) = &self.prefs.last_room {
             self.join_code = last.code.clone();
+            let host = last.host.clone();
             self.join_room();
+            self.pending_host = host;
         }
     }
 
@@ -2117,6 +2131,32 @@ impl eframe::App for App {
         }
         if !self.auto_open.is_empty() {
             ctx.request_repaint_after(Duration::from_millis(200));
+        }
+        // Open at a size that shows a whole screen of Lamma, as far as the monitor allows.
+        if !self.sized && std::env::var_os("LAMMA_WINDOW").is_none() {
+            if let Some(monitor) = ctx.input(|i| i.viewport().monitor_size) {
+                self.sized = true;
+                let want = egui::vec2((monitor.x - 80.0).clamp(980.0, 1500.0), (monitor.y - 120.0).clamp(620.0, 960.0));
+                ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(want));
+                ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(egui::pos2(((monitor.x - want.x) / 2.0).max(0.0), ((monitor.y - want.y) / 2.0 - 24.0).max(0.0))));
+            }
+        }
+        // When the film comes on, the window grows to fill the screen (still a window; the
+        // full-screen button goes all the way). It goes back when the film is left.
+        let showing = self.player_showing();
+        if showing != self.film_window.0 {
+            let (maximized, full) = ctx.input(|i| (i.viewport().maximized.unwrap_or(false), i.viewport().fullscreen.unwrap_or(false)));
+            if showing {
+                self.film_window = (true, !maximized && !full);
+                if !maximized && !full {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(true));
+                }
+            } else {
+                if self.film_window.1 && !full {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(false));
+                }
+                self.film_window = (false, false);
+            }
         }
         let dropped = ctx.input(|i| i.raw.dropped_files.first().and_then(|f| f.path.clone()));
         if let Some(path) = dropped {

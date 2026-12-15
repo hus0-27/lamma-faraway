@@ -163,9 +163,10 @@ impl Art {
     pub fn doodles(&mut self, painter: &Painter, rect: Rect, alpha: f32) {
         let Some(tile) = self.texture(&painter.ctx().clone(), 4) else { return };
         let (sin, cos) = (12.0_f32).to_radians().sin_cos();
-        // One tile every 180 points: small doodles, many of them.
-        let uv = |p: Pos2| pos2((p.x * cos - p.y * sin) / 180.0, (p.x * sin + p.y * cos) / 180.0);
-        let tint = Color32::from_white_alpha((16.0 * alpha) as u8);
+        // The tile is a 4 × 4 grid of doodles, one per cell and none touching; a cell is 54
+        // points wide on screen, so there are many small ones.
+        let uv = |p: Pos2| pos2((p.x * cos - p.y * sin) / 216.0, (p.x * sin + p.y * cos) / 216.0);
+        let tint = Color32::from_white_alpha((20.0 * alpha) as u8);
         let mut mesh = Mesh::with_texture(tile.id());
         for corner in [rect.left_top(), rect.right_top(), rect.right_bottom(), rect.left_bottom()] {
             mesh.vertices.push(egui::epaint::Vertex { pos: corner, uv: uv(corner), color: tint });

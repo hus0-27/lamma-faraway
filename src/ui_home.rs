@@ -100,7 +100,7 @@ impl App {
                 if response.on_hover_text("Your name, character and colour").clicked() {
                     self.page = Page::Identity;
                 }
-                if common::icon_button(ui, Icon::Settings, "Settings").clicked() {
+                if common::settings_button(ui, self.motion.reduced).clicked() {
                     self.page = Page::Settings;
                 }
             });
@@ -551,6 +551,7 @@ impl App {
             self.open_dialog();
         }
         if join {
+            self.pending_host = None;
             self.join_room();
         }
         if rejoin {

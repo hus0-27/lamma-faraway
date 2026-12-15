@@ -178,6 +178,57 @@ impl App {
             ui.multiply_opacity(fade);
             common::page(ui, 1400.0, |ui| self.lobby(ui));
         });
+        self.lobby_line(ctx, fade);
+    }
+
+    /// Along the bottom edge of the window: how far into the film the room is, with the
+    /// moments pinned to it and a tick for every saved chat line.
+    fn lobby_line(&mut self, ctx: &egui::Context, fade: f32) {
+        let duration = self.my_duration();
+        if self.file.is_none() || duration <= 0.0 {
+            return;
+        }
+        let mine = self.pending_seek.or(self.my_position()).unwrap_or(0.0);
+        let position = self.members.values().filter(|m| m.fresh()).filter_map(|m| m.position).fold(mine, f64::max).clamp(0.0, duration);
+        let screen = ctx.screen_rect();
+        let x_of = |seconds: f64| screen.left() + screen.width() * (seconds / duration).clamp(0.0, 1.0) as f32;
+        let strip = Rect::from_min_max(pos2(screen.left(), screen.bottom() - 22.0), screen.max);
+        let area = egui::Area::new(egui::Id::new("lobby-line")).order(egui::Order::Middle).fixed_pos(strip.min).constrain(false);
+        area.show(ctx, |ui| {
+            let (_, response) = ui.allocate_exact_size(strip.size(), Sense::hover());
+            let near = ctx.animate_bool_with_time(response.id.with("h"), response.hovered(), 0.14);
+            let painter = ui.painter();
+            let thick = 3.0 + 2.0 * near;
+            let line = Rect::from_min_max(pos2(screen.left(), screen.bottom() - thick), screen.max);
+            painter.rect_filled(line, 0.0, color::WHITE_16.gamma_multiply(fade));
+            let end = x_of(position);
+            painter.rect_filled(Rect::from_min_max(line.min, pos2(end, line.bottom())), 0.0, color::AMBER.gamma_multiply(fade));
+            // A tick for each saved chat line, then the moments above them.
+            for message in self.messages.iter().take(400) {
+                let x = x_of(message.movie_time);
+                painter.rect_filled(Rect::from_min_max(pos2(x - 0.75, line.top() - 5.0), pos2(x + 0.75, line.top() - 1.0)), 0.0, color::WOOL.gamma_multiply(0.5 * fade));
+            }
+            for moment in &self.moments {
+                let c = pos2(x_of(moment.at), line.top() - 7.0 - 1.5 * near);
+                painter.circle_filled(c, 5.0 + near, color::NIGHT.gamma_multiply(fade));
+                painter.circle_filled(c, 3.5 + near, color::AMBER.gamma_multiply(fade));
+            }
+            if position > 1.0 {
+                // Where the room stopped: a bright head on the line, and the time beside it.
+                painter.circle_filled(pos2(end, line.center().y), 4.0 + 1.5 * near, color::AMBER.gamma_multiply(fade));
+                let words = painter.layout_no_wrap(clock(position), theme::mono_medium(11.5), color::AMBER);
+                let x = (end + 9.0).min(screen.right() - words.size().x - 8.0);
+                painter.galley(pos2(x, line.top() - words.size().y - 3.0), words, color::AMBER.gamma_multiply(fade));
+            }
+            let mut words = if position > 1.0 { format!("The room is at {} of {}", clock(position), clock(duration)) } else { format!("From the start · {}", clock(duration)) };
+            if !self.moments.is_empty() {
+                words += &format!(" · {} pinned moment{}", self.moments.len(), if self.moments.len() == 1 { "" } else { "s" });
+            }
+            if !self.messages.is_empty() {
+                words += &format!(" · {} chat line{}", self.messages.len(), if self.messages.len() == 1 { "" } else { "s" });
+            }
+            response.on_hover_text_at_pointer(words);
+        });
     }
 
     fn lobby(&mut self, ui: &mut Ui) {
@@ -204,7 +255,7 @@ impl App {
         // --- Top row ---
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 12.0;
-            leave = common::button(ui, "Leave room", Some(Icon::Leave), Look::Plain, true).clicked();
+            leave = common::leave_button(ui, self.motion.reduced).clicked();
             if let Link::InRoom { invite } = &self.link {
                 let copied_at = self.copied_at(0);
                 let code: String = invite.chars().take(4).chain("…".chars()).chain(invite.chars().rev().take(4).collect::<Vec<_>>().into_iter().rev()).collect::<String>().to_uppercase();
@@ -236,7 +287,7 @@ impl App {
                     ui.painter().text(badge, egui::Align2::CENTER_CENTER, self.unread.min(99).to_string(), theme::mono_medium(11.0), color::INK);
                 }
                 toggle_chat = chat.clicked();
-                if common::icon_button(ui, Icon::Settings, "Settings").clicked() {
+                if common::settings_button(ui, self.motion.reduced).clicked() {
                     self.page = Page::Settings;
                 }
             });
@@ -366,13 +417,13 @@ impl App {
                             ui.spacing_mut().item_spacing.x = 14.0;
                             // You.
                             let status = if self.ready { ("Ready".to_string(), color::TEAL) } else if !can_ready { ("No film yet".to_string(), color::TEXT_3) } else { ("Tap when set".to_string(), color::TEXT_2) };
-                            if seat(ui, &mut avatars, &me, &self.name, status, self.ready, None, can_ready && !in_progress, self.screen_since, self.motion.reduced).clicked() {
+                            if seat(ui, &mut avatars, &me, &self.name, status, self.ready, None, can_ready && !in_progress, self.screen_since, self.motion.reduced, self.room_host.as_ref() == Some(&self.me)).clicked() {
                                 act = Some(Act::ToggleReady);
                             }
                             for (id, identity) in &others {
                                 let m = &self.members[id];
                                 let (words, tint) = if m.watching { ("Watching".to_string(), color::TEAL) } else if m.ready && m.file.is_some() { ("Ready".to_string(), color::TEAL) } else { self.copy_check(m.file.as_ref()) };
-                                seat(ui, &mut avatars, identity, &m.name, (words, tint), m.ready || m.watching, m.rtt, false, m.joined, self.motion.reduced).on_hover_text(format!("{}: {}", m.name, self.copy_check(m.file.as_ref()).0));
+                                seat(ui, &mut avatars, identity, &m.name, (words, tint), m.ready || m.watching, m.rtt, false, m.joined, self.motion.reduced, self.room_host.as_ref() == Some(id)).on_hover_text(format!("{}: {}", m.name, self.copy_check(m.file.as_ref()).0));
                             }
                             // An empty seat copies the invite.
                             let (rect, response) = ui.allocate_exact_size(vec2(160.0, 190.0), Sense::click());
@@ -712,7 +763,8 @@ fn ready_button(ui: &mut Ui, response: &egui::Response, look: ReadyLook) {
     }
 }
 
-fn seat(ui: &mut Ui, avatars: &mut crate::ld::avatar::AvatarKit, identity: &crate::Identity, name: &str, status: (String, Color32), ready: bool, ping: Option<f32>, clickable: bool, arrived: Instant, reduced: bool) -> egui::Response {
+#[allow(clippy::too_many_arguments)]
+fn seat(ui: &mut Ui, avatars: &mut crate::ld::avatar::AvatarKit, identity: &crate::Identity, name: &str, status: (String, Color32), ready: bool, ping: Option<f32>, clickable: bool, arrived: Instant, reduced: bool, host: bool) -> egui::Response {
     let (slot, response) = ui.allocate_exact_size(vec2(160.0, 190.0), if clickable { Sense::click() } else { Sense::hover() });
     // A new arrival slides up into their seat, and their character pops in after.
     let age = arrived.elapsed().as_secs_f32();
@@ -733,7 +785,12 @@ fn seat(ui: &mut Ui, avatars: &mut crate::ld::avatar::AvatarKit, identity: &crat
     painter.rect_filled(rect, radius::PANEL, color::WHITE_08.gamma_multiply(hover));
     painter.rect_stroke(rect, radius::PANEL, Stroke::new(1.0_f32, edge), StrokeKind::Inside);
     let centre = rect.center() - vec2(0.0, 30.0 + 3.0 * hover);
-    avatars.paint_identity(painter, Rect::from_center_size(centre, Vec2::splat(80.0 * (0.4 + 0.6 * pop))), identity);
+    let face = Rect::from_center_size(centre, Vec2::splat(80.0 * (0.4 + 0.6 * pop)));
+    avatars.paint_identity(painter, face, identity);
+    if host {
+        // Whoever started the room wears the crown.
+        common::crown(painter, face, pop.clamp(0.0, 1.0));
+    }
     // The ring fills in teal as they get ready.
     painter.circle_stroke(centre, 46.0, Stroke::new(3.0_f32, color::LINE));
     if lit > 0.0 {

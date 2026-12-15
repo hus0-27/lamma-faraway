@@ -388,6 +388,9 @@ impl App {
                     faded.circle_filled(shown.center(), shown.width() / 2.0 + 1.5, Color32::from_rgba_unmultiplied(14, 13, 18, 200));
                 }
                 avatars.paint(&faded, shown, identity.character, identity.face, Some(identity.badge), Source::Auto, Color32::WHITE);
+                if self.room_host.as_ref() == Some(id) {
+                    common::crown(&faded, shown, 1.0);
+                }
                 let status = if *id == self.my_key() {
                     format!("{name} (you) · {}", identity.describe())
                 } else {
@@ -1209,7 +1212,6 @@ impl App {
         let mut send = false;
         let mut typed: Option<String> = None;
         let mut toggle_panel = false;
-        let quick = self.quick_emoji();
         let watching = 1 + self.members.values().filter(|m| m.fresh()).count();
         let mut ui = ui.new_child(UiBuilder::new().max_rect(panel.shrink(20.0)).layout(Layout::top_down(Align::Min)));
         ui.set_clip_rect(panel.intersect(ui.clip_rect()));
@@ -1292,27 +1294,24 @@ impl App {
                 send |= common::icon_button(ui, Icon::Send, "Send (Enter)").clicked();
             });
             ui.add_space(2.0);
-            if !self.emoji_panel {
-                // Six emoji one tap away. The smiley next to the box opens all of them.
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 3.0;
-                    for what in &quick {
-                        piece(ui, what, 46.0, &mut avatars, &mut kit);
-                    }
-                });
-            } else {
+            // The emoji stay out of the way until the smiley next to the box is pressed, and each
+            // one keeps its place: nothing moves to the front for having been used.
+            if self.emoji_panel {
+                ui.add_space(10.0);
                 let list: Vec<String> = match self.emoji_tab {
                     0 => Reaction::ALL.iter().map(|r| emoji::sticker_char(*r).to_string()).collect(),
-                    1 => self.prefs.recent_emoji.clone(),
-                    2 => emoji_sets::FACES.iter().map(|e| e.to_string()).collect(),
+                    1 | 2 => emoji_sets::FACES.iter().map(|e| e.to_string()).collect(),
                     3 => emoji_sets::HEARTS.iter().map(|e| e.to_string()).collect(),
                     4 => emoji_sets::HANDS.iter().map(|e| e.to_string()).collect(),
                     _ => emoji_sets::FILM.iter().map(|e| e.to_string()).collect(),
                 };
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 2.0;
-                    for (i, name) in ["Mine", "Recent", "Faces", "Hearts", "Hands", "Film"].iter().enumerate() {
-                        let on = self.emoji_tab == i;
+                    for (i, name) in ["Mine", "", "Faces", "Hearts", "Hands", "Film"].iter().enumerate() {
+                        if name.is_empty() {
+                            continue;
+                        }
+                        let on = self.emoji_tab == i || (i == 2 && self.emoji_tab == 1);
                         let words = ui.painter().layout_no_wrap((*name).to_owned(), theme::medium(14.0), if on { color::INK } else { color::TEXT_2 });
                         let (rect, response) = ui.allocate_exact_size(vec2(words.size().x + 14.0, 30.0), Sense::click());
                         response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::RadioButton, true, on, *name));
@@ -1328,11 +1327,11 @@ impl App {
                         }
                     }
                 });
-                ui.add_space(4.0);
-                let (cell, per_row) = if self.emoji_tab == 0 { (50.0, 6) } else { (43.0, 7) };
+                ui.add_space(8.0);
+                let (cell, per_row) = if self.emoji_tab == 0 { (50.0, 6) } else { (50.0, 6) };
                 ui.allocate_ui_with_layout(vec2(ui.available_width(), 184.0), Layout::top_down(Align::Min), |ui| {
                     egui::ScrollArea::vertical().id_salt(("emoji-grid", self.emoji_tab)).auto_shrink([false, false]).show(ui, |ui| {
-                        ui.spacing_mut().item_spacing = vec2(1.0, 1.0);
+                        ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
                         if list.is_empty() {
                             common::label(ui, "Emoji you use show up here.", theme::body(14.0), color::TEXT_3);
                         }
@@ -1404,7 +1403,7 @@ impl App {
             self.emoji_panel = !self.emoji_panel;
             if self.emoji_panel {
                 // Open on what this person uses: their character, or the emoji.
-                self.emoji_tab = if !self.prefs.emoji_noto { 0 } else if self.prefs.recent_emoji.is_empty() { 2 } else { 1 };
+                self.emoji_tab = if self.prefs.emoji_noto { 2 } else { 0 };
             }
         }
         if let Some(what) = typed {

@@ -76,6 +76,9 @@ pub struct LastRoom {
     pub with: Vec<String>,
     /// Unix time, seconds.
     pub at: i64,
+    /// The network id of whoever started the room.
+    #[serde(default)]
+    pub host: Option<String>,
 }
 
 /// A reaction pinned to a second of a film. Everyone in the room keeps a copy.

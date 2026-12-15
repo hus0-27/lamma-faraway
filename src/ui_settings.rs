@@ -37,15 +37,24 @@ impl App {
         let painter = ctx.layer_painter(egui::LayerId::background());
         painter.rect_filled(screen, 0.0, color::NIGHT);
         painter.image(blurred, screen, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), egui::Color32::WHITE);
+        // Frosted: the blurred film under a veil of night, then the doodles over the frost.
         painter.rect_filled(screen, 0.0, color::NIGHT.gamma_multiply(FILM_DIM));
         if !p.get_bool("pause") {
             ctx.request_repaint();
         }
+        self.art.doodles(&painter, screen, 0.6);
         true
     }
 
     pub(crate) fn settings_screen(&mut self, ctx: &egui::Context) {
-        let ground = if self.film_under_settings(ctx) { egui::Frame::new() } else { common::ground() };
+        if !self.film_under_settings(ctx) {
+            // Away from a film: the night, with the doodles faint behind the page.
+            let painter = ctx.layer_painter(egui::LayerId::background());
+            painter.rect_filled(ctx.screen_rect(), 0.0, color::NIGHT);
+            let fade = self.fade_in();
+            self.art.doodles(&painter, ctx.screen_rect(), 0.65 * fade);
+        }
+        let ground = egui::Frame::new();
         egui::SidePanel::left("settings-nav").frame(ground.inner_margin(egui::Margin { left: 48, right: 12, top: 40, bottom: 28 })).exact_width(300.0).resizable(false).show_separator_line(false).show(ctx, |ui| {
             common::label(ui, "Settings", theme::semibold(text::HEADLINE), color::WOOL);
             ui.add_space(18.0);

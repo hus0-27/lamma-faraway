@@ -78,6 +78,8 @@ pub enum Body {
     SkipIntro { position: f64 },
     /// Someone moved the room on to another episode (numbered as their file names it).
     NextEpisode { season: u32, episode: u32 },
+    /// Who started this room: they wear the crown, also after everyone rejoins.
+    Host { id: String },
 }
 
 /// A reaction sent over the film: the sender's character doing one of its

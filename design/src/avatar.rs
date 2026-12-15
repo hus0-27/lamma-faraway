@@ -244,6 +244,9 @@ impl AvatarKit {
         };
         let tex = self.sheet(&ctx, character, use_art).id();
         let tile = body.expand(body.width() / 16.0);
+        // Each character is drawn a little off the middle of its cell; put it back.
+        let (dx, dy) = off_centre(character, use_art);
+        let tile = tile.translate(-Vec2::new(dx, dy) * tile.size());
         painter.image(tex, tile, slot_uv(expression.slot()), tint);
     }
 
@@ -267,6 +270,33 @@ impl AvatarKit {
         let label = id.describe();
         response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, &label));
         response
+    }
+}
+
+/// How far a character's drawing sits from the middle of its cell, as a part of the cell
+/// (measured from the sheets: the middle of what is drawn, across all twenty expressions).
+fn off_centre(character: Character, art: bool) -> (f32, f32) {
+    match character {
+        Character::Bean => if art { (0.00195, 0.0156) } else { (0.026, 0.0104) },
+        Character::Bear => if art { (0.00195, 0.0137) } else { (0.0, 0.0104) },
+        Character::Cactus => if art { (0.000977, 0.0166) } else { (0.0, 0.0208) },
+        Character::Cat => if art { (-0.00586, 0.0156) } else { (0.0, -0.026) },
+        Character::Cloud => if art { (0.00195, 0.0234) } else { (0.0, 0.0026) },
+        Character::Ghost => if art { (0.000977, 0.0156) } else { (0.0, 0.0) },
+        Character::Glove => if art { (0.00195, 0.0156) } else { (0.0625, 0.0156) },
+        Character::Llama => if art { (0.0, 0.0166) } else { (0.0625, 0.0) },
+        Character::Moon => if art { (0.00781, 0.0186) } else { (0.026, -0.00521) },
+        Character::Owl => if art { (-0.0137, 0.0156) } else { (0.0, -0.0104) },
+        Character::Penguin => if art { (0.0, 0.0176) } else { (0.0, 0.0) },
+        Character::Popcorn => if art { (0.00195, 0.0176) } else { (-0.00521, 0.0156) },
+        Character::Sheep => if art { (0.00195, 0.0176) } else { (0.0, 0.0156) },
+        Character::Shroom => if art { (0.00195, 0.0176) } else { (0.0, 0.0104) },
+        Character::Soda => if art { (-0.00781, 0.0166) } else { (0.0, -0.00521) },
+        Character::Spark => if art { (0.00195, 0.0176) } else { (0.0, 0.0) },
+        Character::Sun => if art { (0.00195, 0.0166) } else { (0.0, 0.0156) },
+        Character::Ticket => if art { (0.00195, 0.0176) } else { (0.0, -0.00521) },
+        Character::Tv => if art { (0.00195, 0.0146) } else { (0.0, 0.0104) },
+        Character::Wolf => if art { (0.00195, 0.0166) } else { (0.0, -0.026) },
     }
 }
 

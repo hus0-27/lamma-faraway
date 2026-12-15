@@ -118,7 +118,7 @@ pub fn segmented(ui: &mut Ui, labels: &[&str], chosen: Option<usize>) -> Option<
         }
         ui.painter().text(cell_rect.center(), egui::Align2::CENTER_CENTER, *words, font.clone(), if on { color::INK } else { color::WOOL });
         theme::focus_ring(ui.painter(), cell_rect, CornerRadius::same(10), &response);
-        if response.clicked() && !on {
+        if response.clicked() {
             clicked = Some(i);
         }
     }
@@ -290,4 +290,79 @@ pub fn copied_amount(since: Option<std::time::Instant>) -> f32 {
     let Some(since) = since else { return 0.0 };
     let age = since.elapsed().as_secs_f32();
     ((age / 0.16).clamp(0.0, 1.0)) * (1.0 - ((age - 1.9) / 0.3).clamp(0.0, 1.0))
+}
+
+/// A small crown on top of an avatar: this person started the room.
+pub fn crown(painter: &egui::Painter, avatar: Rect, alpha: f32) {
+    let half = avatar.width() * 0.2;
+    let centre = avatar.center_top() + Vec2::new(-avatar.width() * 0.2, avatar.width() * 0.04);
+    let (sin, cos) = (-0.38_f32).sin_cos();
+    let at = |x: f32, y: f32, grow: f32| centre + Vec2::new(x * cos - y * sin, x * sin + y * cos) * half * grow;
+    let pieces: [&[(f32, f32)]; 4] = [
+        &[(-1.0, 0.1), (1.0, 0.1), (1.0, 0.6), (-1.0, 0.6)],
+        &[(-1.0, 0.12), (-1.0, -0.55), (-0.38, 0.12)],
+        &[(-0.6, 0.12), (0.0, -0.85), (0.6, 0.12)],
+        &[(0.38, 0.12), (1.0, -0.55), (1.0, 0.12)],
+    ];
+    // A dark rim first, so the crown reads on any character.
+    for rim in [true, false] {
+        for piece in pieces {
+            let points: Vec<egui::Pos2> = piece.iter().map(|(x, y)| at(*x, *y, 1.0)).collect();
+            let (fill, stroke) = if rim { (color::NIGHT.gamma_multiply(alpha), Stroke::new(3.0_f32, color::NIGHT.gamma_multiply(alpha))) } else { (color::AMBER.gamma_multiply(alpha), Stroke::NONE) };
+            painter.add(egui::Shape::convex_polygon(points, fill, stroke));
+        }
+    }
+    for (x, y) in [(-1.0, -0.55), (0.0, -0.85), (1.0, -0.55)] {
+        painter.circle_filled(at(x, y, 1.0), half * 0.16, color::WOOL.gamma_multiply(alpha));
+    }
+}
+
+/// The settings button with the same life as the name tag: it warms up, glows and its icon pops.
+pub fn settings_button(ui: &mut Ui, reduced: bool) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(Vec2::splat(44.0), Sense::click());
+    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, "Settings"));
+    let on = ui.ctx().animate_bool_with_time(response.id.with("hover"), response.hovered() || response.has_focus(), if reduced { 0.08 } else { 0.22 });
+    let press = ui.ctx().animate_bool_with_time(response.id.with("press"), response.is_pointer_button_down_on(), 0.08);
+    let shown = rect.shrink(1.2 * press);
+    let painter = ui.painter();
+    painter.rect_filled(shown.expand(3.0 * on), CornerRadius::same(radius::M.nw + 3), color::AMBER.gamma_multiply(0.06 * on));
+    painter.rect_filled(shown, radius::M, color::NIGHT_2.lerp_to_gamma(color::SMOKE, 0.7 * on));
+    painter.rect_stroke(shown, radius::M, Stroke::new(1.0_f32, color::LINE.lerp_to_gamma(color::AMBER.gamma_multiply(0.55), on)), StrokeKind::Inside);
+    let pop = if reduced { 0.0 } else { crate::ld::motion::ease_out_back(on) };
+    painter.circle_filled(shown.center(), 13.0 + 2.0 * on, color::AMBER.gamma_multiply(0.16 * on));
+    icons::paint(painter, Rect::from_center_size(shown.center() - Vec2::new(0.0, 1.0 * pop), Vec2::splat(20.0 * (1.0 + 0.14 * pop))), Icon::Settings, color::TEXT_2.lerp_to_gamma(color::AMBER, on));
+    if response.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    theme::focus_ring(ui.painter(), rect, radius::M, &response);
+    response.on_hover_text("Settings")
+}
+
+/// "Leave room": under the pointer it turns red and its arrow walks out of the door.
+pub fn leave_button(ui: &mut Ui, reduced: bool) -> egui::Response {
+    let words = ui.painter().layout_no_wrap("Leave room".to_owned(), theme::medium(text::BUTTON), color::WOOL);
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(words.size().x + 62.0, 44.0), Sense::click());
+    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, "Leave room"));
+    let on = ui.ctx().animate_bool_with_time(response.id.with("hover"), response.hovered() || response.has_focus(), if reduced { 0.08 } else { 0.2 });
+    let press = ui.ctx().animate_bool_with_time(response.id.with("press"), response.is_pointer_button_down_on(), 0.08);
+    let shown = rect.shrink(1.2 * press);
+    let painter = ui.painter();
+    painter.rect_filled(shown.expand(3.0 * on), CornerRadius::same(radius::M.nw + 3), color::BAD.gamma_multiply(0.07 * on));
+    painter.rect_filled(shown, radius::M, color::NIGHT_2.lerp_to_gamma(Color32::from_rgb(64, 24, 30), on));
+    painter.rect_stroke(shown, radius::M, Stroke::new(1.0_f32, color::LINE.lerp_to_gamma(color::BAD.gamma_multiply(0.8), on)), StrokeKind::Inside);
+    let ink = color::WOOL.lerp_to_gamma(Color32::from_rgb(255, 170, 172), on);
+    // The door stays; the arrow steps out of it, to the left.
+    let c = egui::pos2(shown.left() + 26.0, shown.center().y);
+    let stroke = Stroke::new(1.8_f32, ink);
+    painter.line(vec![c + Vec2::new(3.0, -8.0), c + Vec2::new(8.5, -8.0), c + Vec2::new(8.5, 8.0), c + Vec2::new(3.0, 8.0)], stroke);
+    let walk = if reduced { 0.0 } else { 3.5 * on };
+    let tip = c + Vec2::new(-8.0 - walk, 0.0);
+    painter.line_segment([c + Vec2::new(3.5 - walk * 0.4, 0.0), tip], stroke);
+    painter.line(vec![tip + Vec2::new(4.0, -4.0), tip, tip + Vec2::new(4.0, 4.0)], stroke);
+    painter.galley(egui::pos2(shown.left() + 46.0, shown.center().y - words.size().y / 2.0), words, ink);
+    if response.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    theme::focus_ring(ui.painter(), rect, radius::M, &response);
+    response
 }
