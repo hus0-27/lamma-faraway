@@ -294,6 +294,7 @@ impl App {
         let mut copy_seat = false;
         let mut toggle_chat = false;
         let mut choose_start = None;
+        let mut invite_friend: Option<String> = None;
         let me = self.my_identity();
         let offer = self.fetchable();
         // Someone with connection trouble keeps their seat (greyed): they have not left.
@@ -529,19 +530,34 @@ impl App {
                                 self.seat_spots.insert(id.clone(), Rect::from_center_size(theirs.rect.center() - vec2(0.0, 30.0), Vec2::splat(80.0)));
                                 theirs.on_hover_text(format!("{}: {}", m.name, self.copy_check(m.file.as_ref()).0));
                             }
-                            // An empty seat copies the invite.
+                            // An empty seat copies the invite; friends whose Lamma is open sit at its
+                            // foot, and pressing one asks them over.
+                            let online: Vec<(String, String, crate::Identity)> = self.friends.iter().filter(|f| self.friend_now(&f.id).is_some()).take(4).map(|f| (f.id.clone(), f.name.clone(), f.identity)).collect();
+                            let lift = if online.is_empty() { 0.0 } else { 16.0 };
                             let (rect, response) = ui.allocate_exact_size(vec2(160.0, 190.0), Sense::click());
                             let hover = ui.ctx().animate_bool_with_time(response.id.with("h"), response.hovered(), 0.12);
                             ui.painter().rect_filled(rect, radius::PANEL, Color32::from_rgba_unmultiplied(0x16, 0x13, 0x1C, (120.0 + 80.0 * hover) as u8));
                             common::dashed(ui.painter(), rect, 26.0, Stroke::new(1.0_f32, color::LINE.lerp_to_gamma(color::TEXT_3, hover)));
-                            let ring = rect.center() - vec2(0.0, 26.0 + 3.0 * hover);
+                            let ring = rect.center() - vec2(0.0, 26.0 + lift + 3.0 * hover);
                             common::dashed(ui.painter(), Rect::from_center_size(ring, Vec2::splat(56.0 + 4.0 * hover)), 28.0 + 2.0 * hover, Stroke::new(1.0_f32, color::TEXT_3.lerp_to_gamma(color::WOOL, hover)));
                             icons::paint(ui.painter(), Rect::from_center_size(ring, Vec2::splat(20.0)), Icon::Plus, color::WOOL);
                             let mut quiet = ui.painter().clone();
                             quiet.set_opacity(1.0 - common::copied_amount(self.copied_at(1)));
-                            quiet.text(rect.center() + vec2(0.0, 36.0), egui::Align2::CENTER_CENTER, "Invite a friend", theme::medium(text::BODY), color::TEXT_2.lerp_to_gamma(color::WOOL, hover));
+                            quiet.text(rect.center() + vec2(0.0, 36.0 - lift), egui::Align2::CENTER_CENTER, "Invite a friend", theme::medium(text::BODY), color::TEXT_2.lerp_to_gamma(color::WOOL, hover));
                             common::copied_slide(ui.painter(), rect, radius::PANEL, self.copied_at(1), "Invite copied");
                             theme::focus_ring(ui.painter(), rect, radius::PANEL, &response);
+                            let span = online.len() as f32 * 34.0 - 6.0;
+                            for (i, (id, name, identity)) in online.iter().enumerate() {
+                                let face = Rect::from_min_size(pos2(rect.center().x - span / 2.0 + 34.0 * i as f32, rect.bottom() - 44.0), Vec2::splat(28.0));
+                                let ask = ui.interact(face.expand(2.0), ui.id().with(("ask-friend", id)), Sense::click());
+                                let lit = ui.ctx().animate_bool_with_time(ask.id.with("h"), ask.hovered(), 0.12);
+                                let shown = face.translate(vec2(0.0, -3.0 * lit)).expand(2.0 * lit);
+                                avatars.paint(ui.painter(), shown, identity.character, identity.face, Some(identity.badge), crate::ld::avatar::Source::Auto, Color32::WHITE);
+                                crate::ui_friends::online_dot(ui.painter(), shown, Color32::from_rgb(0x16, 0x13, 0x1C));
+                                if ask.on_hover_text(format!("Ask {name} over: their Lamma is open")).clicked() {
+                                    invite_friend = Some(id.clone());
+                                }
+                            }
                             copy_seat |= response.on_hover_text("Copy the invite to send to a friend").clicked();
                         });
                     });
@@ -564,6 +580,9 @@ impl App {
         }
         if let Some(at) = choose_start {
             self.choose_start(at);
+        }
+        if let Some(id) = invite_friend {
+            self.invite_friend(&id);
         }
         if choose {
             self.open_dialog();

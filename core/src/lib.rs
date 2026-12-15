@@ -4,7 +4,9 @@
 pub mod emoji;
 pub mod emoji_sets;
 pub mod fetch;
+pub mod friends;
 pub mod history;
+pub mod knock;
 pub mod media;
 pub mod net;
 pub mod player;

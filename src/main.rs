@@ -10,6 +10,7 @@
 mod art;
 mod emoji;
 mod ui_common;
+mod ui_friends;
 mod ui_home;
 mod ui_lobby;
 mod ui_player;
@@ -500,9 +501,15 @@ impl eframe::App for App {
             self.session.toasts.show(ctx, at, ld::glass::Backdrop::None, &self.motion, &mut self.avatars);
             self.set_sub_lift(0);
         }
-        // A friend's connection-trouble notice was pressed: wait for them (as Sync does).
-        if self.session.toasts.take_pressed().is_some() && self.stage == Stage::Watching {
-            self.act(Act::SyncNow);
+        // A notice was pressed: a friend's invitation goes to their room; a friend's
+        // connection trouble waits for them (as Sync does).
+        match self.session.toasts.take_pressed() {
+            Some(key) if key.starts_with("invite-") => {
+                let id = key.trim_start_matches("invite-").to_string();
+                self.join_friend(&id);
+            }
+            Some(_) if self.stage == Stage::Watching => self.act(Act::SyncNow),
+            _ => {}
         }
         ld::keymap::sheet_window(ctx, &mut self.show_keys);
         self.who.tick(ctx);

@@ -35,6 +35,8 @@ pub struct Toast {
     /// Pressing it does something (see [`Toasts::take_pressed`]); the face is shown greyed
     /// with a bad-network sign.
     action: bool,
+    /// An action notice about someone in trouble: their face greyed, with the sign.
+    trouble: bool,
 }
 
 impl Toast {
@@ -86,6 +88,7 @@ impl Toasts {
             born: Instant::now(),
             dismissed: None,
             action: false,
+            trouble: false,
         });
     }
 
@@ -106,11 +109,19 @@ impl Toasts {
     /// Like [`Toasts::error`], about someone whose connection is in trouble; pressing it
     /// is reported once by [`Toasts::take_pressed`] with its key.
     pub fn action(&mut self, key: impl Into<String>, text: impl Into<String>, who: Identity) {
-        let key = key.into();
+        self.pressable(key.into(), text.into(), who, true);
+    }
+    /// A notice from someone that can be pressed (a friend asking you over); it stays until
+    /// pressed, dismissed or resolved.
+    pub fn offer(&mut self, key: impl Into<String>, text: impl Into<String>, who: Identity) {
+        self.pressable(key.into(), text.into(), who, false);
+    }
+    fn pressable(&mut self, key: String, text: String, who: Identity, trouble: bool) {
         self.items.retain(|x| x.key.as_ref() != Some(&key));
-        self.push(Level::Error, text.into(), Some(key), Some(who));
+        self.push(Level::Error, text, Some(key), Some(who));
         if let Some(last) = self.items.last_mut() {
             last.action = true;
+            last.trouble = trouble;
         }
     }
     /// The key of an action notice pressed since the last call.
@@ -234,9 +245,9 @@ impl Toasts {
                         who.face,
                         Some(who.badge),
                         Source::Auto,
-                        if toast.action { Color32::from_gray(120) } else { Color32::WHITE }.gamma_multiply(alpha),
+                        if toast.trouble { Color32::from_gray(120) } else { Color32::WHITE }.gamma_multiply(alpha),
                     );
-                    if toast.action {
+                    if toast.trouble {
                         crate::icons::bad_network(painter, r.right_bottom() - Vec2::splat(3.0), 7.0, alpha);
                     }
                     x += 28.0 + space::XS;

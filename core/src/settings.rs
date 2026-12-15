@@ -65,6 +65,9 @@ pub struct Prefs {
     pub ui_scale: f32,
     /// The last room this person was in, to come back to.
     pub last_room: Option<LastRoom>,
+    /// Friends (people you have watched with) can see when your Lamma is open, what you're
+    /// watching, and ask you over. Off: you are invisible, and you don't see them either.
+    pub show_online: bool,
 }
 
 /// Enough to come back to a room: its code (with everyone who was in it), what was
@@ -165,7 +168,7 @@ pub fn save_moment(folder: &Path, fingerprint: &str, moment: &Moment) {
 
 impl Default for Prefs {
     fn default() -> Self {
-        Self { user_id: String::new(), name: String::new(), overlay_seconds: 6, room: RoomSettings::default(), share_file: true, identity: Default::default(), identity_since: 0, reduce_motion: None, chat_over_film: false, emoji_noto: false, recent_emoji: Vec::new(), ui_scale: 1.0, last_room: None }
+        Self { user_id: String::new(), name: String::new(), overlay_seconds: 6, room: RoomSettings::default(), share_file: true, identity: Default::default(), identity_since: 0, reduce_motion: None, chat_over_film: false, emoji_noto: false, recent_emoji: Vec::new(), ui_scale: 1.0, last_room: None, show_online: true }
     }
 }
 

@@ -203,6 +203,13 @@ impl App {
                 self.send_presence();
             }
         });
+        common::setting_row(ui, "Friends see when I'm online", "Only people you've watched with: whether your Lamma is open, the film in your room, and a way to ask you over. Off: you're hidden, and you don't see them either.", false, |ui| {
+            if common::toggle(ui, self.prefs.show_online, "Friends see when I'm online") {
+                self.prefs.show_online = !self.prefs.show_online;
+                self.save_prefs();
+                self.knock_now();
+            }
+        });
         let folder = self.fetch_folder().display().to_string();
         let films = self.fetched_films();
         let total: u64 = films.iter().map(|f| f.1).sum();
@@ -297,18 +304,20 @@ impl App {
             avatars.paint_identity(ui.painter(), face, &me);
             self.avatars = avatars;
         });
-        common::setting_row(ui, "Watch history", "Kept only on this computer, with any saved chat. Friends never see it.", false, |ui| {
+        common::setting_row(ui, "Watch history", "Kept only on this computer, with any saved chat and the friends you watched with. Friends never see it.", false, |ui| {
             if self.confirm_clear {
                 if common::button(ui, "Cancel", None, Look::Plain, true).clicked() {
                     self.confirm_clear = false;
                 }
                 if common::button(ui, "Yes, erase all", None, Look::Danger, true).clicked() {
                     self.history.movies.clear();
+                    self.friends.list.clear();
                     self.history_posters.clear();
                     self.chat_counts.clear();
                     self.confirm_clear = false;
                     if let Some(folder) = &self.data_folder {
                         let _ = self.history.save(folder);
+                        let _ = self.friends.save(folder);
                         let _ = std::fs::remove_dir_all(folder.join("posters"));
                         settings::delete_all_chats(folder);
                     }

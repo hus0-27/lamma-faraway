@@ -208,6 +208,7 @@ impl App {
             }));
         });
         ui.add_space(30.0);
+        self.friends_section(ui);
 
         // --- Watch history ---
         // For "Next: S1 E5" on a show's card: look once for the file after the last one finished.

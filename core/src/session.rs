@@ -225,6 +225,21 @@ pub struct Session {
     pub sub_applied: Option<(u64, String)>,
     /// Private watch history, kept in a file on this computer.
     pub history: history::History,
+    /// Everyone you have watched with (private, on this computer).
+    pub friends: crate::friends::Friends,
+    /// What each friend's Lamma last answered (`None`: not reachable), and when.
+    pub friend_status: HashMap<String, (Option<crate::knock::Status>, Instant)>,
+    last_knock: Option<Instant>,
+    last_tend: Option<Instant>,
+    /// The room and film friends were last told about: a change knocks on their doors at
+    /// once, so they see it (they knock back and read the news).
+    told: Option<(bool, String)>,
+    /// Where room members can be reached outside the room, as they told us.
+    addr_hints: HashMap<String, String>,
+    /// Invitations from friends still open: friend id -> (film, invite code).
+    pub invitations: HashMap<String, (String, String)>,
+    /// A friend's room to go to once the current room has closed.
+    join_after_leave: Option<String>,
     pub data_folder: Option<PathBuf>,
     pub last_record: Instant,
     /// True once the open file has actually been played, not just opened.
@@ -379,6 +394,14 @@ impl Session {
             sub_inbox: subs::Inbox::default(),
             sub_applied: None,
             history: data_folder.as_deref().map(history::History::load).unwrap_or_default(),
+            friends: data_folder.as_deref().map(crate::friends::Friends::load).unwrap_or_default(),
+            friend_status: HashMap::new(),
+            last_knock: None,
+            last_tend: None,
+            told: None,
+            addr_hints: HashMap::new(),
+            invitations: HashMap::new(),
+            join_after_leave: None,
             data_folder,
             last_record: Instant::now(),
             watched: false,
@@ -755,6 +778,35 @@ impl Session {
         if let Err(error) = self.history.save(folder) {
             eprintln!("could not save watch history: {error}");
         }
+        // Everyone watching with us becomes (or stays) a friend, with this film.
+        let now = chrono::Utc::now().timestamp();
+        let poster = self.movie.as_ref().and_then(|m| m.poster.clone());
+        let film = crate::friends::Film { fingerprint: &file.fingerprint, title: &title, poster: poster.as_deref() };
+        let together: Vec<(String, String, Identity)> = self
+            .members
+            .iter()
+            .filter(|(_, m)| m.fresh() && m.watching && !with.is_empty())
+            .map(|(id, m)| (id.clone(), m.name.clone(), self.identity_of(id)))
+            .collect();
+        if !together.is_empty() {
+            for (id, name, identity) in &together {
+                self.friends.note(id, name, *identity, &film, now);
+                if let Some(code) = self.addr_hints.get(id) {
+                    self.friends.set_hint(id, code);
+                }
+            }
+            if let Err(error) = self.friends.save(folder) {
+                eprintln!("could not save friends: {error}");
+            }
+        }
+    }
+
+    /// Forget a friend (they come back if you watch together again).
+    pub fn forget_friend(&mut self, id: &str) {
+        self.friends.forget(id);
+        if let Some(folder) = &self.data_folder {
+            let _ = self.friends.save(folder);
+        }
     }
 
     /// Add a subtitle file from this computer and send it to everyone.
@@ -907,6 +959,10 @@ impl Session {
                     if std::env::var_os("LAMMA_DEBUG").is_some() {
                         eprintln!("[{}] my id {me}", self.name);
                     }
+                    // Friends keep how to reach us outside a room.
+                    if let Some(code) = net::addr_code_of_invite(&invite) {
+                        self.net.send(Cmd::Send(Body::Address { code }));
+                    }
                     self.link = Link::InRoom { invite };
                     self.me = me;
                     // Whoever opens a new room is its host; a rejoined room keeps the one it had.
@@ -983,6 +1039,9 @@ impl Session {
                             if let Some(host) = &self.room_host {
                                 self.net.send(Cmd::Send(Body::Host { id: host.clone() }));
                             }
+                            if let Some(code) = self.my_addr_code() {
+                                self.net.send(Cmd::Send(Body::Address { code }));
+                            }
                             if !self.last_places.is_empty() {
                                 let places = self.last_places.iter().map(|p| (p.id.clone(), p.who.clone(), p.identity, p.at, p.when)).collect();
                                 self.net.send(Cmd::Send(Body::LastPlaces { places }));
@@ -1054,6 +1113,16 @@ impl Session {
                         if let Some(m) = self.members.remove(&from) {
                             let identity = self.identity_of(&from);
                             self.toasts.about(identity, format!("{} left", m.name));
+                        }
+                    }
+                    Body::Address { code } => {
+                        if code.len() < 2048 {
+                            if self.friends.set_hint(&from, &code) {
+                                if let Some(folder) = &self.data_folder {
+                                    let _ = self.friends.save(folder);
+                                }
+                            }
+                            self.addr_hints.insert(from.clone(), code);
                         }
                     }
                     Body::LastPlace { at } => {
@@ -1182,6 +1251,35 @@ impl Session {
                     self.toasts.error("net", error.clone());
                     self.net_error = Some(error);
                 }
+                NetEvent::Knocked { from } => {
+                    // They just opened Lamma (or knocked on their round): knock back, so they
+                    // show as online here too without waiting for our next round.
+                    let fresh = self.friend_status.get(&from).is_some_and(|(s, at)| s.is_some() && at.elapsed() < Duration::from_secs(20));
+                    if let (false, true, Some(friend)) = (fresh, self.prefs.show_online, self.friends.get(&from)) {
+                        let hint = friend.hint.clone();
+                        self.net.send(Cmd::Knock { friends: vec![(from, hint)] });
+                    }
+                }
+                NetEvent::FriendStatus { id, status } => {
+                    self.friend_status.insert(id, (status, Instant::now()));
+                }
+                NetEvent::Invited { from, film, invite } => {
+                    // Only friends get through the door; still, check they are ours.
+                    if let Some(friend) = self.friends.get(&from) {
+                        let words = if film.is_empty() { format!("{} asks you over. Press to join", friend.name) } else { format!("{} asks you over to watch {film}. Press to join", friend.name) };
+                        self.toasts.offer(format!("invite-{from}"), words, friend.identity);
+                        self.invitations.insert(from, (film, invite));
+                        self.ctx.request_repaint();
+                    }
+                }
+                NetEvent::InviteSent { friend, reached } => {
+                    let name = self.friends.get(&friend).map_or("Your friend".to_string(), |f| f.name.clone());
+                    if reached {
+                        self.toasts.success(format!("{name} has your invitation"));
+                    } else {
+                        self.toast(format!("{name}'s Lamma isn't open right now"));
+                    }
+                }
                 NetEvent::Left => {
                     if std::mem::take(&mut self.ignore_join) {
                         // The cancelled try has wound down; nothing of ours to tidy.
@@ -1207,6 +1305,10 @@ impl Session {
                     self.cut_off = None;
                     self.home = true;
                     self.load_saved_chat();
+                    if let Some(code) = self.join_after_leave.take() {
+                        self.join_code = code;
+                        self.join_room();
+                    }
                 }
             }
         }
@@ -1224,6 +1326,104 @@ impl Session {
             self.watch_connections();
             self.maybe_start();
         }
+        self.tend_friends();
+    }
+
+    /// How friends can reach us outside a room, taken from our own invite.
+    fn my_addr_code(&self) -> Option<String> {
+        match &self.link {
+            Link::InRoom { invite } => net::addr_code_of_invite(invite),
+            _ => None,
+        }
+    }
+
+    /// What friends who knock are told, and knocking on theirs every half minute.
+    pub fn tend_friends(&mut self) {
+        if self.last_tend.is_some_and(|t| t.elapsed() < Duration::from_secs(2)) {
+            return;
+        }
+        self.last_tend = Some(Instant::now());
+        let ids: Vec<String> = self.friends.iter().map(|f| f.id.clone()).collect();
+        self.net.friends.set_friends(&ids);
+        let visible = self.prefs.show_online;
+        let status = visible.then(|| crate::knock::Status {
+            name: self.name.clone(),
+            identity: self.my_identity(),
+            room: match &self.link {
+                Link::InRoom { invite } => Some(crate::knock::RoomPeek {
+                    film: self.film_title().unwrap_or_default(),
+                    people: std::iter::once(self.name.clone()).chain(self.members.values().filter(|m| m.fresh()).map(|m| m.name.clone())).collect(),
+                    invite: net::rejoin_code(invite, &[self.me.clone()]).unwrap_or_else(|| invite.clone()),
+                }),
+                _ => None,
+            },
+        });
+        let news = status.as_ref().map(|s| (s.room.is_some(), s.room.as_ref().map(|r| r.film.clone()).unwrap_or_default()));
+        if news != self.told {
+            if self.told.is_some() {
+                self.last_knock = None;
+            }
+            self.told = news;
+        }
+        self.net.friends.set_status(status);
+        if !visible {
+            self.friend_status.clear();
+            return;
+        }
+        if ids.is_empty() || self.last_knock.is_some_and(|t| t.elapsed() < Duration::from_secs(30)) {
+            return;
+        }
+        self.last_knock = Some(Instant::now());
+        // Friends in this very room don't need a knock.
+        let knocks: Vec<(String, Option<String>)> = self.friends.iter().filter(|f| self.members.get(&f.id).is_none_or(|m| !m.fresh())).map(|f| (f.id.clone(), f.hint.clone())).collect();
+        if !knocks.is_empty() {
+            self.net.send(Cmd::Knock { friends: knocks });
+        }
+    }
+
+    /// Knock on every friend's door now (the friends list was opened, say).
+    pub fn knock_now(&mut self) {
+        self.last_knock = None;
+        self.last_tend = None;
+    }
+
+    /// Is this friend's Lamma open right now, and are they in a room?
+    pub fn friend_now(&self, id: &str) -> Option<&crate::knock::Status> {
+        // A friend in this room is right here: no need to show them elsewhere.
+        if self.members.get(id).is_some_and(Member::fresh) {
+            return None;
+        }
+        self.friend_status.get(id).and_then(|(s, at)| s.as_ref().filter(|_| at.elapsed() < Duration::from_secs(95)))
+    }
+
+    /// Ask a friend over to this room.
+    pub fn invite_friend(&mut self, id: &str) {
+        let Link::InRoom { invite } = &self.link else { return };
+        let Some(friend) = self.friends.get(id) else { return };
+        let code = net::rejoin_code(invite, &[self.me.clone()]).unwrap_or_else(|| invite.clone());
+        let film = self.film_title().unwrap_or_default();
+        self.net.send(Cmd::Invite { friend: id.to_string(), hint: friend.hint.clone(), film, invite: code });
+        self.toast(format!("Asking {} over…", friend.name));
+    }
+
+    /// Go to a friend's room: theirs from an invitation, or the one they are in.
+    pub fn join_friend(&mut self, id: &str) {
+        let code = self.invitations.remove(id).map(|(_, code)| code).or_else(|| self.friend_now(id).and_then(|s| s.room.as_ref()).map(|r| r.invite.clone()));
+        let Some(code) = code else { return };
+        self.toasts.resolve(&format!("invite-{id}"));
+        if self.in_room() {
+            // The friend's room opens once this one has closed (one room at a time).
+            self.join_after_leave = Some(code);
+            self.leave_room();
+        } else {
+            self.join_code = code;
+            self.join_room();
+        }
+    }
+
+    /// The film's name as friends should see it.
+    pub fn film_title(&self) -> Option<String> {
+        self.movie.as_ref().map(|m| m.title.clone()).or_else(|| self.episode.as_ref().map(|e| e.show.clone())).or_else(|| self.file.as_ref().map(|f| media::title_from_name(&f.name)))
     }
 
     /// When everyone in the lobby is ready, one member (the one with the

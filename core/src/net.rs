@@ -16,6 +16,7 @@ use iroh_gossip::{ALPN, Event, Gossip, GossipSender, TopicId};
 use n0_future::StreamExt;
 use serde::{Deserialize, Serialize};
 use crate::fetch::{self, Download, FileServer, FileShare};
+use crate::knock::{self, Door, FriendShare};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::sync::mpsc as std_mpsc;
@@ -87,6 +88,8 @@ pub enum Body {
     LastPlaces { places: Vec<(String, String, lamma_design::identity::Identity, f64, i64)> },
     /// The room starts (or continues) from here when everyone is ready.
     StartAt { position: f64 },
+    /// How to reach me directly, so friends can find me again outside a room (see `knock`).
+    Address { code: String },
 }
 
 /// A reaction sent over the film: the sender's character doing one of its
@@ -159,6 +162,10 @@ pub enum Cmd {
     /// Fetch a movie file from the room members listed in `providers`.
     Fetch { download: Arc<Download>, providers: Arc<Mutex<Vec<EndpointId>>> },
     Leave,
+    /// Ask these friends whether their Lamma is open: (id, where they were last seen).
+    Knock { friends: Vec<(String, Option<String>)> },
+    /// Ask a friend over to this room.
+    Invite { friend: String, hint: Option<String>, film: String, invite: String },
 }
 
 #[derive(Debug)]
@@ -173,6 +180,14 @@ pub enum NetEvent {
     Rtt { peer: String, ms: f32 },
     Error(String),
     Left,
+    /// A friend's answer to a knock; `None`: not reachable now.
+    FriendStatus { id: String, status: Option<knock::Status> },
+    /// A friend asks you over to their room.
+    Invited { from: String, film: String, invite: String },
+    /// A friend knocked on our door: their Lamma is open, worth knocking back.
+    Knocked { from: String },
+    /// Whether an invitation reached the friend.
+    InviteSent { friend: String, reached: bool },
 }
 
 pub struct Net {
@@ -180,6 +195,8 @@ pub struct Net {
     pub events: std_mpsc::Receiver<NetEvent>,
     /// What we are willing to send to friends who fetch the movie from us.
     pub share: Arc<FileShare>,
+    /// Who may knock on our door, and what they are told.
+    pub friends: Arc<FriendShare>,
 }
 
 impl Net {
@@ -190,15 +207,17 @@ impl Net {
         let (ev_tx, events) = std_mpsc::channel();
         let share = Arc::new(FileShare::default());
         let served = share.clone();
+        let friends = Arc::new(FriendShare::default());
+        let door = friends.clone();
         std::thread::Builder::new()
             .name("lamma-net".into())
             .spawn(move || {
                 let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().expect("tokio runtime");
-                let out = Out { tx: ev_tx, wake: Box::new(wake) };
-                runtime.block_on(run(cmd_rx, out, served, key));
+                let out = Arc::new(Out { tx: ev_tx, wake: Box::new(wake) });
+                runtime.block_on(run(cmd_rx, out, served, door, key));
             })
             .expect("network thread");
-        Self { cmd, events, share }
+        Self { cmd, events, share, friends }
     }
 
     pub fn send(&self, cmd: Cmd) {
@@ -206,39 +225,29 @@ impl Net {
     }
 }
 
-struct Out {
+pub(crate) struct Out {
     tx: std_mpsc::Sender<NetEvent>,
     wake: Box<dyn Fn() + Send + Sync>,
 }
 
 impl Out {
-    fn emit(&self, event: NetEvent) {
+    pub(crate) fn emit(&self, event: NetEvent) {
         let _ = self.tx.send(event);
         (self.wake)();
     }
 }
 
-async fn run(mut cmds: mpsc::UnboundedReceiver<Cmd>, out: Out, share: Arc<FileShare>, key: Option<[u8; 32]>) {
-    while let Some(cmd) = cmds.recv().await {
-        if let Cmd::Open { invite } = cmd {
-            if let Err(error) = room(invite, &mut cmds, &out, &share, key).await {
-                out.emit(NetEvent::Error(error));
-            }
-            share.leave_room();
-            out.emit(NetEvent::Left);
-        }
-    }
+/// The app's one endpoint, for its whole life: rooms come and go on it, and friends can
+/// knock on it at any time.
+struct Station {
+    endpoint: Endpoint,
+    gossip: Gossip,
+    known: MemoryLookup,
+    router: Router,
+    share: Arc<FileShare>,
 }
 
-fn text<E: std::fmt::Display>(what: &'static str) -> impl Fn(E) -> String {
-    move |e| format!("{what}: {e}")
-}
-
-async fn room(invite: Option<String>, cmds: &mut mpsc::UnboundedReceiver<Cmd>, out: &Out, share: &Arc<FileShare>, key: Option<[u8; 32]>) -> Result<(), String> {
-    // LAMMA_CONNECT_DELAY=<ms> makes opening a room slow, to look at the waiting screen.
-    if let Some(ms) = std::env::var("LAMMA_CONNECT_DELAY").ok().and_then(|v| v.parse::<u64>().ok()) {
-        tokio::time::sleep(std::time::Duration::from_millis(ms)).await;
-    }
+async fn station(share: &Arc<FileShare>, door: &Arc<FriendShare>, out: &Arc<Out>, key: Option<[u8; 32]>) -> Result<Station, String> {
     // LAMMA_NO_RELAY keeps everything on the local network (used for tests).
     let no_relay = std::env::var_os("LAMMA_NO_RELAY").is_some();
     let known = MemoryLookup::new();
@@ -251,13 +260,109 @@ async fn room(invite: Option<String>, cmds: &mut mpsc::UnboundedReceiver<Cmd>, o
     }
     let endpoint = builder.bind().await.map_err(text("Could not start networking"))?;
     let gossip = Gossip::builder().spawn(endpoint.clone());
-    let router = Router::builder(endpoint.clone()).accept(ALPN, gossip.clone()).accept(fetch::ALPN, FileServer(share.clone())).spawn();
+    let router = Router::builder(endpoint.clone())
+        .accept(ALPN, gossip.clone())
+        .accept(fetch::ALPN, FileServer(share.clone()))
+        .accept(knock::ALPN, Door { share: door.clone(), out: out.clone() })
+        .spawn();
+    Ok(Station { endpoint, gossip, known, router, share: share.clone() })
+}
+
+/// Knocks and invitations run beside everything else, in a room or not.
+fn friends_cmd(cmd: Cmd, station: &Station, out: &Arc<Out>) {
+    let hint = |code: &Option<String>| {
+        if let Some(addr) = code.as_deref().and_then(addr_from_code) {
+            station.known.add_endpoint_info(addr);
+        }
+    };
+    match cmd {
+        Cmd::Knock { friends } => {
+            for (id, code) in friends {
+                let Ok(friend) = id.parse::<EndpointId>() else { continue };
+                hint(&code);
+                let (endpoint, out) = (station.endpoint.clone(), out.clone());
+                tokio::spawn(async move {
+                    let status = knock::knock(&endpoint, friend, None).await;
+                    out.emit(NetEvent::FriendStatus { id, status });
+                });
+            }
+        }
+        Cmd::Invite { friend: id, hint: code, film, invite } => {
+            let Ok(friend) = id.parse::<EndpointId>() else { return };
+            hint(&code);
+            let (endpoint, out) = (station.endpoint.clone(), out.clone());
+            tokio::spawn(async move {
+                let status = knock::knock(&endpoint, friend, Some((film, invite))).await;
+                let reached = status.is_some();
+                out.emit(NetEvent::FriendStatus { id: id.clone(), status });
+                out.emit(NetEvent::InviteSent { friend: id, reached });
+            });
+        }
+        _ => {}
+    }
+}
+
+async fn run(mut cmds: mpsc::UnboundedReceiver<Cmd>, out: Arc<Out>, share: Arc<FileShare>, door: Arc<FriendShare>, key: Option<[u8; 32]>) {
+    let mut ready: Option<Station> = None;
+    while let Some(cmd) = cmds.recv().await {
+        if ready.is_none() {
+            match station(&share, &door, &out, key).await {
+                Ok(s) => ready = Some(s),
+                Err(error) => {
+                    if matches!(cmd, Cmd::Open { .. }) {
+                        out.emit(NetEvent::Error(error));
+                        out.emit(NetEvent::Left);
+                    }
+                    continue;
+                }
+            }
+        }
+        let station = ready.as_ref().expect("set above");
+        match cmd {
+            Cmd::Open { invite } => {
+                if let Err(error) = room(invite, &mut cmds, &out, station).await {
+                    out.emit(NetEvent::Error(error));
+                }
+                share.leave_room();
+                out.emit(NetEvent::Left);
+            }
+            other => friends_cmd(other, station, &out),
+        }
+    }
+    if let Some(station) = ready {
+        station.router.shutdown().await.ok();
+    }
+}
+
+/// How to reach the person who made this invite (their part of it), for friends to keep.
+pub fn addr_code_of_invite(invite: &str) -> Option<String> {
+    let ticket = Ticket::decode(invite).ok()?;
+    let addr = ticket.peers.first()?;
+    let bytes = postcard::to_stdvec(addr).ok()?;
+    Some(data_encoding::BASE32_NOPAD.encode(&bytes).to_ascii_lowercase())
+}
+
+fn addr_from_code(code: &str) -> Option<EndpointAddr> {
+    let bytes = data_encoding::BASE32_NOPAD.decode(code.to_ascii_uppercase().as_bytes()).ok()?;
+    postcard::from_bytes(&bytes).ok()
+}
+
+fn text<E: std::fmt::Display>(what: &'static str) -> impl Fn(E) -> String {
+    move |e| format!("{what}: {e}")
+}
+
+async fn room(invite: Option<String>, cmds: &mut mpsc::UnboundedReceiver<Cmd>, out: &Arc<Out>, station: &Station) -> Result<(), String> {
+    // LAMMA_CONNECT_DELAY=<ms> makes opening a room slow, to look at the waiting screen.
+    if let Some(ms) = std::env::var("LAMMA_CONNECT_DELAY").ok().and_then(|v| v.parse::<u64>().ok()) {
+        tokio::time::sleep(std::time::Duration::from_millis(ms)).await;
+    }
+    let no_relay = std::env::var_os("LAMMA_NO_RELAY").is_some();
+    let (endpoint, gossip, known) = (&station.endpoint, &station.gossip, &station.known);
 
     // Wait until others can reach us, so the invite we hand out works.
     if no_relay {
         tokio::time::sleep(Duration::from_millis(300)).await;
     } else if tokio::time::timeout(Duration::from_secs(15), endpoint.online()).await.is_err() {
-        router.shutdown().await.ok();
         return Err("Could not reach the internet relay. Check your connection and try again.".into());
     }
 
@@ -287,6 +392,7 @@ async fn room(invite: Option<String>, cmds: &mut mpsc::UnboundedReceiver<Cmd>, o
                 Some(Cmd::Send(body)) => broadcast(&sender, me, rand::random(), body).await,
                 Some(Cmd::Fetch { download, providers }) => fetches.push(tokio::spawn(fetch::run(endpoint.clone(), download, providers))),
                 Some(Cmd::Open { .. }) => {}
+                Some(cmd @ (Cmd::Knock { .. } | Cmd::Invite { .. })) => friends_cmd(cmd, station, out),
                 Some(Cmd::Leave) | None => break,
             },
             event = receiver.next() => match event {
@@ -297,7 +403,7 @@ async fn room(invite: Option<String>, cmds: &mut mpsc::UnboundedReceiver<Cmd>, o
                         continue;
                     }
                     // Only people heard in this room may fetch the movie from us.
-                    share.admit(wire.from);
+                    station.share.admit(wire.from);
                     match wire.body {
                         Body::Ping => broadcast(&sender, me, rand::random(), Body::Pong { to: wire.from, ping: wire.nonce }).await,
                         Body::Pong { to, ping } => {
@@ -311,7 +417,6 @@ async fn room(invite: Option<String>, cmds: &mut mpsc::UnboundedReceiver<Cmd>, o
                 Some(Ok(Event::NeighborUp(_))) => out.emit(NetEvent::Linked),
                 Some(Ok(_)) => {}
                 Some(Err(error)) => {
-                    router.shutdown().await.ok();
                     return Err(format!("The room connection failed: {error}"));
                 }
                 None => break,
@@ -330,7 +435,6 @@ async fn room(invite: Option<String>, cmds: &mut mpsc::UnboundedReceiver<Cmd>, o
     }
     broadcast(&sender, me, rand::random(), Body::Bye).await;
     tokio::time::sleep(Duration::from_millis(150)).await;
-    router.shutdown().await.ok();
     Ok(())
 }
 
