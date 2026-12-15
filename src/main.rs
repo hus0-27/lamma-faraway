@@ -9,7 +9,6 @@
 
 mod art;
 mod emoji;
-mod emoji_sets;
 mod ui_common;
 mod ui_home;
 mod ui_lobby;
@@ -18,7 +17,7 @@ mod ui_settings;
 mod ui_waits;
 
 use eframe::egui::{self, Color32};
-use lamma_core::{fetch, history, media, net, player, settings, shows, subs, sync, tmdb};
+use lamma_core::{emoji_sets, fetch, history, media, net, player, settings, shows, subs, sync, tmdb};
 use lamma_design as ld;
 use ld::identity::Identity;
 use ld::tokens::color;
