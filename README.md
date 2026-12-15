@@ -172,12 +172,13 @@ Also fetches a file between two apps and checks the copy is identical.
 - `assets/art/`        those pictures, from the design canvas (TMDB mark from
                        TMDB's logos page, via Simple Icons)
 - `assets/emoji/`      the Noto Emoji 3D pictures, packed (see NOTICE.txt)
-- `src/player.rs`  mpv engine rendering into an OpenGL texture
-- `src/net.rs`     rooms over iroh (peer-to-peer) and gossip
-- `src/media.rs`   file fingerprint and title from the file name
-- `src/tmdb.rs`    movie details and poster from TMDB
-- `src/subs.rs`    subtitle files shared through the room
-- `src/history.rs` private watch history
-- `src/settings.rs` room settings, personal settings, saved chat
-- `src/sync.rs`     the Sync now rules
-- `src/fetch.rs`    fetching the movie file from friends in the room
+- `core/`          what every Lamma app shares, with nothing drawn: the files below
+- `core/src/player.rs`  mpv engine rendering into an OpenGL texture
+- `core/src/net.rs`     rooms over iroh (peer-to-peer) and gossip
+- `core/src/media.rs`   file fingerprint and title from the file name
+- `core/src/tmdb.rs`    movie details and poster from TMDB
+- `core/src/subs.rs`    subtitle files shared through the room
+- `core/src/history.rs` private watch history
+- `core/src/settings.rs` room settings, personal settings, saved chat
+- `core/src/sync.rs`     the Sync now rules
+- `core/src/fetch.rs`    fetching the movie file from friends in the room
