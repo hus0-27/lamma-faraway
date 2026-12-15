@@ -156,7 +156,7 @@ impl Toasts {
             };
 
             let font = theme::medium(text::SMALL);
-            let galley = ctx.fonts(|f| f.layout_no_wrap(toast.text.clone(), font, color::WOOL));
+            let galley = ctx.fonts(|f| f.layout_no_wrap(crate::bidi::visual(&toast.text).into_owned(), font, color::WOOL));
             let lead = if toast.who.is_some() {
                 28.0 + space::XS
             } else {

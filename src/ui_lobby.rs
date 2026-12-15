@@ -276,10 +276,13 @@ impl App {
                 copy = response.on_hover_text("Copy the code your friends paste to join this room").clicked();
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                common::label(ui, "Lamma", theme::semibold(18.0), color::WOOL);
-                let (mark, _) = ui.allocate_exact_size(Vec2::splat(32.0), Sense::hover());
-                self.logo.paint(ui.ctx(), ui.painter(), mark);
-                ui.add_space(12.0);
+                // The wordmark gives way first when the row gets tight.
+                if ui.available_width() > 250.0 {
+                    common::label(ui, "Lamma", theme::semibold(18.0), color::WOOL);
+                    let (mark, _) = ui.allocate_exact_size(Vec2::splat(32.0), Sense::hover());
+                    self.logo.paint(ui.ctx(), ui.painter(), mark);
+                    ui.add_space(12.0);
+                }
                 let chat = common::toggle_icon_button(ui, Icon::Chat, self.chat_open, "Chat (C)");
                 if self.unread > 0 && !self.chat_open {
                     let badge = chat.rect.right_top() + vec2(-3.0, 3.0);
@@ -295,15 +298,19 @@ impl App {
         ui.add_space(gap);
 
         // --- The film, and the room's settings ---
-        let side = 380.0_f32.min(width * 0.42);
-        let main = width - side - 32.0;
+        // Side by side on a wide window; on a narrow one (a small window, or the chat open) the
+        // room's settings go under the film so nothing has to squeeze.
+        let narrow = width < 860.0;
+        let side = if narrow { width } else { 380.0_f32.min(width * 0.42) };
+        let main = if narrow { width } else { width - side - 32.0 };
         // Beside a tall poster there is room for your copy too; on a narrow window it goes below.
         let poster_w = if main < 560.0 { 150.0 } else if compact { 210.0 } else { 260.0 };
         let copy_beside = main - poster_w - 28.0 >= 470.0;
-        ui.horizontal_top(|ui| {
-            ui.spacing_mut().item_spacing.x = 0.0;
+        ui.with_layout(if narrow { Layout::top_down(Align::Min) } else { Layout::left_to_right(Align::Min) }, |ui| {
+            ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
             ui.allocate_ui_with_layout(vec2(main, 10.0), Layout::top_down(Align::Min), |ui| {
                 ui.set_width(main);
+                ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
                 let shown = self.file.as_ref().map(|f| f.name.clone()).or_else(|| others.iter().find_map(|(id, _)| self.members[id].file.as_ref().map(|f| f.name.clone())));
                 let title = self.movie.as_ref().map(|m| m.title.clone()).or_else(|| self.episode.as_ref().map(|e| e.show.clone())).or_else(|| shown.as_deref().map(media::title_from_name));
                 ui.horizontal_top(|ui| {
@@ -355,9 +362,10 @@ impl App {
                     }
                 }
             });
-            ui.add_space(32.0);
+            ui.add_space(if narrow { gap } else { 32.0 });
             ui.allocate_ui_with_layout(vec2(side, 10.0), Layout::top_down(Align::Min), |ui| {
                 ui.set_width(side);
+                ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
                 common::card().fill(SURFACE).show(ui, |ui| {
                     ui.set_width(side - 50.0);
                     add_subtitle = self.room_card(ui);
@@ -408,7 +416,8 @@ impl App {
                     act = Some(if in_progress { Act::JoinMovie } else { Act::ToggleReady });
                 }
 
-                let seats = Rect::from_min_max(band.min, pos2(band.right() - 200.0, band.bottom()));
+                // The ready button's glow reaches past its circle; the seats stop short of it and scroll.
+                let seats = Rect::from_min_max(band.min, pos2(band.right() - 236.0, band.bottom()));
                 let mut seats_ui = ui.new_child(egui::UiBuilder::new().max_rect(seats).layout(Layout::left_to_right(Align::Min)));
                 {
                     let ui = &mut seats_ui;
@@ -808,7 +817,7 @@ fn seat(ui: &mut Ui, avatars: &mut crate::ld::avatar::AvatarKit, identity: &crat
         let points: Vec<egui::Pos2> = (0..=48).map(|i| centre + 46.0 * Vec2::angled(-std::f32::consts::FRAC_PI_2 + std::f32::consts::TAU * lit * i as f32 / 48.0)).collect();
         painter.add(egui::Shape::line(points, Stroke::new(3.0_f32, color::TEAL)));
     }
-    let name_galley = painter.layout(name.to_owned(), theme::medium(16.0), color::WOOL, 136.0);
+    let name_galley = painter.layout(crate::ld::bidi::visual(name).into_owned(), theme::medium(16.0), color::WOOL, 136.0);
     painter.with_clip_rect(rect.shrink(8.0)).galley(pos2(rect.center().x - name_galley.size().x.min(136.0) / 2.0, rect.center().y + 30.0), name_galley, color::WOOL);
     let words = painter.layout(status.0, theme::medium(text::SMALL), status.1, 140.0);
     painter.with_clip_rect(rect.shrink(6.0)).galley(pos2(rect.center().x - words.size().x / 2.0, rect.center().y + 56.0), words, status.1);

@@ -11,6 +11,10 @@ const PLEX_REGULAR: &[u8] = include_bytes!("../assets/fonts/IBMPlexSans-Regular.
 const PLEX_MEDIUM: &[u8] = include_bytes!("../assets/fonts/IBMPlexSans-Medium.ttf");
 const PLEX_SEMIBOLD: &[u8] = include_bytes!("../assets/fonts/IBMPlexSans-SemiBold.ttf");
 const PLEX_MONO: &[u8] = include_bytes!("../assets/fonts/IBMPlexMono-Regular.ttf");
+// Arabic letters, including the joined forms that `bidi` shapes text into.
+const PLEX_ARABIC: &[u8] = include_bytes!("../assets/fonts/IBMPlexSansArabic-Regular.ttf");
+const PLEX_ARABIC_MEDIUM: &[u8] = include_bytes!("../assets/fonts/IBMPlexSansArabic-Medium.ttf");
+const PLEX_ARABIC_SEMIBOLD: &[u8] = include_bytes!("../assets/fonts/IBMPlexSansArabic-SemiBold.ttf");
 const PLEX_MONO_MEDIUM: &[u8] = include_bytes!("../assets/fonts/IBMPlexMono-Medium.ttf");
 
 /// Family names for weights (egui picks faces by family, not by weight).
@@ -52,6 +56,9 @@ pub fn install_fonts(ctx: &Context) {
     add(SEMIBOLD, PLEX_SEMIBOLD);
     add("plex-mono", PLEX_MONO);
     add(MONO_MEDIUM, PLEX_MONO_MEDIUM);
+    add("plex-arabic", PLEX_ARABIC);
+    add("plex-arabic-medium", PLEX_ARABIC_MEDIUM);
+    add("plex-arabic-semibold", PLEX_ARABIC_SEMIBOLD);
 
     let fallbacks = fonts
         .families
@@ -63,27 +70,28 @@ pub fn install_fonts(ctx: &Context) {
         .get(&FontFamily::Monospace)
         .cloned()
         .unwrap_or_default();
-    let with = |first: &str, rest: &[String]| {
-        let mut v = vec![first.to_owned()];
+    // Each family: its Plex face, then the Arabic Plex of the same weight, then egui's own.
+    let with = |first: &str, arabic: &str, rest: &[String]| {
+        let mut v = vec![first.to_owned(), arabic.to_owned()];
         v.extend(rest.iter().filter(|n| !n.starts_with("plex")).cloned());
         v
     };
     fonts
         .families
-        .insert(FontFamily::Proportional, with("plex", &fallbacks));
+        .insert(FontFamily::Proportional, with("plex", "plex-arabic", &fallbacks));
     fonts
         .families
-        .insert(FontFamily::Monospace, with("plex-mono", &mono_fallbacks));
+        .insert(FontFamily::Monospace, with("plex-mono", "plex-arabic", &mono_fallbacks));
     fonts
         .families
-        .insert(FontFamily::Name(MEDIUM.into()), with(MEDIUM, &fallbacks));
+        .insert(FontFamily::Name(MEDIUM.into()), with(MEDIUM, "plex-arabic-medium", &fallbacks));
     fonts.families.insert(
         FontFamily::Name(SEMIBOLD.into()),
-        with(SEMIBOLD, &fallbacks),
+        with(SEMIBOLD, "plex-arabic-semibold", &fallbacks),
     );
     fonts.families.insert(
         FontFamily::Name(MONO_MEDIUM.into()),
-        with(MONO_MEDIUM, &mono_fallbacks),
+        with(MONO_MEDIUM, "plex-arabic-medium", &mono_fallbacks),
     );
     ctx.set_fonts(fonts);
 }

@@ -31,6 +31,7 @@ pub mod icons;
 pub mod identity;
 pub mod keymap;
 pub mod logo;
+pub mod bidi;
 pub mod mobile;
 pub mod motion;
 pub mod reactions;

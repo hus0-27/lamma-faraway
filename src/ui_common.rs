@@ -8,12 +8,14 @@ use eframe::egui::{self, Color32, CornerRadius, Pos2, Rect, Response, RichText, 
 
 /// A line of text in one of the design system's faces.
 pub fn label(ui: &mut Ui, words: impl Into<String>, font: egui::FontId, tint: Color32) -> Response {
+    let words: String = words.into();
+    let words = crate::ld::bidi::visual(&words).into_owned();
     ui.label(RichText::new(words).font(font).color(tint))
 }
 
 /// Body text that wraps and is cut short with "…" after `rows` lines.
 pub fn clipped(ui: &mut Ui, words: &str, font: egui::FontId, tint: Color32, rows: usize) -> Response {
-    let mut job = egui::text::LayoutJob::simple(words.to_owned(), font, tint, ui.available_width());
+    let mut job = egui::text::LayoutJob::simple(crate::ld::bidi::visual(words).into_owned(), font, tint, ui.available_width());
     job.wrap.max_rows = rows;
     job.wrap.break_anywhere = false;
     ui.label(job)
@@ -380,7 +382,7 @@ pub fn dashed_circle(painter: &egui::Painter, centre: Pos2, r: f32, stroke: Stro
 
 /// One line of text that ends in "…" when it is wider than `max_width`.
 pub fn elided(painter: &egui::Painter, words: &str, font: egui::FontId, tone: Color32, max_width: f32) -> std::sync::Arc<egui::Galley> {
-    let mut job = egui::text::LayoutJob::simple_singleline(words.to_owned(), font, tone);
+    let mut job = egui::text::LayoutJob::simple_singleline(crate::ld::bidi::visual(words).into_owned(), font, tone);
     job.wrap = egui::text::TextWrapping { max_width: max_width.max(20.0), max_rows: 1, break_anywhere: true, overflow_character: Some('…') };
     painter.layout_job(job)
 }

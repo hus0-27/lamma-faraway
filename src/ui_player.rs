@@ -1149,11 +1149,11 @@ impl App {
         ui.painter().rect_stroke(rect, radius::M, Stroke::new(1.0_f32, color::WHITE_16.lerp_to_gamma(color::AMBER, lit)), StrokeKind::Inside);
         let mut kit = std::mem::take(&mut self.emoji);
         let font = theme::body(CHAT_TEXT);
-        let mut pictures = |ui: &Ui, words: &str, _wrap: f32| emoji::layout(ui, words, font.clone(), color::WOOL, f32::INFINITY, CHAT_EMOJI).galley;
+        let mut pictures = |ui: &Ui, words: &str, _wrap: f32| emoji::layout_typing(ui, words, font.clone(), color::WOOL, CHAT_EMOJI).galley;
         let inner = rect.shrink2(vec2(14.0, 0.0));
         let mut child = ui.new_child(UiBuilder::new().max_rect(inner).layout(Layout::left_to_right(Align::Center)));
         let output = egui::TextEdit::singleline(&mut self.draft).id(id).frame(false).hint_text("Message the room…  (Enter)").font(font.clone()).desired_width(inner.width()).layouter(&mut pictures).show(&mut child);
-        let laid = emoji::layout(ui, &self.draft, font, color::WOOL, f32::INFINITY, CHAT_EMOJI);
+        let laid = emoji::layout_typing(ui, &self.draft, font, color::WOOL, CHAT_EMOJI);
         emoji::paint_items(&laid, &ui.painter().with_clip_rect(output.text_clip_rect), output.galley_pos, &mut kit, avatars, &me, 1.0);
         self.emoji = kit;
         let input = output.response;
@@ -1225,7 +1225,7 @@ impl App {
             let arrive = (age / 0.24).clamp(0.0, 1.0);
             let a = ((life - age) / 0.5).clamp(0.0, 1.0) * arrive;
             let jumbo = emoji::only_emoji(&m.text);
-            let name = painter.layout_no_wrap(m.who.clone(), theme::semibold(OVERLAY_TEXT), m.identity.badge.color().gamma_multiply(a));
+            let name = painter.layout_no_wrap(crate::ld::bidi::visual(&m.who).into_owned(), theme::semibold(OVERLAY_TEXT), m.identity.badge.color().gamma_multiply(a));
             let wrap = ((rect.width() * 0.44).clamp(280.0, 640.0) - name.size().x - 80.0).max(120.0);
             let laid = emoji::layout(ui, &m.text, theme::body(OVERLAY_TEXT), color::WOOL.gamma_multiply(a), wrap, if jumbo { 52.0 } else { 32.0 });
             let height = laid.galley.size().y.max(name.size().y) + 22.0;
@@ -1319,10 +1319,10 @@ impl App {
                 avatars.paint_identity(ui.painter(), face, &me);
                 let width = ui.available_width() - 2.0 * 52.0;
                 let font = theme::body(CHAT_TEXT);
-                let mut pictures = |ui: &Ui, words: &str, _wrap: f32| emoji::layout(ui, words, font.clone(), color::WOOL, f32::INFINITY, CHAT_EMOJI).galley;
+                let mut pictures = |ui: &Ui, words: &str, _wrap: f32| emoji::layout_typing(ui, words, font.clone(), color::WOOL, CHAT_EMOJI).galley;
                 let output = egui::TextEdit::singleline(&mut self.draft).id(Id::new("chat-input")).hint_text("Say something…").font(font.clone()).margin(vec2(14.0, 11.0)).desired_width(width - 28.0).layouter(&mut pictures).show(ui);
                 // The emoji in the box are pictures too.
-                let laid = emoji::layout(ui, &self.draft, font.clone(), color::WOOL, f32::INFINITY, CHAT_EMOJI);
+                let laid = emoji::layout_typing(ui, &self.draft, font.clone(), color::WOOL, CHAT_EMOJI);
                 emoji::paint_items(&laid, &ui.painter().with_clip_rect(output.text_clip_rect), output.galley_pos, &mut kit, &mut avatars, &me, 1.0);
                 let input = output.response;
                 if std::mem::take(&mut self.focus_chat) {
@@ -1418,7 +1418,9 @@ impl App {
                                 ui.horizontal(|ui| {
                                     common::label(ui, m.who.as_str(), theme::medium(15.0), m.identity.badge.color());
                                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                        common::label(ui, clock(m.movie_time), theme::mono(text::SMALL), color::TEXT_3).on_hover_text(format!("Sent at {} your time", m.local_time));
+                                        // Before the film starts, the film's clock says nothing: show the time of day instead.
+                                        let when = if m.movie_time < 1.0 { m.local_time.clone() } else { clock(m.movie_time) };
+                                        common::label(ui, when, theme::mono(text::SMALL), color::TEXT_3).on_hover_text(format!("Sent at {} your time, {} into the film", m.local_time, clock(m.movie_time)));
                                     });
                                 });
                                 // A line that is only emoji is shown large, so the faces can be read.

@@ -76,7 +76,7 @@ impl App {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 12.0;
                 // Your character and name open the identity page.
-                let name = ui.painter().layout_no_wrap(self.name.clone(), theme::medium(text::BUTTON), color::WOOL);
+                let name = ui.painter().layout_no_wrap(crate::ld::bidi::visual(&self.name).into_owned(), theme::medium(text::BUTTON), color::WOOL);
                 let (rect, response) = ui.allocate_exact_size(vec2(name.size().x + 88.0, 44.0), Sense::click());
                 // Under the pointer the tag warms up, your character hops, and a small
                 // arrow says it leads somewhere.

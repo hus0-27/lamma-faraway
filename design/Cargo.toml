@@ -6,11 +6,13 @@ description = "Lamma Faraway design system for the egui player: tokens, theme, g
 license = "MIT"
 
 [dependencies]
+ar-reshaper = "1.5"
 egui = { version = "0.31", default-features = false }
 egui_glow = { version = "0.31", default-features = false }
 glow = "0.16"
 image = { version = "0.25", default-features = false, features = ["png", "webp"] }
 serde = { version = "1", features = ["derive"] }
+unicode-bidi = "0.3"
 
 [dev-dependencies]
 eframe = { version = "0.31", default-features = false, features = ["glow", "default_fonts", "x11"] }

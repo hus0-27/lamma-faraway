@@ -8,6 +8,7 @@
 //! Text is laid out by egui with an invisible, fixed-width gap where each
 //! picture goes, and the pictures are painted into the gaps.
 
+use crate::ld::bidi;
 use crate::ld::avatar::{AvatarKit, Source};
 use crate::ld::identity::{Identity, Reaction};
 use eframe::egui::{self, Color32, FontId, Pos2, Rect, TextureHandle, Ui, Vec2};
@@ -121,7 +122,39 @@ pub struct Laid {
 }
 
 /// Lay out `text` at `font`, leaving a `side`-wide gap for every emoji and sticker.
+/// Arabic and other right-to-left text is joined and put in seeing order, line by line.
 pub fn layout(ui: &Ui, text: &str, font: FontId, tint: Color32, wrap: f32, side: f32) -> Laid {
+    if !bidi::has_rtl(text) {
+        return layout_plain(ui, text, font, tint, wrap, side);
+    }
+    // Wrap the joined letters in reading order first, so each line holds the words it should,
+    // then turn every line round on its own and lay the result out as it is seen.
+    let shaped = bidi::shape(text);
+    let wrapped = layout_plain(ui, &shaped, font.clone(), tint, wrap, side);
+    let chars: Vec<(usize, char)> = shaped.char_indices().collect();
+    let byte = |i: usize| chars.get(i).map_or(shaped.len(), |c| c.0);
+    let mut lines = Vec::new();
+    let mut at = 0;
+    for row in &wrapped.galley.rows {
+        let count = row.glyphs.len();
+        let line = &shaped[byte(at)..byte(at + count)];
+        let units: Vec<(usize, usize)> = find(line).into_iter().map(|(s, len, _)| {
+            let starts: Vec<usize> = line.char_indices().map(|c| c.0).chain(std::iter::once(line.len())).collect();
+            (starts[s], starts[(s + len).min(starts.len() - 1)])
+        }).collect();
+        lines.push(bidi::order_line(line, &units).trim().to_owned());
+        at += count + usize::from(row.ends_with_newline);
+    }
+    layout_plain(ui, &lines.join("\n"), font, tint, f32::INFINITY, side)
+}
+
+/// The text a box shows while it is being typed in: joined and in seeing order, with exactly
+/// as many characters as were typed, so the cursor still counts right.
+pub fn layout_typing(ui: &Ui, text: &str, font: FontId, tint: Color32, side: f32) -> Laid {
+    layout_plain(ui, &bidi::visual_same_length(text), font, tint, f32::INFINITY, side)
+}
+
+fn layout_plain(ui: &Ui, text: &str, font: FontId, tint: Color32, wrap: f32, side: f32) -> Laid {
     let found = find(text);
     let plain = egui::TextFormat::simple(font.clone(), tint);
     if found.is_empty() {
