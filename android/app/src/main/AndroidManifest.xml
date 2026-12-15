@@ -1,0 +1,18 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <uses-permission android:name="android.permission.INTERNET"/>
+  <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
+  <uses-feature android:glEsVersion="0x00030000" android:required="true"/>
+  <!-- The network key, history and chat belong to this phone: no backups, no copying to a new one. -->
+  <application android:label="@string/name" android:icon="@mipmap/icon" android:theme="@style/Lamma"
+    android:allowBackup="false" android:dataExtractionRules="@xml/keep_here" android:fullBackupContent="false"
+    android:enableOnBackInvokedCallback="true">
+    <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTask"
+      android:windowSoftInputMode="adjustNothing|stateHidden"
+      android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode|density|fontScale|locale|layoutDirection">
+      <intent-filter>
+        <action android:name="android.intent.action.MAIN"/>
+        <category android:name="android.intent.category.LAUNCHER"/>
+      </intent-filter>
+    </activity>
+  </application>
+</manifest>

@@ -1,0 +1,31 @@
+[package]
+name = "lamma_android"
+version = "0.1.0"
+edition = "2024"
+description = "Lamma Faraway on Android: the phone's screens over the shared core."
+
+[lib]
+name = "lamma"
+crate-type = ["cdylib"]
+
+# Its own workspace, so the phone's parts never touch the Mac and Windows builds.
+[workspace]
+
+[features]
+# A page under "You" that checks typing, the film player and rooms on a new phone.
+check = []
+
+[dependencies]
+chrono = { version = "0.4.46", default-features = false, features = ["clock"] }
+egui = { version = "0.31", default-features = false, features = ["default_fonts"] }
+egui_glow = { version = "0.31", default-features = false }
+glow = "0.16"
+image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp"] }
+lamma_core = { path = "../../core" }
+lamma_design = { path = "../../design" }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+
+[target.'cfg(target_os = "android")'.dependencies]
+iroh = "1.7.0"
+jni = "0.21.1"

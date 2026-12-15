@@ -1,0 +1,343 @@
+//! Between Android and the app. Android owns the window, the touches, the keyboard and the
+//! clock: it calls the functions here, and `ask` calls it back. The app itself lives on the
+//! drawing thread; touches and typing come from Android's main thread and wait in `INPUT`,
+//! so neither thread ever waits for the other's work.
+
+use crate::app::{App, Ask, News};
+use crate::field::Typed;
+use egui::{Context, Event, Modifiers, PointerButton, Pos2, RawInput, Rect, TouchDeviceId, TouchId, TouchPhase, ViewportId, pos2, vec2};
+use glow::HasContext as _;
+use jni::objects::{GlobalRef, JClass, JObject, JString, JValue};
+use jni::sys::{jboolean, jfloat, jint};
+use jni::{JNIEnv, JavaVM};
+use lamma_core::player::Player;
+use lamma_design::mobile::insets::Insets;
+use std::ffi::{CStr, CString, c_char, c_int, c_void};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+#[link(name = "log")]
+unsafe extern "C" {
+    fn __android_log_write(level: c_int, tag: *const c_char, text: *const c_char) -> c_int;
+}
+#[link(name = "EGL")]
+unsafe extern "C" {
+    fn eglGetProcAddress(name: *const c_char) -> *mut c_void;
+}
+#[link(name = "avcodec")]
+unsafe extern "C" {
+    fn av_jni_set_java_vm(vm: *mut c_void, log: *mut c_void) -> c_int;
+    fn av_jni_set_android_app_ctx(ctx: *mut c_void, log: *mut c_void) -> c_int;
+}
+
+/// A line in Android's log. Never anything private: no names, codes, messages or keys.
+pub fn log(text: &str) {
+    if let Ok(text) = CString::new(text.replace('\0', "")) {
+        unsafe { __android_log_write(4, c"Lamma".as_ptr(), text.as_ptr()) };
+    }
+}
+
+/// Set once, when the app's process starts.
+struct Setup {
+    vm: JavaVM,
+    /// Java's `Native` class, found while its class loader is at hand.
+    native: GlobalRef,
+    _context: GlobalRef,
+    files: PathBuf,
+}
+static SETUP: OnceLock<Setup> = OnceLock::new();
+
+struct Input {
+    /// Pixels.
+    size: [u32; 2],
+    /// Pixels per point.
+    density: f32,
+    /// Left, top, right, bottom and the keyboard, in pixels.
+    edges: [f32; 5],
+    reduced_motion: bool,
+    events: Vec<Event>,
+    typed: Vec<Typed>,
+    back: bool,
+    pasted: Option<String>,
+    film: Option<i32>,
+}
+static INPUT: Mutex<Input> = Mutex::new(Input { size: [1, 1], density: 1.0, edges: [0.0; 5], reduced_motion: false, events: Vec::new(), typed: Vec::new(), back: false, pasted: None, film: None });
+
+/// Change what the next frame will see, and have it drawn.
+fn input(change: impl FnOnce(&mut Input)) {
+    change(&mut INPUT.lock().unwrap());
+    wake();
+}
+
+/// The drawing thread's own things.
+struct Stage {
+    ctx: Context,
+    gl: Arc<glow::Context>,
+    painter: egui_glow::Painter,
+    app: App,
+    started: Instant,
+    /// Counts drawing surfaces: a new one starts with no pictures on it.
+    surfaces: usize,
+}
+/// Android may make a new drawing thread; only one ever runs at a time.
+struct OnDrawingThread(Stage);
+unsafe impl Send for OnDrawingThread {}
+static STAGE: Mutex<Option<OnDrawingThread>> = Mutex::new(None);
+
+static WOKEN: AtomicBool = AtomicBool::new(false);
+
+/// Ask Android for a frame. Any thread may call this, as often as it likes.
+fn wake() {
+    if WOKEN.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    let Some(setup) = SETUP.get() else { return };
+    if let Ok(mut env) = setup.vm.attach_current_thread_permanently() {
+        let class: &JClass = setup.native.as_obj().into();
+        if env.call_static_method(class, "wake", "()V", &[]).is_err() {
+            let _ = env.exception_clear();
+        }
+    }
+}
+
+fn ask(env: &mut JNIEnv, density: f32, ask: Ask) {
+    let Some(setup) = SETUP.get() else { return };
+    let (mut turn, mut on, mut words, mut hint, mut at) = (0, false, String::new(), String::new(), Rect::ZERO);
+    let what = match ask {
+        Ask::Type { turn: t, rect, text, hint: h } => {
+            (turn, at, words, hint) = (t, rect, text, h);
+            1
+        }
+        Ask::MoveTyping { rect } => {
+            at = rect;
+            2
+        }
+        Ask::StopTyping => 3,
+        Ask::Back(holds) => {
+            on = holds;
+            4
+        }
+        Ask::PickFilm { folder } => {
+            words = folder;
+            5
+        }
+        Ask::Paste => 6,
+        Ask::Copy(text) => {
+            words = text;
+            7
+        }
+    };
+    let px = |v: f32| JValue::Int((v * density).round() as i32);
+    let class: &JClass = setup.native.as_obj().into();
+    let sent = (|| {
+        let (words, hint) = (env.new_string(words)?, env.new_string(hint)?);
+        env.call_static_method(class, "ask", "(IIZLjava/lang/String;Ljava/lang/String;IIII)V", &[JValue::Int(what), JValue::Int(turn), JValue::Bool(on.into()), JValue::Object(&words), JValue::Object(&hint), px(at.left()), px(at.top()), px(at.width()), px(at.height())])
+    })();
+    if let Err(error) = sent {
+        log(&format!("Android did not take request {what}: {error}"));
+        let _ = env.exception_clear();
+    }
+}
+
+/// Lamma's own fonts as files: Android's text box and the subtitles both need them.
+fn write_fonts(files: &Path) -> std::io::Result<PathBuf> {
+    let folder = files.join("fonts");
+    std::fs::create_dir_all(&folder)?;
+    for (name, bytes) in [
+        ("IBMPlexSans-Regular.ttf", include_bytes!("../../../design/assets/fonts/IBMPlexSans-Regular.ttf").as_slice()),
+        ("IBMPlexSansArabic-Regular.ttf", include_bytes!("../../../design/assets/fonts/IBMPlexSansArabic-Regular.ttf").as_slice()),
+    ] {
+        let file = folder.join(name);
+        if std::fs::metadata(&file).map(|m| m.len()).ok() != Some(bytes.len() as u64) {
+            std::fs::write(file, bytes)?;
+        }
+    }
+    Ok(folder)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_faraway_lamma_Native_init(mut env: JNIEnv, class: JClass, context: JObject, files: JString) {
+    if SETUP.get().is_some() {
+        return;
+    }
+    std::panic::set_hook(Box::new(|panic| log(&format!("stopped: {panic}"))));
+    let files: String = env.get_string(&files).expect("the files folder").into();
+    let files = PathBuf::from(files);
+    let vm = env.get_java_vm().expect("the Java machine");
+    let context = env.new_global_ref(context).expect("the app's context");
+    let native = env.new_global_ref(class).expect("the Native class");
+    let (vm_ptr, context_ptr) = (vm.get_java_vm_pointer() as *mut c_void, context.as_raw() as *mut c_void);
+    unsafe {
+        // The network asks Android for its name servers; the decoder asks it for its chips.
+        iroh::dns::install_android_jni_context(vm_ptr, context_ptr);
+        av_jni_set_java_vm(vm_ptr, std::ptr::null_mut());
+        av_jni_set_android_app_ctx(context_ptr, std::ptr::null_mut());
+    }
+    // mpv finds no fonts by itself here: without these, subtitles never show.
+    match write_fonts(&files) {
+        Ok(fonts) => unsafe { std::env::set_var("LAMMA_MPV", format!("sub-font-provider=none,sub-fonts-dir={},sub-font=IBM Plex Sans Arabic", fonts.display())) },
+        Err(error) => log(&format!("could not write the fonts: {error}")),
+    }
+    let _ = SETUP.set(Setup { vm, native, _context: context, files });
+}
+
+fn gl_function(name: &CStr) -> *const c_void {
+    unsafe { eglGetProcAddress(name.as_ptr()) }
+}
+
+/// A new drawing surface: the first one, or after Android threw the old one away.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_faraway_lamma_Native_surface(_: JNIEnv, _: JClass) {
+    let Some(setup) = SETUP.get() else { return };
+    let mut stage = STAGE.lock().unwrap();
+    let gl = Arc::new(unsafe { glow::Context::from_loader_function_cstr(gl_function) });
+    let mut painter = match egui_glow::Painter::new(gl.clone(), "", None, true) {
+        Ok(painter) => painter,
+        Err(error) => return log(&format!("cannot draw: {error}")),
+    };
+    let ctx = stage.as_ref().map_or_else(Context::default, |s| s.0.ctx.clone());
+    let player = Player::new(gl.clone(), &gl_function, ctx.clone(), &mut |texture| painter.register_native_texture(texture));
+    if let Err(error) = &player {
+        log(&format!("no player: {error}"));
+    }
+    if let Some(OnDrawingThread(stage)) = stage.as_mut() {
+        log("new drawing surface, loading the pictures again");
+        stage.app.pictures_lost(player);
+        stage.gl = gl;
+        // The old painter's pictures went with the old surface: there is nothing to delete.
+        std::mem::forget(std::mem::replace(&mut stage.painter, painter));
+        stage.surfaces += 1;
+        return;
+    }
+    unsafe { log(&format!("{} on {}", gl.get_parameter_string(glow::VERSION), gl.get_parameter_string(glow::RENDERER))) };
+    ctx.set_request_repaint_callback(|info| {
+        // Later wishes come back from the frame itself, as its answer.
+        if info.delay.is_zero() {
+            wake();
+        }
+    });
+    let app = App::new(&ctx, player, setup.files.clone());
+    *stage = Some(OnDrawingThread(Stage { ctx, gl, painter, app, started: Instant::now(), surfaces: 0 }));
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_faraway_lamma_Native_resize(_: JNIEnv, _: JClass, width: jint, height: jint, density: jfloat) {
+    input(|i| (i.size, i.density) = ([width.max(1) as u32, height.max(1) as u32], density.max(0.5)));
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_faraway_lamma_Native_edges(_: JNIEnv, _: JClass, left: jint, top: jint, right: jint, bottom: jint, keyboard: jint) {
+    input(|i| i.edges = [left, top, right, bottom, keyboard].map(|v| v as f32));
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_faraway_lamma_Native_reducedMotion(_: JNIEnv, _: JClass, on: jboolean) {
+    input(|i| i.reduced_motion = on != 0);
+}
+
+/// `phase`: 0 down, 1 up, 2 moved, 3 taken away by Android (a system gesture, say).
+/// `first` is the finger that also acts as the pointer.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_faraway_lamma_Native_touch(_: JNIEnv, _: JClass, phase: jint, finger: jint, first: jboolean, x: jfloat, y: jfloat) {
+    input(|i| {
+        let pos = pos2(x / i.density, y / i.density);
+        let touch = match phase {
+            0 => TouchPhase::Start,
+            1 => TouchPhase::End,
+            2 => TouchPhase::Move,
+            _ => TouchPhase::Cancel,
+        };
+        i.events.push(Event::Touch { device_id: TouchDeviceId(0), id: TouchId(finger as u64), phase: touch, pos, force: None });
+        if first == 0 {
+            return;
+        }
+        let press = |pressed| Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+        match phase {
+            0 => i.events.extend([Event::PointerMoved(pos), press(true)]),
+            1 => i.events.extend([Event::PointerMoved(pos), press(false), Event::PointerGone]),
+            2 => i.events.push(Event::PointerMoved(pos)),
+            _ => i.events.push(Event::PointerGone),
+        }
+    });
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_faraway_lamma_Native_typed(mut env: JNIEnv, _: JClass, turn: jint, text: JString, done: jboolean, sent: jboolean) {
+    let text: String = env.get_string(&text).map(Into::into).unwrap_or_default();
+    input(|i| i.typed.push(Typed { turn, text, done: done != 0, sent: sent != 0 }));
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_faraway_lamma_Native_back(_: JNIEnv, _: JClass) {
+    input(|i| i.back = true);
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_faraway_lamma_Native_pasted(mut env: JNIEnv, _: JClass, text: JString) {
+    let text: String = env.get_string(&text).map(Into::into).unwrap_or_default();
+    input(|i| i.pasted = Some(text));
+}
+
+/// A film was picked; the open file is ours from here on.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_faraway_lamma_Native_film(_: JNIEnv, _: JClass, file: jint) {
+    input(|i| i.film = Some(file));
+}
+
+/// Draw one frame. Answers in how many milliseconds the next is wanted, or -1 for "when
+/// something happens".
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_faraway_lamma_Native_draw(mut env: JNIEnv, _: JClass) -> jint {
+    // Cleared first: anything from here on deserves another frame.
+    WOKEN.store(false, Ordering::Release);
+    let mut stage = STAGE.lock().unwrap();
+    let Some(OnDrawingThread(stage)) = stage.as_mut() else { return -1 };
+    let (size, density, raw, news) = {
+        let mut i = INPUT.lock().unwrap();
+        let density = i.density;
+        let [left, top, right, bottom, keyboard] = i.edges;
+        let raw = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(i.size[0] as f32, i.size[1] as f32) / density)),
+            time: Some(stage.started.elapsed().as_secs_f64()),
+            // One less on every second surface: a changed size makes egui send its letters
+            // again, which a new surface needs.
+            max_texture_side: Some(stage.painter.max_texture_side() - stage.surfaces % 2),
+            events: std::mem::take(&mut i.events),
+            ..Default::default()
+        };
+        let news = News {
+            insets: Insets::from_pixels(top, bottom, left, right, density),
+            keyboard: keyboard / density,
+            reduced_motion: i.reduced_motion,
+            typed: std::mem::take(&mut i.typed),
+            back: std::mem::take(&mut i.back),
+            pasted: i.pasted.take(),
+            film: i.film.take(),
+        };
+        (i.size, density, raw, news)
+    };
+    let mut raw = raw;
+    raw.viewports.entry(ViewportId::ROOT).or_default().native_pixels_per_point = Some(density);
+    let mut news = Some(news);
+    let app = &mut stage.app;
+    let out = stage.ctx.run(raw, |ctx| app.frame(ctx, news.take().unwrap_or_default()));
+
+    for command in out.platform_output.commands {
+        if let egui::OutputCommand::CopyText(text) = command {
+            app.asks.push(Ask::Copy(text));
+        }
+    }
+    for wish in std::mem::take(&mut app.asks) {
+        ask(&mut env, density, wish);
+    }
+
+    let shapes = stage.ctx.tessellate(out.shapes, out.pixels_per_point);
+    unsafe { stage.gl.bind_framebuffer(glow::FRAMEBUFFER, None) };
+    stage.painter.clear(size, lamma_design::tokens::color::NIGHT.to_normalized_gamma_f32());
+    stage.painter.paint_and_update_textures(size, out.pixels_per_point, &shapes, &out.textures_delta);
+
+    let next = out.viewport_output.get(&ViewportId::ROOT).map_or(Duration::MAX, |v| v.repaint_delay);
+    if next > Duration::from_secs(3600) { -1 } else { next.as_millis() as jint }
+}
