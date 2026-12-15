@@ -97,6 +97,13 @@ unsafe extern "C" fn stream_cancel(cookie: *mut c_void) {
     reader.download.wake();
 }
 
+/// A film between two drawing surfaces: see [`Player::detach`].
+pub struct Detached {
+    mpv: &'static Mpv,
+    /// The picture's track, if the film had one.
+    picture: Option<String>,
+}
+
 pub struct Player {
     pub mpv: &'static Mpv,
     /// mpv's render context. We talk to mpv's C API directly here: the Rust
@@ -135,7 +142,34 @@ impl Player {
         // The render context borrows mpv; both live for the whole app.
         let mpv: &'static Mpv = Box::leak(Box::new(mpv));
         unsafe { sys::mpv_stream_cb_add_ro(mpv.ctx.as_ptr(), c"lamma".as_ptr(), std::ptr::null_mut(), Some(stream_open)) };
+        Self::on_surface(mpv, gl, loader, ctx, frame_tex)
+    }
 
+    /// Let go of a drawing surface that is gone, keeping mpv with its film, place and tracks.
+    /// Android may throw a window's surface away; Mac and Windows never do. Call this with the
+    /// new surface current and before anything is made on it: mpv tidies up by number, and the
+    /// new surface hands out the same numbers again.
+    pub fn detach(self) -> Detached {
+        // mpv drops the picture's track along with the surface, so note which one it was.
+        let picture = self.get_string("vid").filter(|track| track != "no");
+        unsafe {
+            sys::mpv_render_context_set_update_callback(self.render, None, std::ptr::null_mut());
+            sys::mpv_render_context_free(self.render);
+        }
+        Detached { mpv: self.mpv, picture }
+    }
+
+    /// Go on showing a [`Player::detach`]ed film, on a new surface.
+    pub fn reattach(film: Detached, gl: Arc<glow::Context>, loader: GlLoader<'_>, ctx: egui::Context, frame_tex: &mut dyn FnMut(glow::Texture) -> egui::TextureId) -> Result<Self, String> {
+        let player = Self::on_surface(film.mpv, gl, loader, ctx, frame_tex)?;
+        if let Some(track) = film.picture {
+            let _ = player.mpv.set_property("vid", track.as_str());
+        }
+        Ok(player)
+    }
+
+    /// Everything that belongs to one drawing surface.
+    fn on_surface(mpv: &'static Mpv, gl: Arc<glow::Context>, loader: GlLoader<'_>, ctx: egui::Context, frame_tex: &mut dyn FnMut(glow::Texture) -> egui::TextureId) -> Result<Self, String> {
         // SAFETY: the loader reference is only used inside create_render_context
         // below and cleared right after, while the caller still holds it.
         let loader: GlLoader<'static> = unsafe { std::mem::transmute(loader) };
