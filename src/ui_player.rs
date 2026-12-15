@@ -963,31 +963,73 @@ impl App {
         if let (Some(response), Some(p)) = (cc_response, &self.player) {
             let id = Id::new("subtitle-menu");
             if response.clicked() {
-                ui.memory_mut(|m| m.toggle_popup(id));
+                ui.memory_mut(|m| {
+                    m.toggle_popup(id);
+                    m.data.insert_temp(id.with("fresh"), true);
+                });
             }
             let (subs, audio) = (p.sub_tracks(), p.audio_tracks());
-            egui::popup_above_or_below_widget(ui, id, &response, egui::AboveOrBelow::Above, egui::PopupCloseBehavior::CloseOnClick, |ui| {
-                ui.set_min_width(240.0);
-                common::label(ui, "Subtitles", theme::medium(text::SMALL), color::TEXT_3);
-                if ui.radio(subs.iter().all(|t| !t.2), "Off").clicked() {
-                    pick_sub = Some(None);
-                }
-                for (track, label, on) in &subs {
-                    if ui.radio(*on, label).clicked() {
-                        pick_sub = Some(Some(*track));
+            // A film can carry dozens of tracks: the lists stay short and scroll, the chosen
+            // track first in view, and the menu closes once something is picked.
+            egui::popup_above_or_below_widget(ui, id, &response, egui::AboveOrBelow::Above, egui::PopupCloseBehavior::CloseOnClickOutside, |ui| {
+                ui.set_width(280.0);
+                ui.spacing_mut().item_spacing.y = 6.0;
+                // Just opened: bring the chosen tracks into view once.
+                let fresh = ui.memory_mut(|m| {
+                    let fresh = m.data.get_temp::<bool>(id.with("fresh")).unwrap_or(false);
+                    m.data.insert_temp(id.with("fresh"), false);
+                    fresh
+                });
+                let row = |ui: &mut Ui, on: bool, words: &str| -> bool {
+                    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::click());
+                    let hover = ui.ctx().animate_bool_with_time(response.id.with("h"), response.hovered(), 0.1);
+                    ui.painter().rect_filled(rect, radius::XS, if on { color::AMBER.gamma_multiply(0.16) } else { color::WHITE_08.gamma_multiply(hover) });
+                    let tone = if on { color::AMBER } else { color::TEXT_2.lerp_to_gamma(color::WOOL, hover) };
+                    if on {
+                        icons::paint(ui.painter(), Rect::from_center_size(pos2(rect.left() + 16.0, rect.center().y), Vec2::splat(14.0)), Icon::Check, color::AMBER);
                     }
-                }
-                if ui.add(egui::Button::new("Add a subtitle file…").frame(false)).on_hover_text("Everyone in the room gets it too").clicked() {
+                    let words = common::elided(ui.painter(), words, theme::medium(14.5), tone, rect.width() - 44.0);
+                    ui.painter().galley(pos2(rect.left() + 32.0, rect.center().y - words.size().y / 2.0), words, tone);
+                    if on && fresh {
+                        response.scroll_to_me(Some(Align::Center));
+                    }
+                    response.clicked()
+                };
+                ui.horizontal(|ui| {
+                    common::label(ui, "Subtitles", theme::semibold(15.0), color::WOOL);
+                    common::label(ui, "only for you", theme::body(text::SMALL), color::TEXT_3);
+                });
+                egui::ScrollArea::vertical().id_salt("menu-subs").max_height(232.0).auto_shrink([false, true]).show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 2.0;
+                    if row(ui, subs.iter().all(|t| !t.2), "Off") {
+                        pick_sub = Some(None);
+                    }
+                    for (track, label, on) in &subs {
+                        if row(ui, *on, label) {
+                            pick_sub = Some(Some(*track));
+                        }
+                    }
+                });
+                if common::button(ui, "Add a subtitle file for everyone…", Some(Icon::Plus), common::Look::Plain, true).clicked() {
                     add_sub = true;
                 }
                 if audio.len() > 1 {
-                    ui.separator();
-                    common::label(ui, "Sound", theme::medium(text::SMALL), color::TEXT_3);
-                    for (track, label, on) in &audio {
-                        if ui.radio(*on, label).clicked() {
-                            pick_audio = Some(*track);
+                    ui.add_space(4.0);
+                    let line = ui.available_rect_before_wrap();
+                    ui.painter().hline(line.x_range(), line.top(), Stroke::new(1.0_f32, color::LINE));
+                    ui.add_space(6.0);
+                    common::label(ui, "Sound", theme::semibold(15.0), color::WOOL);
+                    egui::ScrollArea::vertical().id_salt("menu-sound").max_height(112.0).auto_shrink([false, true]).show(ui, |ui| {
+                        ui.spacing_mut().item_spacing.y = 2.0;
+                        for (track, label, on) in &audio {
+                            if row(ui, *on, label) {
+                                pick_audio = Some(*track);
+                            }
                         }
-                    }
+                    });
+                }
+                if pick_sub.is_some() || pick_audio.is_some() || add_sub {
+                    ui.memory_mut(|m| m.close_popup());
                 }
             });
             if let Some(choice) = pick_sub {

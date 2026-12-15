@@ -317,8 +317,9 @@ impl App {
             }
             let thumb = Rect::from_min_size(rect.min + vec2(12.0, 8.0), vec2(54.0, 72.0));
             let x = thumb.right() + 20.0;
-            let title = painter.layout(movie.title.clone(), theme::medium(17.0), color::WOOL, f32::INFINITY);
-            painter.with_clip_rect(Rect::from_min_max(pos2(x, rect.top()), pos2(rect.left() + row_w * 0.42, rect.bottom()))).galley(pos2(x, rect.center().y - 22.0), title, color::WOOL);
+            let column = rect.left() + row_w * 0.42 - x;
+            let title = common::elided(painter, &movie.title, theme::medium(17.0), color::WOOL, column);
+            painter.galley(pos2(x, rect.center().y - 22.0), title, color::WOOL);
             let mut facts = vec!["Film".to_string()];
             if !movie.year.is_empty() {
                 facts.push(movie.year.clone());
@@ -327,12 +328,13 @@ impl App {
                 facts.push(runtime((movie.duration / 60.0).round() as u32));
             }
             if let Some(count) = self.chat_counts.get(&movie.fingerprint).filter(|c| **c > 0) {
-                facts.push(format!("{count} chat lines saved"));
+                facts.push(if *count == 1 { "1 chat line".to_string() } else { format!("{count} chat lines") });
             }
             if let Some(count) = self.moment_counts.get(&movie.fingerprint).filter(|c| **c > 0) {
                 facts.push(if *count == 1 { "1 moment".to_string() } else { format!("{count} moments") });
             }
-            painter.text(pos2(x, rect.center().y + 12.0), egui::Align2::LEFT_CENTER, facts.join(" · "), theme::mono(text::SMALL), color::TEXT_3);
+            let facts = common::elided(painter, &facts.join(" · "), theme::mono(text::SMALL), color::TEXT_3, column);
+            painter.galley(pos2(x, rect.center().y + 12.0 - facts.size().y / 2.0), facts, color::TEXT_3);
             painter.text(pos2(rect.left() + row_w * 0.44, rect.center().y), egui::Align2::LEFT_CENTER, weekday(latest.last), theme::body(text::BODY), color::TEXT_2);
             let company = if latest.with.is_empty() { "alone".to_string() } else { format!("with {}", latest.with.join(", ")) };
             let company = painter.layout(company, theme::body(text::SMALL), color::TEXT_2, f32::INFINITY);
@@ -384,8 +386,9 @@ impl App {
                     _ => icons::paint(&painter, Rect::from_center_size(thumb.center(), Vec2::splat(22.0)), Icon::Film, color::TEXT_3),
                 }
                 let x = rect.left() + 86.0;
-                let title = painter.layout(ep.show_title.clone(), theme::medium(17.0), color::WOOL, f32::INFINITY);
-                painter.with_clip_rect(Rect::from_min_max(pos2(x, rect.top()), pos2(rect.left() + row_w * 0.42, rect.bottom()))).galley(pos2(x, rect.center().y - 22.0), title, color::WOOL);
+                let column = rect.left() + row_w * 0.42 - x;
+                let title = common::elided(&painter, &ep.show_title, theme::medium(17.0), color::WOOL, column);
+                painter.galley(pos2(x, rect.center().y - 22.0), title, color::WOOL);
                 let seasons_seen: std::collections::BTreeSet<u32> = entries.iter().filter_map(|m| m.episode.as_ref()).map(|e| e.season).collect();
                 let total: usize = known.map_or(0, |k| seasons_seen.iter().filter_map(|n| k.seasons.get(n)).map(Vec::len).sum());
                 let done = entries.iter().filter(|m| m.finished()).count();
@@ -393,7 +396,8 @@ impl App {
                 if seasons_seen.len() > 1 {
                     facts.push(format!("{} seasons", seasons_seen.len()));
                 }
-                painter.with_clip_rect(Rect::from_min_max(pos2(x, rect.top()), pos2(rect.left() + row_w * 0.43, rect.bottom()))).text(pos2(x, rect.center().y + 12.0), egui::Align2::LEFT_CENTER, facts.join(" · "), theme::mono(text::SMALL), color::TEXT_3);
+                let facts = common::elided(&painter, &facts.join(" · "), theme::mono(text::SMALL), color::TEXT_3, column);
+                painter.galley(pos2(x, rect.center().y + 12.0 - facts.size().y / 2.0), facts, color::TEXT_3);
                 painter.text(pos2(rect.left() + row_w * 0.44, rect.center().y), egui::Align2::LEFT_CENTER, weekday(latest.last), theme::body(text::BODY), color::TEXT_2);
                 let company = if latest.with.is_empty() { String::new() } else { format!("with {}", latest.with.join(", ")) };
                 let company = painter.layout(company, theme::body(text::SMALL), color::TEXT_2, f32::INFINITY);

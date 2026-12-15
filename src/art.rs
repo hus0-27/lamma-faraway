@@ -176,6 +176,47 @@ impl Art {
         painter.add(mesh);
     }
 
+    /// The doodles in three colours that flow into each other across the screen and drift
+    /// slowly: `colours` is the one to the left, the chosen one, and the one to the right.
+    /// Soft pools of the same colours glow behind them.
+    pub fn doodles_in_colour(&mut self, painter: &Painter, rect: Rect, alpha: f32, colours: [[f32; 3]; 3], drift: f32) {
+        let tone = |c: [f32; 3], a: f32| Color32::from_rgba_unmultiplied(c[0] as u8, c[1] as u8, c[2] as u8, (a * alpha).clamp(0.0, 255.0) as u8);
+        // The pools: the chosen colour in the middle of the screen, its neighbours towards the corners.
+        let wander = |k: f32| Vec2::new((drift * 2.0 + k).cos(), (drift * 2.6 + k * 1.7).sin()) * 0.06;
+        for (k, (at, size, c, a)) in [(Vec2::new(0.18, 0.22), 0.62, colours[0], 20.0), (Vec2::new(0.55, 0.52), 0.75, colours[1], 16.0), (Vec2::new(0.86, 0.80), 0.62, colours[2], 20.0)].into_iter().enumerate() {
+            let at = at + wander(k as f32 * 2.1);
+            glow(painter, rect.min + Vec2::new(at.x * rect.width(), at.y * rect.height()), rect.width() * size, tone(c, a));
+        }
+        let Some(tile) = self.texture(&painter.ctx().clone(), 4) else { return };
+        let (sin, cos) = (12.0_f32).to_radians().sin_cos();
+        let uv = |p: Pos2| pos2((p.x * cos - p.y * sin) / 216.0, (p.x * sin + p.y * cos) / 216.0);
+        let mix = |a: [f32; 3], b: [f32; 3], t: f32| [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+        // A grid fine enough for the colour to change smoothly from doodle to doodle.
+        let (cols, rows) = (28_usize, 18_usize);
+        let mut mesh = Mesh::with_texture(tile.id());
+        for row in 0..=rows {
+            for col in 0..=cols {
+                let (fx, fy) = (col as f32 / cols as f32, row as f32 / rows as f32);
+                let p = pos2(rect.left() + rect.width() * fx, rect.top() + rect.height() * fy);
+                // Left colour, chosen colour, right colour along a slanted line that slowly moves.
+                let along = ((fx * 0.85 + fy * 0.45 + drift) * std::f32::consts::TAU * 0.5).sin() * 0.5 + 0.5;
+                let colour = if along < 0.5 { mix(colours[0], colours[1], along * 2.0) } else { mix(colours[1], colours[2], along * 2.0 - 1.0) };
+                // A slow shimmer, so the page is never quite still.
+                let shimmer = 0.78 + 0.22 * ((fx * 9.0 - fy * 6.0 + drift * 40.0).sin() * 0.5 + 0.5);
+                mesh.vertices.push(egui::epaint::Vertex { pos: p, uv: uv(p), color: tone(colour, 92.0 * shimmer) });
+            }
+        }
+        let stride = (cols + 1) as u32;
+        for row in 0..rows as u32 {
+            for col in 0..cols as u32 {
+                let i = row * stride + col;
+                mesh.add_triangle(i, i + 1, i + stride + 1);
+                mesh.add_triangle(i, i + stride + 1, i + stride);
+            }
+        }
+        painter.add(mesh);
+    }
+
     /// The TMDB mark with the words TMDB asks for, as a footer line.
     pub fn tmdb_credit(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {

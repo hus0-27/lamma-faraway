@@ -309,8 +309,10 @@ impl Player {
                 continue;
             }
             let Ok(id) = self.mpv.get_property::<i64>(&format!("track-list/{n}/id")) else { continue };
-            let label = match (field("title"), field("lang")) {
-                (Some(title), Some(lang)) => format!("{title} ({lang})"),
+            let lang = field("lang").map(|code| language(&code).map_or(code, str::to_string));
+            let label = match (field("title"), lang) {
+                (Some(title), Some(lang)) if title.eq_ignore_ascii_case(&lang) => lang,
+                (Some(title), Some(lang)) => format!("{lang} · {title}"),
                 (Some(one), None) | (None, Some(one)) => one,
                 (None, None) => format!("Track {id}"),
             };
@@ -360,7 +362,13 @@ impl Player {
                 8 => "7.1".to_string(),
                 c => format!("{c} ch"),
             });
-            let name = field("title").or_else(|| field("lang")).unwrap_or_else(|| format!("Track {id}"));
+            let lang = field("lang").map(|code| language(&code).map_or(code, str::to_string));
+            let name = match (lang, field("title")) {
+                (Some(lang), Some(title)) if !title.eq_ignore_ascii_case(&lang) => format!("{lang} · {title}"),
+                (Some(lang), _) => lang,
+                (None, Some(title)) => title,
+                (None, None) => format!("Track {id}"),
+            };
             let label = match channels {
                 Some(c) => format!("{name} · {c}"),
                 None => name,
@@ -388,4 +396,60 @@ impl Player {
     pub fn seek_to(&self, seconds: f64) {
         let _ = self.mpv.command("seek", &[&seconds.to_string(), "absolute"]);
     }
+}
+
+/// The name of a language from the three-letter code a file gives it.
+fn language(code: &str) -> Option<&'static str> {
+    Some(match code.to_ascii_lowercase().as_str() {
+        "eng" | "en" => "English",
+        "ara" | "ar" => "Arabic",
+        "fre" | "fra" | "fr" => "French",
+        "spa" | "es" => "Spanish",
+        "ger" | "deu" | "de" => "German",
+        "ita" | "it" => "Italian",
+        "por" | "pt" => "Portuguese",
+        "rus" | "ru" => "Russian",
+        "jpn" | "ja" => "Japanese",
+        "kor" | "ko" => "Korean",
+        "chi" | "zho" | "zh" => "Chinese",
+        "tur" | "tr" => "Turkish",
+        "may" | "msa" | "ms" => "Malay",
+        "ind" | "id" => "Indonesian",
+        "hin" | "hi" => "Hindi",
+        "dut" | "nld" | "nl" => "Dutch",
+        "pol" | "pl" => "Polish",
+        "swe" | "sv" => "Swedish",
+        "nor" | "nob" | "no" => "Norwegian",
+        "dan" | "da" => "Danish",
+        "fin" | "fi" => "Finnish",
+        "gre" | "ell" | "el" => "Greek",
+        "heb" | "he" => "Hebrew",
+        "hun" | "hu" => "Hungarian",
+        "cze" | "ces" | "cs" => "Czech",
+        "rum" | "ron" | "ro" => "Romanian",
+        "tha" | "th" => "Thai",
+        "vie" | "vi" => "Vietnamese",
+        "ukr" | "uk" => "Ukrainian",
+        "per" | "fas" | "fa" => "Persian",
+        "ben" | "bn" => "Bengali",
+        "tam" | "ta" => "Tamil",
+        "tel" | "te" => "Telugu",
+        "kan" | "kn" => "Kannada",
+        "mal" | "ml" => "Malayalam",
+        "urd" | "ur" => "Urdu",
+        "fil" | "tgl" => "Filipino",
+        "cat" | "ca" => "Catalan",
+        "baq" | "eus" => "Basque",
+        "glg" | "gl" => "Galician",
+        "hrv" | "hr" => "Croatian",
+        "srp" | "sr" => "Serbian",
+        "bul" | "bg" => "Bulgarian",
+        "slo" | "slk" | "sk" => "Slovak",
+        "slv" | "sl" => "Slovenian",
+        "est" | "et" => "Estonian",
+        "lav" | "lv" => "Latvian",
+        "lit" | "lt" => "Lithuanian",
+        "ice" | "isl" | "is" => "Icelandic",
+        _ => return None,
+    })
 }

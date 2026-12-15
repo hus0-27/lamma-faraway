@@ -383,7 +383,7 @@ impl App {
                     (true, _) => ("Join the film", "it is already playing".to_string(), color::AMBER),
                     (false, false) if self.file.is_none() => ("I'm ready", "choose a film first".to_string(), color::LINE),
                     (false, false) if !enough => ("I'm ready", "once the beginning arrives".to_string(), color::LINE),
-                    (false, false) if others.is_empty() => ("I'm ready", "the film starts once a friend joins".to_string(), color::WHITE_16),
+                    (false, false) if others.is_empty() => ("I'm ready", "starts when a friend joins".to_string(), color::WHITE_16),
                     (false, false) => ("I'm ready", "tap when you are set".to_string(), color::WHITE_16),
                     (false, true) if others.is_empty() => ("Ready", "waiting for a friend to join".to_string(), color::TEAL),
                     (false, true) if not_ready.is_empty() => ("Ready", "starting together".to_string(), color::TEAL),
@@ -417,13 +417,18 @@ impl App {
                             ui.spacing_mut().item_spacing.x = 14.0;
                             // You.
                             let status = if self.ready { ("Ready".to_string(), color::TEAL) } else if !can_ready { ("No film yet".to_string(), color::TEXT_3) } else { ("Tap when set".to_string(), color::TEXT_2) };
-                            if seat(ui, &mut avatars, &me, &self.name, status, self.ready, None, can_ready && !in_progress, self.screen_since, self.motion.reduced, self.room_host.as_ref() == Some(&self.me)).clicked() {
+                            let arriving = self.arriving();
+                            let mine = seat(ui, &mut avatars, &me, &self.name, status, self.ready, None, can_ready && !in_progress, self.screen_since, self.motion.reduced, self.room_host.as_ref() == Some(&self.me), !arriving);
+                            self.seat_spots.insert(self.me.clone(), Rect::from_center_size(mine.rect.center() - vec2(0.0, 30.0), Vec2::splat(80.0)));
+                            if mine.clicked() {
                                 act = Some(Act::ToggleReady);
                             }
                             for (id, identity) in &others {
                                 let m = &self.members[id];
                                 let (words, tint) = if m.watching { ("Watching".to_string(), color::TEAL) } else if m.ready && m.file.is_some() { ("Ready".to_string(), color::TEAL) } else { self.copy_check(m.file.as_ref()) };
-                                seat(ui, &mut avatars, identity, &m.name, (words, tint), m.ready || m.watching, m.rtt, false, m.joined, self.motion.reduced, self.room_host.as_ref() == Some(id)).on_hover_text(format!("{}: {}", m.name, self.copy_check(m.file.as_ref()).0));
+                                let theirs = seat(ui, &mut avatars, identity, &m.name, (words, tint), m.ready || m.watching, m.rtt, false, m.joined, self.motion.reduced, self.room_host.as_ref() == Some(id), !arriving);
+                                self.seat_spots.insert(id.clone(), Rect::from_center_size(theirs.rect.center() - vec2(0.0, 30.0), Vec2::splat(80.0)));
+                                theirs.on_hover_text(format!("{}: {}", m.name, self.copy_check(m.file.as_ref()).0));
                             }
                             // An empty seat copies the invite.
                             let (rect, response) = ui.allocate_exact_size(vec2(160.0, 190.0), Sense::click());
@@ -737,8 +742,10 @@ fn ready_button(ui: &mut Ui, response: &egui::Response, look: ReadyLook) {
         painter.line(line, Stroke::new(3.0_f32, tick));
     }
     painter.text(c + vec2(0.0, 6.0), egui::Align2::CENTER_CENTER, look.title, theme::semibold(text::TITLE * spring.min(1.04)), color::WOOL.gamma_multiply(a));
-    let sub = painter.layout(look.sub, theme::body(text::SMALL), color::TEXT_2.gamma_multiply(a), 132.0);
-    painter.galley(pos2(c.x - sub.size().x / 2.0, c.y + 24.0), sub, color::TEXT_2);
+    let mut job = egui::text::LayoutJob::simple(look.sub, theme::body(13.0), color::TEXT_2.gamma_multiply(a), 118.0);
+    job.halign = egui::Align::Center;
+    let sub = painter.layout_job(job);
+    painter.galley(pos2(c.x, c.y + 25.0), sub, color::TEXT_2);
 
     // The burst: a ripple and a ring of sparkles when you become ready.
     if look.mine && since < 0.9 && !look.reduced {
@@ -764,7 +771,7 @@ fn ready_button(ui: &mut Ui, response: &egui::Response, look: ReadyLook) {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn seat(ui: &mut Ui, avatars: &mut crate::ld::avatar::AvatarKit, identity: &crate::Identity, name: &str, status: (String, Color32), ready: bool, ping: Option<f32>, clickable: bool, arrived: Instant, reduced: bool, host: bool) -> egui::Response {
+fn seat(ui: &mut Ui, avatars: &mut crate::ld::avatar::AvatarKit, identity: &crate::Identity, name: &str, status: (String, Color32), ready: bool, ping: Option<f32>, clickable: bool, arrived: Instant, reduced: bool, host: bool, face_shown: bool) -> egui::Response {
     let (slot, response) = ui.allocate_exact_size(vec2(160.0, 190.0), if clickable { Sense::click() } else { Sense::hover() });
     // A new arrival slides up into their seat, and their character pops in after.
     let age = arrived.elapsed().as_secs_f32();
@@ -786,6 +793,10 @@ fn seat(ui: &mut Ui, avatars: &mut crate::ld::avatar::AvatarKit, identity: &crat
     painter.rect_stroke(rect, radius::PANEL, Stroke::new(1.0_f32, edge), StrokeKind::Inside);
     let centre = rect.center() - vec2(0.0, 30.0 + 3.0 * hover);
     let face = Rect::from_center_size(centre, Vec2::splat(80.0 * (0.4 + 0.6 * pop)));
+    if !face_shown {
+        // Still walking here from the middle of the screen.
+        return response;
+    }
     avatars.paint_identity(painter, face, identity);
     if host {
         // Whoever started the room wears the crown.

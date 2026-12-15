@@ -9,6 +9,9 @@ use crate::ui_common::{self as common, Look};
 use crate::{App, Page, settings};
 use eframe::egui::{self, Align, Color32, Layout, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
 
+/// How solid the sheets under Settings' words are: the doodles barely show through them.
+const SHEET: f32 = 0.82;
+
 /// How much of the night colour covers the blurred film under Settings.
 const FILM_DIM: f32 = 0.84;
 
@@ -56,6 +59,9 @@ impl App {
         }
         let ground = egui::Frame::new();
         egui::SidePanel::left("settings-nav").frame(ground.inner_margin(egui::Margin { left: 48, right: 12, top: 40, bottom: 28 })).exact_width(300.0).resizable(false).show_separator_line(false).show(ctx, |ui| {
+            // A calm sheet under the words, so the doodles stay around them and not behind them.
+            let sheet = ui.painter().add(egui::Shape::Noop);
+            let top = ui.cursor().top();
             common::label(ui, "Settings", theme::semibold(text::HEADLINE), color::WOOL);
             ui.add_space(18.0);
             for (i, (name, _, dot)) in SECTIONS.iter().enumerate() {
@@ -75,6 +81,8 @@ impl App {
                     self.settings_section = i;
                 }
             }
+            let read = Rect::from_min_max(pos2(ui.max_rect().left() - 20.0, top - 18.0), pos2(ui.max_rect().right() + 4.0, ui.cursor().top() + 12.0));
+            ui.painter().set(sheet, egui::epaint::RectShape::new(read, radius::PANEL, color::NIGHT.gamma_multiply(SHEET), Stroke::new(1.0_f32, color::LINE.gamma_multiply(0.7)), StrokeKind::Inside));
             ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
                 common::label(ui, concat!("Lamma ", env!("CARGO_PKG_VERSION"), ", private build"), theme::body(text::SMALL), color::TEXT_3);
             });
@@ -83,6 +91,8 @@ impl App {
         egui::CentralPanel::default().frame(ground.inner_margin(egui::Margin { left: 28, right: 48, top: 36, bottom: 28 })).show(ctx, |ui| {
             ui.multiply_opacity(fade);
             egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                let sheet = ui.painter().add(egui::Shape::Noop);
+                let top = ui.cursor().top();
                 let (name, about, _) = SECTIONS[self.settings_section];
                 ui.horizontal(|ui| {
                     ui.vertical(|ui| {
@@ -113,6 +123,8 @@ impl App {
                     let note = if self.in_room() { "These apply to everyone in the room. The newest change wins." } else { "These are used for rooms you start. In a room, they apply to everyone." };
                     common::label(ui, note, theme::body(text::SMALL), color::TEXT_3);
                 }
+                let read = Rect::from_min_max(pos2(ui.max_rect().left() - 18.0, top - 16.0), pos2(ui.max_rect().right() + 18.0, ui.cursor().top() + 16.0));
+                ui.painter().set(sheet, egui::epaint::RectShape::new(read, radius::PANEL, color::NIGHT.gamma_multiply(SHEET), Stroke::new(1.0_f32, color::LINE.gamma_multiply(0.7)), StrokeKind::Inside));
             });
         });
     }
@@ -280,7 +292,30 @@ impl App {
         let painter = ctx.layer_painter(egui::LayerId::background());
         painter.rect_filled(ctx.screen_rect(), 0.0, color::NIGHT);
         let fade = self.fade_in();
-        self.art.doodles(&painter, ctx.screen_rect(), fade);
+        // The doodles wear your colour and its two neighbours in the row of colours, and glide
+        // to the new three when you pick another.
+        let all = crate::ld::identity::Badge::ALL;
+        let at = all.iter().position(|b| *b == self.my_identity().badge).unwrap_or(0);
+        let rgb = |b: crate::ld::identity::Badge| {
+            let c = b.color();
+            [f32::from(c.r()), f32::from(c.g()), f32::from(c.b())]
+        };
+        let want = [rgb(all[(at + all.len() - 1) % all.len()]), rgb(all[at]), rgb(all[(at + 1) % all.len()])];
+        let step = if self.motion.reduced { 1.0 } else { 1.0 - (-ctx.input(|i| i.stable_dt).min(0.1) * 5.0).exp() };
+        let mut now = self.doodle_tint.unwrap_or(want);
+        let mut moving = false;
+        for (have, to) in now.iter_mut().zip(want) {
+            for (h, t) in have.iter_mut().zip(to) {
+                moving |= (*h - t).abs() > 0.5;
+                *h += (t - *h) * step;
+            }
+        }
+        self.doodle_tint = Some(now);
+        let drift = if self.motion.reduced { 0.0 } else { self.art_clock() * 0.012 };
+        self.art.doodles_in_colour(&painter, ctx.screen_rect(), fade, now, drift);
+        if moving || !self.motion.reduced {
+            ctx.request_repaint_after(std::time::Duration::from_millis(if moving { 16 } else { 50 }));
+        }
         egui::CentralPanel::default().frame(egui::Frame::new()).show(ctx, |ui| {
             ui.multiply_opacity(fade);
             common::page(ui, 1280.0, |ui| self.identity(ui));

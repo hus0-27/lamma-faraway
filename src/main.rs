@@ -250,8 +250,16 @@ struct App {
     connect_since: Option<Instant>,
     connect_shown: f32,
     connect_exit: Option<Instant>,
+    /// When the room answered; whether it is a room of our own; when each friend was first shown.
+    connect_joined: Option<Instant>,
+    connect_created: bool,
+    arrive_seen: std::collections::HashMap<String, Instant>,
+    /// Where each person's face sits in the lobby, so arrivals can walk there.
+    seat_spots: std::collections::HashMap<String, egui::Rect>,
     /// The try to open or find a room was cancelled: its late answer is not for us.
     ignore_join: bool,
+    /// The three colours the identity page's doodles are showing now, gliding to the chosen ones.
+    doodle_tint: Option<[[f32; 3]; 3]>,
     /// Held while this window uses the profile's lasting network key.
     _key_lock: Option<std::fs::File>,
     /// While set, we are paused by "Sync now" and resume at this moment.
@@ -496,7 +504,12 @@ impl App {
             connect_since: None,
             connect_shown: 0.0,
             connect_exit: None,
+            connect_joined: None,
+            connect_created: false,
+            arrive_seen: Default::default(),
+            seat_spots: Default::default(),
             ignore_join: false,
+            doodle_tint: None,
             _key_lock: key_lock,
             hold_until: None,
             toasts: ld::toast::Toasts::new(),
@@ -707,8 +720,21 @@ impl App {
                 }
                 self.net.share.offer(None);
                 self.file = Some(LocalFile { path: download.path.to_string_lossy().into_owned(), name: download.name.clone(), size: info.size, fingerprint: info.fingerprint.clone() });
+                // A fetched episode is an episode like any other: its show, its place in the
+                // season, its intro. Keep the room's details if they are for this very episode.
+                self.episode = shows::parse(&download.path).or_else(|| shows::parse(std::path::Path::new(&download.name)));
+                let numbers = self.episode.as_ref().map(|e| (e.season, e.episode));
+                if self.show.as_ref().is_some_and(|s| numbers.is_none_or(|(season, episode)| season.is_some_and(|n| n != s.season) || (season.is_some() && episode != s.episode))) {
+                    self.show = None;
+                }
+                self.next_file = None;
+                self.intro_mark = None;
+                self.intro_skipped = false;
                 if let Some(p) = &self.player {
                     p.load_fetching(download.clone(), !self.in_lobby());
+                }
+                if self.show.is_none() || self.movie.is_none() {
+                    self.look_up_movie();
                 }
                 self.ready = false;
                 self.load_saved_chat();
@@ -1014,8 +1040,10 @@ impl App {
                         m.position = position;
                         m.paused = paused;
                         if !known {
-                            let line = format!("{} joined", self.members[&from].name);
-                            self.toasts.about(identity, line);
+                            // People who were here before us did not "join": the arrival screen shows them.
+                            if self.connect_since.is_none() {
+                                self.toasts.about(identity, format!("{} joined", self.members[&from].name));
+                            }
                             self.room_people.insert(from.clone(), self.members[&from].name.clone());
                             self.remember_room();
                             // Introduce ourselves to the newcomer right away,
@@ -1746,14 +1774,20 @@ impl App {
 
     /// The open show's key in the shows store.
     fn show_key(&self) -> Option<String> {
-        let ep = self.episode.as_ref()?;
-        Some(shows::key_for(self.show.as_ref().map(|s| s.id), &ep.show))
+        match (&self.episode, &self.show) {
+            (_, Some(show)) => Some(shows::key_for(Some(show.id), "")),
+            (Some(ep), None) => Some(shows::key_for(None, &ep.show)),
+            (None, None) => None,
+        }
     }
 
     /// (season, episode) of what is open: TMDB's numbering once known, else the file name's.
     fn episode_numbers(&self) -> Option<(u32, u32)> {
-        let ep = self.episode.as_ref()?;
-        Some(self.show.as_ref().map_or((ep.season_or_one(), ep.episode), |s| (s.season, s.episode)))
+        match (&self.show, &self.episode) {
+            (Some(show), _) => Some((show.season, show.episode)),
+            (None, Some(ep)) => Some((ep.season_or_one(), ep.episode)),
+            (None, None) => None,
+        }
     }
 
     /// "Season 1 · Episode 3 · Name", for an episode.
@@ -1785,13 +1819,16 @@ impl App {
 
     /// TMDB's details for the open episode: shown like a film's, and kept for the library.
     fn set_show(&mut self, card: tmdb::ShowCard) {
-        let Some(ep) = &self.episode else { return };
-        // Details for another episode (a friend one ahead, a slow answer) are not ours.
-        if ep.season.is_some_and(|season| (season, ep.episode) != (card.season, card.episode)) {
-            return;
-        }
         let key = shows::key_for(Some(card.id), "");
-        self.shows.adopt(&shows::key_for(None, &ep.show), &key);
+        match &self.episode {
+            // Details for another episode (a friend one ahead, a slow answer) are not ours.
+            Some(ep) if ep.season.is_some_and(|season| (season, ep.episode) != (card.season, card.episode)) => return,
+            Some(ep) => self.shows.adopt(&shows::key_for(None, &ep.show), &key),
+            // A film of our own is open: an episode's details do not belong to it.
+            None if self.file.is_some() => return,
+            // No file here yet: show what the room is watching, so it can be fetched knowingly.
+            None => {}
+        }
         let show = self.shows.shows.entry(key).or_default();
         show.title = card.title.clone();
         show.year = card.year.clone();
