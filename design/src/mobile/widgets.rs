@@ -22,6 +22,8 @@ pub enum Kind {
     Secondary,
     /// Teal outline: Sync.
     Sync,
+    /// Smoke fill, red words: Leave.
+    Danger,
 }
 
 /// Full-width (or `width`) pill button with an optional leading icon.
@@ -67,6 +69,7 @@ pub fn button_sized(
     let (fill, fg, stroke) = match kind {
         Kind::Primary => (color::AMBER, color::INK, Stroke::NONE),
         Kind::Secondary => (color::SMOKE, color::WOOL, Stroke::NONE),
+        Kind::Danger => (color::SMOKE, color::BAD, Stroke::NONE),
         Kind::Sync => (
             crate::tokens::rgba(0x2E, 0xE6, 0xC5, 36),
             color::TEAL,
@@ -87,7 +90,7 @@ pub fn button_sized(
     }
     let font = match kind {
         Kind::Primary => theme::semibold(text::BODY),
-        Kind::Secondary => theme::medium(text::SMALL + 1.0),
+        Kind::Secondary | Kind::Danger => theme::medium(text::SMALL + 1.0),
         Kind::Sync => theme::semibold(text::SMALL + 1.0),
     };
     let galley = ui.fonts(|f| f.layout_no_wrap(label.to_owned(), font, fg));
@@ -105,6 +108,38 @@ pub fn button_sized(
         pos2(x + iw, r.center().y - galley.size().y / 2.0),
         galley,
         fg.gamma_multiply(a),
+    );
+    theme::focus_ring(p, r, radius::PILL, &resp);
+    resp
+}
+
+/// A small pill inside a field or a card (Paste, Change). `rect` is what shows; it is tapped
+/// over at least 48 pt.
+pub fn pill(ui: &Ui, rect: Rect, label: &str, icon: Option<Icon>) -> Response {
+    let hit = Rect::from_center_size(rect.center(), rect.size().max(Vec2::splat(TOUCH)));
+    let resp = ui.interact(hit, ui.id().with(("pill", label)), Sense::click());
+    resp.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, label));
+    let press =
+        ui.ctx()
+            .animate_bool_with_time(resp.id.with("p"), resp.is_pointer_button_down_on(), 0.08);
+    let r = rect.shrink(press * 1.5);
+    let p = ui.painter();
+    p.rect_filled(
+        r,
+        radius::PILL,
+        color::SMOKE.lerp_to_gamma(color::SMOKE_2, press),
+    );
+    let words = p.layout_no_wrap(label.to_owned(), theme::medium(text::SMALL), color::WOOL);
+    let iw = if icon.is_some() { 22.0 } else { 0.0 };
+    let x = r.center().x - (words.size().x + iw) / 2.0;
+    if let Some(icon) = icon {
+        let at = Rect::from_center_size(pos2(x + 7.5, r.center().y), Vec2::splat(15.0));
+        icons::paint(p, at, icon, color::WOOL);
+    }
+    p.galley(
+        pos2(x + iw, r.center().y - words.size().y / 2.0),
+        words,
+        color::WOOL,
     );
     theme::focus_ring(p, r, radius::PILL, &resp);
     resp
