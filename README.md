@@ -88,12 +88,19 @@ Film details come from TMDB. This product uses the TMDB API but is not
 endorsed or certified by TMDB. Fonts: IBM Plex, SIL Open Font License.
 Emoji: Noto Emoji 3D by Google (see `assets/emoji/NOTICE.txt`).
 
+### Always together
+
+Lamma never plays a film alone. Opening a film (from Home, the library, a drop, or the command
+line) opens a room and waits in the lobby; the film starts once a friend has joined and everyone
+is ready.
+
 ### Series and anime
 
 - A file named like `Show S01E03`, `Show 1x03` or `[Group] Show - 03` is an episode. Lamma looks the
   show up on TMDB and shows the season, episode and episode name. A Japanese animated series is
   an anime; an anime film is a film.
-- **Library** on Home has three shelves: Films, Series and Anime. A show is one card that opens
+- **Library** on Home shows films, series and anime together, newest first; press Films, Series
+  or Anime to show only that kind, and press it again to show everything. A show is one card that opens
   into its seasons and episodes, with what you watched, where you stopped, and Play for episodes
   whose files sit beside the ones you watched.
 - **Next episode** appears at the top of the film in the last moments of an episode, when the

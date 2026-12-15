@@ -332,8 +332,9 @@ impl App {
                     (true, _) => ("Join the film", "it is already playing".to_string(), color::AMBER),
                     (false, false) if self.file.is_none() => ("I'm ready", "choose a film first".to_string(), color::LINE),
                     (false, false) if !enough => ("I'm ready", "once the beginning arrives".to_string(), color::LINE),
+                    (false, false) if others.is_empty() => ("I'm ready", "the film starts once a friend joins".to_string(), color::WHITE_16),
                     (false, false) => ("I'm ready", "tap when you are set".to_string(), color::WHITE_16),
-                    (false, true) if others.is_empty() => ("Ready", "waiting for friends".to_string(), color::TEAL),
+                    (false, true) if others.is_empty() => ("Ready", "waiting for a friend to join".to_string(), color::TEAL),
                     (false, true) if not_ready.is_empty() => ("Ready", "starting together".to_string(), color::TEAL),
                     (false, true) => ("Ready", format!("waiting for {}", not_ready.join(", ")), color::TEAL),
                 };

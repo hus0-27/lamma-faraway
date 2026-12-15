@@ -220,8 +220,8 @@ struct App {
     intro_skipped: bool,
     /// The next file opens paused at its start, waiting for the room.
     open_paused: bool,
-    /// Home's library: 0 films, 1 series, 2 anime.
-    library_tab: usize,
+    /// Home's library filter: films (0), series (1) or anime (2); `None` shows everything.
+    library_tab: Option<usize>,
     /// The show open in the library, its season, and its episode files found on this computer.
     open_show: Option<(String, u32, std::collections::BTreeMap<(u32, u32), std::path::PathBuf>)>,
     /// The episode file after each finished one, looked up once for the library.
@@ -458,8 +458,7 @@ impl App {
             intro_mark: None,
             intro_skipped: false,
             open_paused: false,
-            // Open the library on the shelf last watched from.
-            library_tab: data_folder.as_deref().map(history::History::load).and_then(|h| h.movies.first().map(|m| m.episode.as_ref().map_or(0, |e| if e.anime { 2 } else { 1 }))).unwrap_or(0),
+            library_tab: None,
             open_show: None,
             next_cache: Default::default(),
             _key_lock: key_lock,
@@ -618,13 +617,17 @@ impl App {
         self.intro_skipped = false;
         let wait = std::mem::take(&mut self.open_paused);
         if let Some(p) = &self.player {
-            // Alone, a file plays at once. In a room (or on the way into one) it waits.
-            p.load(path, !(wait || self.in_lobby() || matches!(self.link, Link::Connecting)));
+            // Nothing plays alone: a file only starts by itself when it replaces the film a room is watching.
+            p.load(path, self.in_room() && !self.in_lobby() && !wait);
         }
         self.ready = false;
         self.send_presence();
         self.look_up_movie();
         self.load_saved_chat();
+        // Lamma is for watching together: opening a film opens a room, and it waits in the lobby.
+        if matches!(self.link, Link::Solo) {
+            self.create_room();
+        }
     }
 
     /// The file most friends in the room have whole, and who has it.
@@ -1578,7 +1581,6 @@ impl App {
         self.open_path(path);
         if self.file.is_some() {
             self.pending_seek = (position > 0.0).then_some(position);
-            self.create_room();
             self.toast("Opening a room at your spot. Send the invite; everyone starts there.".into());
         }
     }
@@ -2074,7 +2076,8 @@ impl App {
 
     /// True when the film (not the home screen or the lobby) fills the window.
     fn player_showing(&self) -> bool {
-        if self.in_room() { self.stage != Stage::Lobby } else { !(self.home || self.file.is_none()) }
+        // Lamma is for watching together: the film is only ever on screen inside a room.
+        self.in_room() && self.stage != Stage::Lobby
     }
 
     fn open_settings(&mut self, section: usize) {
@@ -2121,12 +2124,8 @@ impl eframe::App for App {
             if subs::is_subtitle(&path) {
                 self.share_subtitle(&path);
             } else {
-                // On the home screen, dropping a film starts a room with it.
-                let on_home = self.page == Page::Main && !self.in_room() && !self.player_showing() && matches!(self.link, Link::Solo);
+                // Dropping a film anywhere outside a room starts a room with it.
                 self.open_path(&path);
-                if on_home && self.file.is_some() {
-                    self.create_room();
-                }
             }
         }
         if let Some(p) = &self.player {
