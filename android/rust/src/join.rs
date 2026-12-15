@@ -45,7 +45,7 @@ pub fn code_in(words: &str) -> Option<String> {
 }
 
 /// A code is far longer than the box, so it shows its two ends.
-fn short(code: &str) -> String {
+pub fn short(code: &str) -> String {
     let code = code.to_ascii_uppercase();
     if code.len() <= 12 || !code.is_ascii() { code } else { format!("{}…{}", &code[..4], &code[code.len() - 4..]) }
 }

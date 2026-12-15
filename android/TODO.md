@@ -5,12 +5,14 @@ What is left for the Android app, with what Hussam has already decided about it.
 
 ## The room and watching (copy `src/ui_lobby.rs`, `src/ui_player.rs`, `src/ui_waits.rs`)
 
-- [ ] Lobby. `rust/src/room.rs` is only a stand-in until it is built.
-- [ ] "Continue from where we left" in the lobby, with the earliest place: `continue_point()`, `choose_start()`.
+- [x] Lobby (`rust/src/lobby.rs`), its settings, chat and fetching from a friend (`rust/src/room.rs`).
+- [x] "Continue from where we left" in the lobby, with the earliest place.
+- [ ] Choosing a film on the phone ("Choose a film", "Change", "Use my own", and Continue on Home all say it comes next). Android hands over an open file or a `content://` address, and reopening it by path is refused (tried). Three places in `core/` open a film by path: `media::fingerprint`, `fetch::serve` and `Player::load`. They need a small file-access layer; Hussam has to agree first.
+- [ ] Watching screen. `rust/src/watch.rs` is only a stand-in until it is built. It also needs a way back to the lobby.
 - [ ] The play button and the played part of the seek bar use `session.accent()`: your colour, gliding to the colour of whoever last pressed play, pause, seek or Sync. `widgets::play_button_in(.., colour)`.
-- [ ] While a film is being fetched, fill the timeline in each fetcher's colour from `session.fetch_fills()`, like a liquid with a bright front edge. The fetcher and the sender both see it.
-- [ ] Last places as small faces on the timeline (`last_places`).
-- [ ] A friend with connection trouble: greyed face with `icons::bad_network` (done in the stand-in), and the action notice saying they haven't left. Pressing the notice or Sync waits for them: `toasts.take_pressed()`, `wait_for_troubled()`. The notice is one long line and runs off both sides of a phone; it has to wrap or be shorter.
+- [ ] While a film is being fetched (done in the lobby), fill the timeline in each fetcher's colour from `session.fetch_fills()`, like a liquid with a bright front edge. The fetcher and the sender both see it.
+- [ ] Last places as small faces on the timeline (`last_places`; done in the lobby).
+- [ ] A friend with connection trouble: greyed face with `icons::bad_network` (done in the lobby), and the action notice saying they haven't left. Pressing the notice or Sync waits for them: `toasts.take_pressed()`, `wait_for_troubled()`. Every long notice is one line and runs off both sides of a phone, its close button too: `design/src/toast.rs` has to wrap at the width of the screen. That file is shared, so ask Hussam.
 - [ ] Check `m.fresh()` before treating a member as present: they stay for up to 20 minutes of silence.
 - [ ] Chat and reactions go through `send_or_hold()`, never straight to the network.
 - [ ] "Catch up" button; a phone call mutes only that phone.
@@ -20,7 +22,7 @@ What is left for the Android app, with what Hussam has already decided about it.
 
 - [x] Leave and the back gesture ask "Leave the party?", then `leave_room()`.
 - [ ] Swiping Lamma away from the recent apps while in a room counts as quitting: call `leave_room()` in time.
-- [ ] Going to the background or losing the connection is not leaving, and pins nothing. Android may stop the app there; it needs the playback notification to stay alive.
+- [ ] Going to the background or losing the connection is not leaving, and pins nothing. Android may stop the app there; it needs the playback notification to stay alive. After about 12 seconds away, friends now see "connection trouble".
 
 ## Notification icon
 

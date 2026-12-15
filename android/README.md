@@ -15,6 +15,10 @@ come from `../core`, colours, characters and phone controls from `../design`.
 | `rust/src/shell.rs` | between Android and the app: frames, touches, typing, the film's surface |
 | `rust/src/app.rs` | what the app keeps between frames, and which screen shows |
 | `rust/src/home.rs` | the home screen |
+| `rust/src/join.rs` | joining with a code |
+| `rust/src/lobby.rs` | the lobby |
+| `rust/src/room.rs` | what opens over a room: leaving, settings, getting the film, chat |
+| `rust/src/watch.rs` | the film; a stand-in for now |
 | `rust/src/field.rs` | a text box; Android's own box sits over it while someone types |
 | `rust/src/friends.rs` | faces of people met in rooms, kept on this phone only |
 | `app/` | the Android window (Java), the icon and the manifest |

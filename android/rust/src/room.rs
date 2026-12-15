@@ -1,90 +1,363 @@
-//! Inside a room. For now it says who is here and lets you leave; the lobby comes next.
+//! What opens over a room: leaving it, its settings, getting the film from a friend, chat.
 
-use crate::app::App;
-use egui::{Align2, Color32, Context, Rect, Ui, UiBuilder, Vec2, pos2, vec2};
-use lamma_design::avatar::Source;
+use crate::app::{App, Ask};
+use crate::home::broken;
+use egui::{Align2, Color32, Context, Rect, ScrollArea, Sense, Ui, UiBuilder, Vec2, WidgetInfo, WidgetType, pos2, vec2};
+use lamma_core::media;
+use lamma_core::session::Act;
+use lamma_design::icons::{self, Icon};
 use lamma_design::mobile::sheet::{Floor, Sheet, SheetEvent};
-use lamma_design::mobile::tokens::{BUTTON_H_2, EDGE, text};
+use lamma_design::mobile::tokens::{BUTTON_H, BUTTON_H_2, TOUCH, text};
 use lamma_design::mobile::widgets::{self, Kind};
-use lamma_design::{bidi, icons, theme, tokens::color};
+use lamma_design::{bidi, theme, tokens::color, tokens::radius};
 
-/// "Leave the party?", asked before leaving a room on purpose.
-pub struct Leaving {
-    pub open: bool,
-    sheet: Sheet,
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Over {
+    /// "Leave the party?", asked before leaving a room on purpose.
+    Leave,
+    Settings,
+    /// Before many gigabytes: how big, how much room, and whose data.
+    Fetch,
+    Chat,
 }
 
-impl Default for Leaving {
+/// Choosing one of the film's own tracks, inside the settings.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Tracks {
+    Sound,
+    Subtitles,
+}
+
+pub struct Overs {
+    pub open: Option<Over>,
+    sheets: [(Over, Sheet); 4],
+    tracks: Option<Tracks>,
+}
+
+impl Default for Overs {
     fn default() -> Self {
-        Self { open: false, sheet: Sheet::new("leave") }
+        Self { open: None, sheets: [Over::Leave, Over::Settings, Over::Fetch, Over::Chat].map(|o| (o, Sheet::new(("room", o as u8)))), tracks: None }
     }
+}
+
+/// What Android says about itself before a big download.
+#[derive(Clone, Copy)]
+pub struct Phone {
+    pub free: u64,
+    /// Mobile data, or a hotspot that counts.
+    pub metered: bool,
 }
 
 impl App {
-    pub fn room_screen(&mut self, ui: &mut Ui, page: Rect) {
-        let p = ui.painter().clone();
-        let left = page.left() + EDGE;
-        let title = widgets::heading(&p, pos2(left, page.top() + 24.0), "You're in the room", text::SCREEN, color::WOOL);
-        p.text(title.left_bottom() + vec2(0.0, 8.0), Align2::LEFT_TOP, "The lobby is the next screen to build.", theme::body(text::BODY), color::TEXT_3);
-        let mut y = title.bottom() + 56.0;
-        let people: Vec<_> = self.session.members.iter().map(|(id, m)| (self.session.identity_of(id), m.name.clone(), m.fresh())).collect();
-        if people.is_empty() {
-            p.text(pos2(left, y), Align2::LEFT_TOP, "Waiting for your friends to come in…", theme::body(text::BODY), color::TEXT_2);
+    pub fn open_over(&mut self, over: Over) {
+        self.veil_wanted = self.overs.open.is_none();
+        self.overs.open = Some(over);
+        self.overs.tracks = None;
+    }
+
+    pub fn close_over(&mut self) {
+        // The list of tracks goes back to the settings first.
+        if self.overs.open == Some(Over::Settings) && self.overs.tracks.take().is_some() {
+            return;
         }
-        for (identity, name, here) in people {
-            let face = Rect::from_min_size(pos2(left, y), Vec2::splat(46.0));
-            // Someone we stopped hearing from has not left: greyed, with the bad-network sign.
-            let tint = if here { Color32::WHITE } else { Color32::from_gray(120) };
-            self.avatars.paint(&p, face, identity.character, identity.face, Some(identity.badge), Source::Auto, tint);
-            if !here {
-                icons::bad_network(&p, face.right_bottom() - Vec2::splat(5.0), 7.0, 1.0);
+        self.typing.close(&mut self.asks);
+        self.overs.open = None;
+    }
+
+    /// `open` is what was open as the frame began.
+    pub fn over_sheets(&mut self, ctx: &Context, floor: &Floor, open: Option<Over>) {
+        if !self.session.in_room() || (self.session.player_showing() && matches!(self.overs.open, Some(Over::Fetch | Over::Settings))) {
+            if self.overs.open.take() == Some(Over::Chat) {
+                self.typing.close(&mut self.asks);
             }
-            p.text(pos2(face.right() + 14.0, face.center().y - 9.0), Align2::LEFT_CENTER, bidi::visual(&name), theme::medium(text::BODY), color::WOOL);
-            let note = if here { "Here" } else { "Connection trouble" };
-            p.text(pos2(face.right() + 14.0, face.center().y + 11.0), Align2::LEFT_CENTER, note, theme::body(13.0), if here { color::TEAL } else { color::TEXT_3 });
-            y += 62.0;
         }
-        let button = Rect::from_min_max(pos2(left, page.bottom() - 16.0 - BUTTON_H_2), pos2(page.right() - EDGE, page.bottom() - 16.0));
-        let mut row = ui.new_child(UiBuilder::new().max_rect(button));
-        if widgets::button(&mut row, "Leave", None, Kind::Danger, None, true).clicked() {
-            self.ask_to_leave();
-        }
-    }
-
-    pub fn ask_to_leave(&mut self) {
-        self.leaving.open = true;
-        self.veil_wanted = true;
-    }
-
-    pub fn leave_sheet(&mut self, ctx: &Context, floor: &Floor, open: bool) {
-        self.leaving.open &= self.session.in_room();
         let motion = self.motion;
-        let mut sheet = std::mem::replace(&mut self.leaving.sheet, Sheet::new("leave"));
-        let event = sheet.show(ctx, floor, open && self.leaving.open, &motion, |ui| self.leave_inside(ui));
-        self.leaving.sheet = sheet;
-        if event == SheetEvent::Dismissed {
-            self.leaving.open = false;
+        for i in 0..4 {
+            let over = self.overs.sheets[i].0;
+            let mut sheet = std::mem::replace(&mut self.overs.sheets[i].1, Sheet::new(0));
+            let event = sheet.show(ctx, floor, open == Some(over) && self.overs.open == Some(over), &motion, |ui| match over {
+                Over::Leave => self.leave_inside(ui),
+                Over::Settings => self.settings_inside(ui, floor),
+                Over::Fetch => self.fetch_inside(ui),
+                Over::Chat => self.chat_inside(ui, floor),
+            });
+            self.overs.sheets[i].1 = sheet;
+            if event == SheetEvent::Dismissed {
+                self.overs.tracks = None;
+                self.close_over();
+            }
         }
     }
 
     fn leave_inside(&mut self, ui: &mut Ui) {
-        let page = ui.max_rect();
-        let p = ui.painter().clone();
-        widgets::heading(&p, page.min + vec2(0.0, 35.0), "Leave the party?", text::HEADLINE, color::WOOL);
         let note = if self.session.members.is_empty() { "The room closes when you leave." } else { "Your place in the film stays here for everyone." };
-        p.text(page.min + vec2(0.0, 70.0), Align2::LEFT_TOP, note, theme::body(text::SMALL), color::TEXT_3);
-        let row = Rect::from_min_size(page.min + vec2(0.0, 112.0), vec2(page.width(), BUTTON_H_2));
+        let row = top(ui, "Leave the party?", note);
         let half = (row.width() - 12.0) / 2.0;
         let mut buttons = ui.new_child(UiBuilder::new().max_rect(row).layout(egui::Layout::left_to_right(egui::Align::Center)));
         buttons.spacing_mut().item_spacing.x = 12.0;
         if widgets::button(&mut buttons, "Stay", None, Kind::Secondary, Some(half), true).clicked() {
-            self.leaving.open = false;
+            self.overs.open = None;
         }
-        if widgets::button(&mut buttons, "Leave", None, Kind::Danger, Some(half), true).clicked() && self.leaving.open {
-            self.leaving.open = false;
+        if widgets::button(&mut buttons, "Leave", None, Kind::Danger, Some(half), true).clicked() && self.overs.open.take().is_some() {
             // Says goodbye, and keeps our place in the film for everyone.
             self.session.leave_room();
         }
-        ui.allocate_rect(Rect::from_min_max(page.min, row.max), egui::Sense::hover());
+        ui.allocate_rect(row, Sense::hover());
     }
+
+    fn fetch_inside(&mut self, ui: &mut Ui) {
+        let Some((info, from)) = self.session.fetchable() else {
+            let row = top(ui, "The film isn't there any more", "Nobody in the room can send it right now.");
+            ui.allocate_rect(Rect::from_min_size(row.min, vec2(row.width(), 1.0)), Sense::hover());
+            return;
+        };
+        let names = from.iter().map(|(_, n)| n.as_str()).collect::<Vec<_>>().join(" and ");
+        let row = top(ui, "Get the film?", &format!("From {names}, in original quality"));
+        let p = ui.painter().clone();
+        let card = Rect::from_min_size(row.min, vec2(row.width(), 72.0));
+        p.rect_filled(card, radius::L, color::SMOKE.gamma_multiply(0.7));
+        icons::paint(&p, Rect::from_center_size(pos2(card.left() + 28.0, card.center().y), Vec2::splat(22.0)), Icon::Film, color::AMBER);
+        let x = card.left() + 56.0;
+        let name = broken(&p, &info.name, &theme::medium(text::SMALL), card.right() - 16.0 - x, 1).join("");
+        p.text(pos2(x, card.center().y - 10.0), Align2::LEFT_CENTER, name, theme::medium(text::SMALL), color::WOOL);
+        let free = self.phone.map(|f| f.free);
+        // Keep a little room to breathe: a full phone misbehaves.
+        let fits = free.is_none_or(|free| free > info.size.saturating_add(300_000_000));
+        let size = match free {
+            Some(free) => format!("{} · {} free on this phone", media::size_text(info.size), media::size_text(free)),
+            None => media::size_text(info.size),
+        };
+        p.text(pos2(x, card.center().y + 11.0), Align2::LEFT_CENTER, size, theme::body(13.0), if fits { color::TEXT_3 } else { color::BAD });
+        let mut y = card.bottom() + 12.0;
+        let warning = if !fits {
+            Some(("Not enough room. Free some space first.", color::BAD))
+        } else if self.phone.is_some_and(|f| f.metered) {
+            Some(("You're on mobile data: this counts towards it.", color::WARN))
+        } else {
+            None
+        };
+        if let Some((words, tone)) = warning {
+            p.text(pos2(card.left(), y + 8.0), Align2::LEFT_CENTER, words, theme::body(13.0), tone);
+            y += 28.0;
+        }
+        let button = Rect::from_min_size(pos2(card.left(), y + 4.0), vec2(card.width(), BUTTON_H));
+        let mut row = ui.new_child(UiBuilder::new().max_rect(button));
+        if widgets::button(&mut row, "Get the film", None, Kind::Primary, None, fits && self.phone.is_some()).clicked() && self.overs.open.take().is_some() {
+            self.session.act(Act::Fetch);
+        }
+        ui.allocate_rect(button, Sense::hover());
+    }
+
+    fn settings_inside(&mut self, ui: &mut Ui, floor: &Floor) {
+        if let Some(tracks) = self.overs.tracks {
+            return self.tracks_inside(ui, tracks, floor);
+        }
+        let row = top(ui, "Room settings", "These apply to everyone in the room");
+        let (left, right) = (row.left(), row.right());
+        let mut y = row.top() - 8.0;
+        let height = (floor.screen.height() - floor.top_inset - floor.bottom_inset - 130.0).max(160.0);
+        let area = Rect::from_min_max(pos2(left, y), pos2(right, y + height));
+        let mut inner = ui.new_child(UiBuilder::new().max_rect(area));
+        let out = ScrollArea::vertical().id_salt("settings").max_height(height).show(&mut inner, |ui| {
+            let start = ui.max_rect().min;
+            y = start.y;
+            let mut row = |ui: &mut Ui, title: &str, note: Option<&str>| {
+                let rect = Rect::from_min_max(pos2(left, y), pos2(right, y + 58.0));
+                let lift = if note.is_some() { 9.0 } else { 0.0 };
+                ui.painter().text(pos2(left, rect.center().y - lift), Align2::LEFT_CENTER, title, theme::body(15.0), color::WOOL);
+                if let Some(note) = note {
+                    ui.painter().text(pos2(left, rect.center().y + 10.0), Align2::LEFT_CENTER, note, theme::body(12.5), color::TEXT_3);
+                }
+                y = rect.bottom();
+                let child = ui.new_child(UiBuilder::new().max_rect(rect).layout(egui::Layout::right_to_left(egui::Align::Center)));
+                (rect, child)
+            };
+
+            let mut at = usize::from(self.session.room.margin.clamp(1, 3)) - 1;
+            if widgets::segmented(&mut row(ui, "Drift allowed", None).1, &["1 s", "2 s", "3 s"], &mut at).changed() {
+                self.session.change_room(|r| r.margin = at as u8 + 1);
+            }
+            let counts = [3u8, 5, 0];
+            let mut at = counts.iter().position(|c| *c == self.session.room.countdown).unwrap_or(usize::MAX);
+            if widgets::segmented(&mut row(ui, "Countdown", None).1, &["3 s", "5 s", "Off"], &mut at).changed() {
+                self.session.change_room(|r| r.countdown = counts[at]);
+            }
+            // Everyone, only me, or (shown, not choosable) only someone else.
+            let me = self.session.me.clone();
+            let controller = self.session.room.controller.clone();
+            let other = controller.as_ref().filter(|c| **c != me).map(|c| self.session.members.get(c).map_or("Someone".to_string(), |m| m.name.clone()));
+            let mut options = vec!["Everyone", "Only me"];
+            options.extend(other.as_deref());
+            let mut at = if controller.is_none() { 0 } else if other.is_none() { 1 } else { 2 };
+            if widgets::segmented(&mut row(ui, "Who can control", None).1, &options, &mut at).changed() && at < 2 {
+                self.session.change_room(|r| r.controller = (at == 1).then_some(me));
+            }
+            let mut on = self.session.room.save_chat;
+            if widgets::switch(&mut row(ui, "Save this session", Some("Keep the chat with the film")).1, "Save this session", &mut on).changed() {
+                self.session.change_room(|r| r.save_chat = on);
+            }
+            let shared = self.session.subtitle.as_ref().map(|s| format!("{} (from {})", s.name, s.from));
+            let mut pick = false;
+            let (rect, _) = row(ui, "Subtitles for everyone", Some(shared.as_deref().unwrap_or("Send a subtitle file to the room")));
+            let add = Rect::from_center_size(pos2(right - 38.0, rect.center().y), vec2(76.0, 40.0));
+            if widgets::pill(ui, add, "Add", None).clicked() {
+                pick = true;
+            }
+
+            let tracks = self.session.player.as_ref().filter(|_| self.session.file.is_some()).map(|p| (p.audio_tracks(), p.sub_tracks())).unwrap_or_default();
+            if tracks.0.len() > 1 || !tracks.1.is_empty() {
+                let (rect, _) = row(ui, "", None);
+                ui.painter().hline(left..=right, rect.top() + 14.0, egui::Stroke::new(1.0_f32, color::LINE));
+                ui.painter().text(pos2(left, rect.top() + 38.0), Align2::LEFT_CENTER, "Only for you", theme::body(13.0), color::TEXT_3);
+                let mut choice = |ui: &mut Ui, title: &str, now: String, which: Tracks| {
+                    let (rect, _) = row(ui, title, None);
+                    let resp = ui.interact(rect, ui.id().with(title), Sense::click());
+                    resp.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, format!("{title}: {now}")));
+                    let words = broken(ui.painter(), &now, &theme::body(text::SMALL), 190.0, 1).join("");
+                    ui.painter().text(pos2(right - 20.0, rect.center().y), Align2::RIGHT_CENTER, words, theme::body(text::SMALL), color::TEXT_2);
+                    let c = pos2(right - 5.0, rect.center().y);
+                    ui.painter().line(vec![c + vec2(-2.5, -4.5), c + vec2(2.5, 0.0), c + vec2(-2.5, 4.5)], egui::Stroke::new(1.6_f32, color::TEXT_2));
+                    if resp.clicked() {
+                        self.overs.tracks = Some(which);
+                    }
+                };
+                if tracks.0.len() > 1 {
+                    choice(ui, "Sound", tracks.0.iter().find(|t| t.2).map_or("Default".into(), |t| t.1.clone()), Tracks::Sound);
+                }
+                if !tracks.1.is_empty() {
+                    choice(ui, "Subtitles", tracks.1.iter().find(|t| t.2).map_or("Off".into(), |t| t.1.clone()), Tracks::Subtitles);
+                }
+            }
+            if pick {
+                self.asks.push(Ask::PickSubtitle);
+            }
+            ui.allocate_rect(Rect::from_min_max(start, pos2(right, y)), Sense::hover());
+            y - start.y
+        });
+        ui.allocate_rect(Rect::from_min_size(area.min, vec2(area.width(), out.inner.min(height))), Sense::hover());
+    }
+
+    fn tracks_inside(&mut self, ui: &mut Ui, which: Tracks, floor: &Floor) {
+        let title = if which == Tracks::Sound { "Sound" } else { "Subtitles" };
+        let row = top(ui, title, "Only for you, on this phone");
+        let Some(player) = &self.session.player else { return };
+        let mut list: Vec<(Option<i64>, String, bool)> = match which {
+            Tracks::Sound => player.audio_tracks(),
+            Tracks::Subtitles => player.sub_tracks(),
+        }
+        .into_iter()
+        .map(|(id, label, on)| (Some(id), label, on))
+        .collect();
+        if which == Tracks::Subtitles {
+            let none = list.iter().all(|t| !t.2);
+            list.insert(0, (None, "Off".into(), none));
+        }
+        let height = (TOUCH * list.len() as f32).min(floor.screen.height() * 0.5);
+        let area = Rect::from_min_size(row.min - vec2(0.0, 8.0), vec2(row.width(), height));
+        let mut chosen = None;
+        let mut inner = ui.new_child(UiBuilder::new().max_rect(area));
+        ScrollArea::vertical().id_salt("tracks").max_height(height).auto_shrink(false).show(&mut inner, |ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            for (i, (id, label, on)) in list.iter().enumerate() {
+                let (rect, _) = ui.allocate_exact_size(vec2(area.width(), TOUCH), Sense::hover());
+                let resp = ui.interact(rect, ui.id().with(("track", i)), Sense::click());
+                resp.widget_info(|| WidgetInfo::selected(WidgetType::RadioButton, true, *on, label));
+                let words = broken(ui.painter(), label, &theme::body(15.0), area.width() - 40.0, 1).join("");
+                ui.painter().text(rect.left_center(), Align2::LEFT_CENTER, words, theme::body(15.0), if *on { color::WOOL } else { color::TEXT_2 });
+                if *on {
+                    icons::paint(ui.painter(), Rect::from_center_size(rect.right_center() - vec2(12.0, 0.0), Vec2::splat(18.0)), Icon::Check, color::AMBER);
+                }
+                if resp.clicked() {
+                    chosen = Some(*id);
+                }
+            }
+        });
+        if let Some(id) = chosen {
+            match (which, id) {
+                (Tracks::Sound, Some(id)) => player.select_audio(id),
+                (Tracks::Subtitles, id) => player.select_subtitle(id),
+                _ => {}
+            }
+            self.overs.tracks = None;
+        }
+        ui.allocate_rect(area, Sense::hover());
+    }
+
+    fn chat_inside(&mut self, ui: &mut Ui, floor: &Floor) {
+        let page = ui.max_rect();
+        widgets::heading(ui.painter(), page.min + vec2(0.0, 35.0), "Chat", text::HEADLINE, color::WOOL);
+        let keys = floor.keyboard.max(floor.bottom_inset);
+        let height = (floor.screen.height() - floor.top_inset - keys - 160.0).clamp(90.0, 430.0);
+        let thread = Rect::from_min_size(page.min + vec2(0.0, 74.0), vec2(page.width(), height));
+        self.chat_thread(ui, thread);
+        let row = Rect::from_min_size(thread.left_bottom() + vec2(0.0, 12.0), vec2(page.width(), BUTTON_H_2));
+        self.composer(ui, row);
+        ui.allocate_rect(row, Sense::hover());
+    }
+
+    /// What was said, oldest first; it opens at the newest.
+    pub fn chat_thread(&mut self, ui: &mut Ui, at: Rect) {
+        if self.session.messages.is_empty() {
+            ui.painter().text(at.center(), Align2::CENTER_CENTER, "Nothing said yet", theme::body(text::SMALL), color::TEXT_3);
+            return;
+        }
+        let mut inner = ui.new_child(UiBuilder::new().max_rect(at));
+        ScrollArea::vertical().id_salt("thread").auto_shrink(false).stick_to_bottom(true).show(&mut inner, |ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            let width = at.width();
+            for m in &self.session.messages {
+                let rows = broken(ui.painter(), &m.text, &theme::body(text::BODY), width - 40.0, usize::MAX);
+                let (rect, resp) = ui.allocate_exact_size(vec2(width, 24.0 + 21.0 * rows.len() as f32 + 11.0), Sense::hover());
+                resp.widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, format!("{}: {}", m.who, m.text)));
+                if !ui.is_rect_visible(rect) {
+                    continue;
+                }
+                let p = ui.painter();
+                self.avatars.paint_identity(p, Rect::from_min_size(rect.min + vec2(0.0, 3.0), Vec2::splat(29.0)), &m.identity);
+                let tone = if m.mine { color::AMBER } else { color::WOOL };
+                p.text(rect.min + vec2(40.0, 11.0), Align2::LEFT_CENTER, bidi::visual(&m.who), theme::semibold(text::SMALL), tone);
+                let time = if m.movie_time > 0.0 { lamma_core::session::clock(m.movie_time) } else { m.local_time.clone() };
+                p.text(pos2(rect.right(), rect.top() + 11.0), Align2::RIGHT_CENTER, time, theme::mono(11.0), color::TEXT_3);
+                let rtl = bidi::starts_rtl(&m.text);
+                for (i, row) in rows.iter().enumerate() {
+                    let y = rect.top() + 24.0 + 21.0 * i as f32;
+                    let (x, align) = if rtl { (rect.right(), Align2::RIGHT_TOP) } else { (rect.left() + 40.0, Align2::LEFT_TOP) };
+                    p.text(pos2(x, y), align, row, theme::body(text::BODY), if m.earlier { color::TEXT_2 } else { color::WOOL });
+                }
+            }
+        });
+    }
+
+    /// The message box and its send button.
+    pub fn composer(&mut self, ui: &mut Ui, row: Rect) {
+        let send = Rect::from_min_max(pos2(row.right() - TOUCH, row.top()), row.max);
+        let field = Rect::from_min_max(row.min, pos2(send.left() - 8.0, row.bottom()));
+        let mut draft = std::mem::take(&mut self.session.draft);
+        let mut go = self.typing.field(ui, &mut self.asks, field, "chat", &mut draft, "Message the room");
+        self.session.draft = draft;
+        let some = !self.session.draft.trim().is_empty();
+        let resp = ui.interact(send, ui.id().with("send"), Sense::click());
+        resp.widget_info(|| WidgetInfo::labeled(WidgetType::Button, some, "Send"));
+        let (fill, tone) = if some { (color::AMBER, color::INK) } else { (color::SMOKE, color::TEXT_3) };
+        ui.painter().circle_filled(send.center(), TOUCH / 2.0, fill);
+        icons::paint(ui.painter(), Rect::from_center_size(send.center(), Vec2::splat(20.0)), Icon::Send, tone);
+        go |= resp.clicked();
+        if go && some {
+            // Goes out now, or waits while nobody can hear it (the core decides).
+            self.session.send_message();
+            if resp.clicked() {
+                self.typing.start_over(&mut self.asks, "Message the room");
+            }
+        }
+    }
+}
+
+/// A sheet's title and the line under it. Returns where the rest begins.
+fn top(ui: &Ui, title: &str, note: &str) -> Rect {
+    let page = ui.max_rect();
+    let p = ui.painter();
+    widgets::heading(p, page.min + vec2(0.0, 35.0), title, text::HEADLINE, color::WOOL);
+    let note = broken(p, note, &theme::body(text::SMALL), page.width(), 1).join("");
+    p.text(page.min + vec2(0.0, 70.0), Align2::LEFT_TOP, note, theme::body(text::SMALL), Color32::from_rgb(0x9C, 0x96, 0xAB));
+    Rect::from_min_size(page.min + vec2(0.0, 112.0), vec2(page.width(), BUTTON_H_2))
 }

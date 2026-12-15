@@ -6,7 +6,9 @@
 //! * `app`: everything the phone app keeps between frames, and which screen shows.
 //! * `home`: the home screen.
 //! * `join`: the sheet a friend's code goes into.
-//! * `room`: inside a room, and the question before leaving it.
+//! * `lobby`: the room before the film.
+//! * `room`: what opens over a room: leaving, settings, getting the film, chat.
+//! * `watch`: the film (a stand-in for now).
 //! * `veil`: the blurred screen behind a sheet.
 //! * `field`: a text box. Android does the typing, so every keyboard works.
 //! * `friends`: who this person has watched with, kept on the phone.
@@ -22,7 +24,9 @@ mod field;
 mod friends;
 mod home;
 mod join;
+mod lobby;
 mod room;
+mod watch;
 #[cfg(target_os = "android")]
 mod shell;
 mod veil;

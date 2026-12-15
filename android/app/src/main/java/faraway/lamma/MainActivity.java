@@ -4,10 +4,12 @@ import android.app.Activity;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Intent;
+import android.database.Cursor;
 import android.graphics.Insets;
 import android.graphics.Typeface;
 import android.graphics.fonts.Font;
 import android.graphics.fonts.FontFamily;
+import android.net.ConnectivityManager;
 import android.net.Uri;
 import android.opengl.GLSurfaceView;
 import android.os.Build;
@@ -16,6 +18,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.ParcelFileDescriptor;
 import android.provider.DocumentsContract;
+import android.provider.OpenableColumns;
 import android.provider.Settings;
 import android.text.Editable;
 import android.text.InputType;
@@ -26,6 +29,7 @@ import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowInsets;
+import android.view.WindowManager;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.EditText;
@@ -33,6 +37,9 @@ import android.widget.FrameLayout;
 import android.window.OnBackInvokedCallback;
 import android.window.OnBackInvokedDispatcher;
 import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
 import javax.microedition.khronos.egl.EGLConfig;
 import javax.microedition.khronos.opengles.GL10;
 
@@ -41,7 +48,7 @@ import javax.microedition.khronos.opengles.GL10;
  * keyboard, safe edges and files, and does the few things only Android can.
  */
 public class MainActivity extends Activity implements GLSurfaceView.Renderer {
-    private static final int PICK_FILM = 1;
+    private static final int PICK_FILM = 1, PICK_SUBTITLE = 2;
 
     GLSurfaceView surface;
     private final Handler later = new Handler(Looper.getMainLooper());
@@ -177,6 +184,13 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
             case 5 -> pickFilm(text);
             case 6 -> paste();
             case 7 -> getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("Lamma", text));
+            case 8 -> startActivity(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text), null));
+            case 9 -> Native.phone(getFilesDir().getUsableSpace(), getSystemService(ConnectivityManager.class).isActiveNetworkMetered());
+            case 10 -> startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), PICK_SUBTITLE);
+            case 11 -> {
+                if (how != 0) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            }
             default -> Log.w("Lamma", "unknown request " + what);
         }
     }
@@ -298,7 +312,10 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
         Uri film = data == null ? null : data.getData();
-        if (request != PICK_FILM || result != RESULT_OK || film == null) return;
+        if (result != RESULT_OK || film == null) return;
+        // It may live in the cloud: never wait for it here.
+        if (request == PICK_SUBTITLE) new Thread(() -> bringSubtitle(film)).start();
+        if (request != PICK_FILM) return;
         try {
             // Keep the right to open it again, for "Continue" another evening.
             getContentResolver().takePersistableUriPermission(film, Intent.FLAG_GRANT_READ_URI_PERMISSION);
@@ -307,6 +324,26 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
         } catch (Exception e) {
             Log.e("Lamma", "could not open the film", e);
         }
+    }
+
+    /** Copies a picked subtitle file to where Rust can read it, under its own name. */
+    private void bringSubtitle(Uri from) {
+        String name = "subtitles.srt";
+        try (Cursor c = getContentResolver().query(from, new String[] {OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+            if (c != null && c.moveToFirst() && c.getString(0) != null) name = c.getString(0).replaceAll("^\\.+|[/\\\\\\x00]", "_");
+        } catch (Exception e) {
+            Log.w("Lamma", "the subtitle file has no name", e);
+        }
+        File folder = new File(getCacheDir(), "subtitles"), to = new File(folder, name);
+        folder.mkdirs();
+        try (InputStream in = getContentResolver().openInputStream(from); OutputStream out = new FileOutputStream(to)) {
+            byte[] some = new byte[65536];
+            // Rust turns away anything over 2 MB; no need to bring a whole film first.
+            for (int n, all = 0; all < 3_000_000 && (n = in.read(some)) > 0; all += n) out.write(some, 0, n);
+        } catch (Exception e) {
+            Log.e("Lamma", "could not bring the subtitles", e);
+        }
+        Native.subtitle(to.getPath());
     }
 
     private void paste() {

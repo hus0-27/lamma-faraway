@@ -62,6 +62,14 @@ impl Typing {
         }
     }
 
+    /// Empty the open box for the next message; the keyboard stays.
+    pub fn start_over(&mut self, asks: &mut Vec<Ask>, hint: &str) {
+        let Some((_, rect)) = self.open else { return };
+        self.turn += 1;
+        self.inbox.clear();
+        asks.push(Ask::Type { turn: self.turn, rect, text: String::new(), hint: hint.to_string(), writing: Writing::Message });
+    }
+
     /// A message box in `rect`, kept in `text`. True when the send key is pressed.
     pub fn field(&mut self, ui: &mut Ui, asks: &mut Vec<Ask>, rect: Rect, name: &str, text: &mut String, hint: &str) -> bool {
         ui.painter().rect_filled(rect, rect.height() / 2.0, color::SMOKE);
@@ -73,6 +81,9 @@ impl Typing {
             let galley = clip.layout_no_wrap(bidi::visual(words).into_owned(), theme::body(16.0), tone);
             let x = if bidi::starts_rtl(words) { inner.right() - galley.size().x } else { inner.left() };
             clip.galley(pos2(x, rect.center().y - galley.size().y / 2.0), galley, tone);
+        }
+        if sent && open {
+            self.start_over(asks, hint);
         }
         sent
     }
@@ -95,7 +106,8 @@ impl Typing {
             for typed in self.inbox.drain(..) {
                 *text = typed.text;
                 sent |= typed.sent;
-                left |= typed.done;
+                // In a chat the keyboard stays for the next message.
+                left |= typed.done && !(typed.sent && writing == Writing::Message);
             }
             if left {
                 self.close(asks);

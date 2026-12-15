@@ -5,11 +5,12 @@
 
 use crate::app::{App, Ask, News};
 use crate::field::Typed;
+use crate::room::Phone;
 use egui::{Context, Event, Modifiers, PointerButton, Pos2, RawInput, Rect, TouchDeviceId, TouchId, TouchPhase, ViewportId, pos2, vec2};
 use glow::HasContext as _;
 use crate::veil;
 use jni::objects::{GlobalRef, JClass, JObject, JString, JValue};
-use jni::sys::{jboolean, jfloat, jint};
+use jni::sys::{jboolean, jfloat, jint, jlong};
 use jni::{JNIEnv, JavaVM};
 use lamma_core::player::Player;
 use lamma_design::mobile::insets::Insets;
@@ -64,8 +65,10 @@ struct Input {
     pasted: Option<String>,
     invite: Option<String>,
     film: Option<i32>,
+    phone: Option<Phone>,
+    subtitle: Option<String>,
 }
-static INPUT: Mutex<Input> = Mutex::new(Input { size: [1, 1], density: 1.0, edges: [0.0; 5], reduced_motion: false, events: Vec::new(), typed: Vec::new(), back: false, pasted: None, invite: None, film: None });
+static INPUT: Mutex<Input> = Mutex::new(Input { size: [1, 1], density: 1.0, edges: [0.0; 5], reduced_motion: false, events: Vec::new(), typed: Vec::new(), back: false, pasted: None, invite: None, film: None, phone: None, subtitle: None });
 
 /// Change what the next frame will see, and have it drawn.
 fn input(change: impl FnOnce(&mut Input)) {
@@ -129,6 +132,16 @@ fn ask(env: &mut JNIEnv, density: f32, ask: Ask) {
         Ask::Copy(text) => {
             words = text;
             7
+        }
+        Ask::Share(text) => {
+            words = text;
+            8
+        }
+        Ask::Phone => 9,
+        Ask::PickSubtitle => 10,
+        Ask::Awake(on) => {
+            how = on.into();
+            11
         }
     };
     let px = |v: f32| JValue::Int((v * density).round() as i32);
@@ -302,6 +315,19 @@ pub extern "system" fn Java_faraway_lamma_Native_film(_: JNIEnv, _: JClass, file
     input(|i| i.film = Some(file));
 }
 
+/// The answer to `Ask::Phone`.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_faraway_lamma_Native_phone(_: JNIEnv, _: JClass, free: jlong, metered: jboolean) {
+    input(|i| i.phone = Some(Phone { free: free.max(0) as u64, metered: metered != 0 }));
+}
+
+/// A subtitle file was picked and copied here.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_faraway_lamma_Native_subtitle(mut env: JNIEnv, _: JClass, path: JString) {
+    let path: String = env.get_string(&path).map(Into::into).unwrap_or_default();
+    input(|i| i.subtitle = Some(path));
+}
+
 /// What is on the screen right now, small and blurred, to lie behind a sheet. Without it (an
 /// odd phone) the sheet just darkens the screen.
 fn behind(gl: &glow::Context, ctx: &Context, size: [u32; 2], density: f32) -> Option<egui::TextureHandle> {
@@ -365,6 +391,8 @@ pub extern "system" fn Java_faraway_lamma_Native_draw(mut env: JNIEnv, _: JClass
             pasted: i.pasted.take(),
             invite: i.invite.take(),
             film: i.film.take(),
+            phone: i.phone.take(),
+            subtitle: i.subtitle.take(),
         };
         (i.size, density, raw, news)
     };

@@ -4,7 +4,7 @@ use crate::field::{Typed, Typing, Writing};
 use crate::friends::Friends;
 use crate::home::{self, Home};
 use crate::join::Join;
-use crate::room::Leaving;
+use crate::room::{Over, Overs, Phone};
 use egui::{CentralPanel, Context, Frame as Ground, Rect, TextureHandle, Ui, pos2, vec2};
 use lamma_core::player::Player;
 use lamma_core::session::{Link, Session};
@@ -33,6 +33,13 @@ pub enum Ask {
     PickFilm { folder: String },
     Paste,
     Copy(String),
+    /// Android's share sheet, with these words.
+    Share(String),
+    /// How much room there is, and whether the connection counts data.
+    Phone,
+    PickSubtitle,
+    /// Keep the screen on, or let it sleep again.
+    Awake(bool),
 }
 
 /// What Android brought since the last frame.
@@ -47,6 +54,9 @@ pub struct News {
     pub pasted: Option<String>,
     /// An invite link that was tapped somewhere on the phone.
     pub invite: Option<String>,
+    pub phone: Option<Phone>,
+    /// A subtitle file that was picked, copied to where we can read it.
+    pub subtitle: Option<String>,
     /// The open file of a film that was just picked.
     pub film: Option<i32>,
 }
@@ -64,7 +74,15 @@ pub struct App {
     pub posters: HashMap<String, Option<TextureHandle>>,
     pub typing: Typing,
     pub join: Join,
-    pub leaving: Leaving,
+    /// What is open over the room.
+    pub overs: Overs,
+    /// What Android last said about its storage and connection.
+    pub phone: Option<Phone>,
+    /// The landscape behind a lobby without a picture of its own.
+    pub ridge: Option<TextureHandle>,
+    /// Where notices sit on this screen, when not above the bottom bar.
+    pub toasts_above: Option<f32>,
+    awake: bool,
     /// The screen behind a sheet, blurred. A sheet about to open wants a new one, and waits
     /// for the frame without it to be drawn first.
     pub veil: Option<TextureHandle>,
@@ -104,7 +122,11 @@ impl App {
             posters: HashMap::new(),
             typing: Typing::default(),
             join: Join::default(),
-            leaving: Leaving::default(),
+            overs: Overs::default(),
+            phone: None,
+            ridge: None,
+            toasts_above: None,
+            awake: false,
             veil: None,
             veil_wanted: false,
             asks: Vec::new(),
@@ -122,6 +144,7 @@ impl App {
         self.home = Home::default();
         self.posters.clear();
         self.veil = None;
+        self.ridge = None;
         self.session.poster = None;
         self.session.backdrop = None;
         self.session.player = player.ok();
@@ -130,6 +153,10 @@ impl App {
     pub fn frame(&mut self, ctx: &Context, news: News) {
         self.motion = Motion { reduced: news.reduced_motion }.with_override(self.session.prefs.reduce_motion);
         self.session.reduced_motion = self.motion.reduced;
+        self.session.chat_open = self.overs.open == Some(Over::Chat);
+        if self.session.chat_open {
+            self.session.unread = 0;
+        }
         self.session.tick(ctx);
         // The core only looks at connections while in a room, so a notice about someone we lost
         // touch with would stay up after leaving. Looking once more takes it down.
@@ -146,7 +173,7 @@ impl App {
         self.keyboard_was_up = keyboard_up;
         self.typing.take_in(news.typed);
         // A sheet opened during this frame shows in the next one, over a picture of this one.
-        let (join, leave) = (self.join.open, self.leaving.open);
+        let (join, over) = (self.join.open, self.overs.open);
         if news.back {
             self.back();
         }
@@ -156,6 +183,18 @@ impl App {
         if let Some(words) = news.pasted {
             self.join.pasted(&words);
         }
+        if let Some(phone) = news.phone {
+            self.phone = Some(phone);
+        }
+        if let Some(path) = news.subtitle {
+            // Android's picker shows every kind of file.
+            if lamma_core::subs::is_subtitle(&path) {
+                self.session.share_subtitle(&path);
+            } else {
+                self.session.toasts.info("That isn't a subtitle file");
+            }
+        }
+        self.toasts_above = None;
         #[cfg(feature = "check")]
         self.check.take_in(&mut self.session, news.film);
 
@@ -164,7 +203,7 @@ impl App {
         CentralPanel::default().frame(Ground::NONE.fill(color::NIGHT)).show(ctx, |ui| {
             let safe = insets.shrink(screen);
             if self.session.in_room() {
-                return self.room_screen(ui, safe);
+                return if self.session.player_showing() { self.watch_screen(ui, screen, safe) } else { self.lobby_screen(ui, screen, safe) };
             }
             let page = Rect::from_min_max(safe.min, pos2(screen.right() - insets.right, screen.bottom() - insets.bottom - NAVBAR_H));
             match self.tab {
@@ -180,9 +219,9 @@ impl App {
         });
         let floor = Floor { screen, top_inset: insets.top, bottom_inset: insets.bottom, keyboard: news.keyboard, behind: self.veil.as_ref().map(|v| v.id()) };
         self.join_sheet(ctx, &floor, join);
-        self.leave_sheet(ctx, &floor, leave);
+        self.over_sheets(ctx, &floor, over);
         // Clear of the bottom bar, or of a sheet.
-        let toasts = if join || leave { insets.top + 84.0 } else { screen.bottom() - insets.bottom - NAVBAR_H - 12.0 };
+        let toasts = if join || over.is_some() { insets.top + 84.0 } else { self.toasts_above.unwrap_or(screen.bottom() - insets.bottom - NAVBAR_H - 12.0) };
         let toasts = pos2(screen.center().x, toasts);
         self.session.toasts.show(ctx, toasts, Backdrop::None, &self.motion, &mut self.avatars);
 
@@ -190,6 +229,13 @@ impl App {
         if holds != self.holds_back {
             self.holds_back = holds;
             self.asks.push(Ask::Back(holds));
+        }
+        // The screen stays on while the film plays or is on its way.
+        let playing = self.session.player_showing() && self.session.player.as_ref().is_some_and(|p| !p.get_bool("pause"));
+        let awake = playing || self.session.fetch.as_ref().is_some_and(|f| !f.finished && self.session.in_room());
+        if awake != self.awake {
+            self.awake = awake;
+            self.asks.push(Ask::Awake(awake));
         }
         // Friends' status keeps moving in a room; at rest the phone draws nothing at all.
         if self.in_or_entering() {
@@ -206,10 +252,10 @@ impl App {
     fn back(&mut self) {
         if self.typing.is_open() {
             self.typing.close(&mut self.asks);
-        } else if self.leaving.open {
-            self.leaving.open = false;
+        } else if self.overs.open.is_some() {
+            self.close_over();
         } else if self.session.in_room() {
-            self.ask_to_leave();
+            self.open_over(Over::Leave);
         } else if self.in_or_entering() || self.join.open {
             self.close_join();
         } else {
@@ -223,15 +269,15 @@ impl App {
             None => return,
             Some(Tapped::Me) => return self.tab = Tab::You,
             Some(Tapped::SeeAll) => return self.tab = Tab::History,
-            Some(Tapped::Start) => "Starting a room comes with the lobby.",
             // One room at a time: let the one being found answer first.
-            Some(Tapped::Join | Tapped::Rejoin) if self.in_or_entering() => return,
+            Some(Tapped::Join | Tapped::Rejoin | Tapped::Start) if self.in_or_entering() => return,
+            Some(Tapped::Start) => return self.session.create_room(),
             Some(Tapped::Join) => {
                 self.open_join("");
                 return;
             }
             Some(Tapped::Rejoin) => return self.session.rejoin_room(),
-            Some(Tapped::Resume) => "Resuming comes with the lobby.",
+            Some(Tapped::Resume) => "Films on this phone come next",
         };
         self.session.toasts.info(soon);
     }

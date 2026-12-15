@@ -90,14 +90,14 @@ fn names(with: &[String]) -> String {
 /// `words` broken into at most `rows` lines of `width`, the last cut with "…". Breaking
 /// happens in reading order and each line is put in seeing order after, so a long Arabic
 /// title starts on the first line and loses its end, not its beginning.
-fn broken(p: &Painter, words: &str, font: &FontId, width: f32, rows: usize) -> Vec<String> {
+pub fn broken(p: &Painter, words: &str, font: &FontId, width: f32, rows: usize) -> Vec<String> {
     let mut job = LayoutJob::simple(bidi::shape(words).into_owned(), font.clone(), Color32::WHITE, width.max(20.0));
     job.wrap = TextWrapping { max_width: width.max(20.0), max_rows: rows, break_anywhere: rows == 1, overflow_character: Some('…') };
     p.layout_job(job).rows.iter().map(|row| bidi::order_line(row.text().trim_end(), &[])).collect()
 }
 
 /// One line, cut with "…" where it would run past `width`.
-fn line(p: &Painter, words: &str, font: FontId, tone: Color32, width: f32) -> Arc<Galley> {
+pub fn line(p: &Painter, words: &str, font: FontId, tone: Color32, width: f32) -> Arc<Galley> {
     let words = broken(p, words, &font, width, 1).join("");
     p.layout_no_wrap(words, font, tone)
 }
@@ -189,8 +189,9 @@ impl App {
         widgets::heading(&p, card.min + vec2(17.0, 17.0), "Watch together,\nwherever they are.", 20.0, color::WOOL);
         let buttons = Rect::from_min_max(pos2(card.left() + 17.0, card.top() + 81.0), pos2(card.right() - 17.0, card.bottom()));
         let mut column = ui.new_child(UiBuilder::new().max_rect(buttons));
+        let starting = self.session.creating && matches!(self.session.link, Link::Connecting);
         column.spacing_mut().item_spacing.y = 8.0;
-        if widgets::button_sized(&mut column, "Start a room", Some(Icon::Plus), Kind::Primary, None, BUTTON_H_HOME, true).clicked() {
+        if widgets::button_sized(&mut column, if starting { "Starting…" } else { "Start a room" }, Some(Icon::Plus).filter(|_| !starting), Kind::Primary, None, BUTTON_H_HOME, true).clicked() {
             *tapped = Some(Tapped::Start);
         }
         if widgets::button_sized(&mut column, "Join with a code", None, Kind::Secondary, None, BUTTON_H_2, true).clicked() {
@@ -214,7 +215,7 @@ impl App {
             } else {
                 widgets::faces(&p, &mut self.avatars, pos2(row.left() + 15.0, row.center().y - 14.0), 28.0, &faces, None).right() + 12.0
             };
-            let action = p.layout_no_wrap(if matches!(self.session.link, Link::Connecting) { "Joining…" } else { "Rejoin" }.into(), theme::semibold(text::SMALL), color::AMBER);
+            let action = p.layout_no_wrap(if matches!(self.session.link, Link::Connecting) && !self.session.creating { "Joining…" } else { "Rejoin" }.into(), theme::semibold(text::SMALL), color::AMBER);
             let room = row.right() - 15.0 - action.size().x;
             p.galley(pos2(room, row.center().y - action.size().y / 2.0), action, color::AMBER);
             let when = friends::day(last.at, chrono::Local::now());
