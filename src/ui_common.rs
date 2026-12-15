@@ -386,3 +386,28 @@ pub fn elided(painter: &egui::Painter, words: &str, font: egui::FontId, tone: Co
     job.wrap = egui::text::TextWrapping { max_width: max_width.max(20.0), max_rows: 1, break_anywhere: true, overflow_character: Some('…') };
     painter.layout_job(job)
 }
+
+/// A placeholder that breathes while what belongs there is on its way: a soft band of light
+/// crossing a quiet shape, every 1.4 seconds.
+pub fn shimmer(painter: &egui::Painter, rect: Rect, corner: impl Into<CornerRadius>, seconds: f32, reduced: bool) {
+    let corner = corner.into();
+    painter.rect_filled(rect, corner, color::WHITE_08);
+    if reduced {
+        return;
+    }
+    let t = (seconds / 1.4).fract();
+    let width = rect.width().max(120.0);
+    let x = rect.left() - width * 0.6 + t * width * 2.2;
+    let light = Color32::from_white_alpha(22);
+    let mut mesh = egui::Mesh::default();
+    for (dx, tone) in [(-width * 0.3, Color32::TRANSPARENT), (0.0, light), (width * 0.3, Color32::TRANSPARENT)] {
+        mesh.colored_vertex(Pos2::new(x + dx, rect.top()), tone);
+        mesh.colored_vertex(Pos2::new(x + dx, rect.bottom()), tone);
+    }
+    for i in [0u32, 2] {
+        mesh.add_triangle(i, i + 1, i + 2);
+        mesh.add_triangle(i + 1, i + 2, i + 3);
+    }
+    painter.with_clip_rect(rect.intersect(painter.clip_rect())).add(mesh);
+    painter.ctx().request_repaint();
+}

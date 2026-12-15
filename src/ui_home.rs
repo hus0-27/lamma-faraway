@@ -307,6 +307,7 @@ impl App {
                 Some(Some(texture)) => {
                     painter.add(egui::epaint::RectShape::filled(thumb, radius::S, Color32::WHITE).with_texture(texture.id(), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0))));
                 }
+                None if movie.poster.is_some() => common::shimmer(painter, thumb, radius::S, self.art.seconds(), self.motion.reduced),
                 _ => icons::paint(painter, Rect::from_center_size(thumb.center(), Vec2::splat(20.0)), Icon::Film, color::TEXT_3),
             }
             // How far you got, as a thin amber line under the poster.
@@ -383,6 +384,7 @@ impl App {
                     Some(Some(texture)) => {
                         painter.add(egui::epaint::RectShape::filled(thumb, radius::S, Color32::WHITE).with_texture(texture.id(), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0))));
                     }
+                    None if newest.poster.is_some() => common::shimmer(&painter, thumb, radius::S, self.art.seconds(), self.motion.reduced),
                     _ => icons::paint(&painter, Rect::from_center_size(thumb.center(), Vec2::splat(22.0)), Icon::Film, color::TEXT_3),
                 }
                 let x = rect.left() + 86.0;

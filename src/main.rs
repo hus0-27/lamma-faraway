@@ -260,6 +260,16 @@ struct App {
     ignore_join: bool,
     /// The three colours the identity page's doodles are showing now, gliding to the chosen ones.
     doodle_tint: Option<[[f32; 3]; 3]>,
+    /// Since when film details are being looked up (for the placeholders), if they are.
+    looking_up: Option<Instant>,
+    /// Where the lobby's poster sits, and where the Next episode button sat, for the film to
+    /// grow out of and shrink back into.
+    poster_spot: Option<egui::Rect>,
+    next_spot: Option<egui::Rect>,
+    /// The film growing out of a rectangle as it comes on screen.
+    film_reveal: Option<(Instant, egui::Rect)>,
+    /// The film shrinking back into the poster on the way to the lobby.
+    film_return: Option<Instant>,
     /// Held while this window uses the profile's lasting network key.
     _key_lock: Option<std::fs::File>,
     /// While set, we are paused by "Sync now" and resume at this moment.
@@ -510,6 +520,11 @@ impl App {
             seat_spots: Default::default(),
             ignore_join: false,
             doodle_tint: None,
+            looking_up: None,
+            poster_spot: None,
+            next_spot: None,
+            film_reveal: None,
+            film_return: None,
             _key_lock: key_lock,
             hold_until: None,
             toasts: ld::toast::Toasts::new(),
@@ -873,6 +888,7 @@ impl App {
         let (Some(key), Some(file)) = (self.tmdb_key.clone(), &self.file) else { return };
         let asked = media::title_from_name(&file.name);
         let (tx, ctx) = (self.fetch_tx.clone(), self.ctx.clone());
+        self.looking_up = Some(Instant::now());
         if let Some(ep) = self.episode.clone() {
             // An episode: look the show up, not a film of that name.
             self.movie = None;
@@ -928,6 +944,9 @@ impl App {
 
     fn poll_fetched(&mut self) {
         while let Ok(fetched) = self.fetch_rx.try_recv() {
+            if matches!(fetched, Fetched::Movie { .. } | Fetched::Show { .. }) {
+                self.looking_up = None;
+            }
             match fetched {
                 Fetched::Movie { found: Ok(Some(card)), .. } => {
                     if self.in_room() {
@@ -1128,7 +1147,10 @@ impl App {
                             self.set_movie(card);
                         }
                     }
-                    Body::Show(card) => self.set_show(card),
+                    Body::Show(card) => {
+                        self.looking_up = None;
+                        self.set_show(card);
+                    }
                     Body::Host { id } => {
                         // The host's own word wins; anyone else's fills a gap.
                         if (id == from || self.room_host.is_none()) && self.room_host.as_ref() != Some(&id) {
@@ -1887,6 +1909,9 @@ impl App {
             self.toast("Only the person steering this room can move to the next episode".into());
             return;
         }
+        if let Some(from) = self.next_spot.filter(|_| !self.motion.reduced) {
+            self.film_reveal = Some((Instant::now(), from));
+        }
         if self.in_room() {
             self.net.send(Cmd::Send(Body::NextEpisode { season: ep.season_or_one(), episode: ep.episode }));
             self.open_paused = true;
@@ -1910,6 +1935,10 @@ impl App {
             Some(path) => {
                 self.open_paused = true;
                 self.hold_until = None;
+                if !self.motion.reduced {
+                    let centre = self.ctx.screen_rect().center_top() + egui::vec2(0.0, 52.0);
+                    self.film_reveal = Some((Instant::now(), self.next_spot.unwrap_or(egui::Rect::from_center_size(centre, egui::vec2(260.0, 48.0)))));
+                }
                 self.open_path(&path);
                 self.toasts.about(identity, format!("{who} started episode {episode}. Press play when everyone is set."));
             }
@@ -2204,6 +2233,14 @@ impl eframe::App for App {
         // When the film comes on, the window grows to fill the screen (still a window; the
         // full-screen button goes all the way). It goes back when the film is left.
         let showing = self.player_showing();
+        if showing != self.film_window.0 && !self.motion.reduced {
+            if showing {
+                let from = self.poster_spot.unwrap_or_else(|| egui::Rect::from_center_size(ctx.screen_rect().center(), egui::vec2(260.0, 390.0)));
+                self.film_reveal = Some((Instant::now(), from));
+            } else if self.in_room() {
+                self.film_return = Some(Instant::now());
+            }
+        }
         if showing != self.film_window.0 {
             let (maximized, full) = ctx.input(|i| (i.viewport().maximized.unwrap_or(false), i.viewport().fullscreen.unwrap_or(false)));
             if showing {

@@ -131,6 +131,7 @@ impl App {
         let hover = ctx.animate_bool_with_time(response.id.with("h"), response.hovered(), 0.25);
         let float = if self.motion.reduced { 0.0 } else { (seconds * std::f32::consts::TAU / 6.0).sin() * 3.0 };
         let frame = Rect::from_center_size(slot.center() - vec2(0.0, float + 6.0 * hover), slot.size() * (1.0 + 0.02 * hover));
+        self.poster_spot = Some(frame);
         let painter = ui.painter();
         let shadow = egui::epaint::Shadow { offset: [0, (24.0 + 10.0 * hover) as i8], blur: (60.0 + 16.0 * hover) as u8, spread: 0, color: Color32::from_black_alpha(150) };
         painter.add(shadow.as_shape(frame, radius::L));
@@ -143,6 +144,10 @@ impl App {
                 // No poster: the film's initial over a warm dusk, like the canvas's placeholder.
                 crate::art::gradient(painter, frame, &[(0.0, Color32::from_rgb(0x15, 0x12, 0x36)), (0.55, Color32::from_rgb(0x6B, 0x34, 0x78)), (0.8, Color32::from_rgb(0xEC, 0x7A, 0x4C)), (1.0, Color32::from_rgb(0xFF, 0xC2, 0x66))], false);
                 icons::paint(painter, Rect::from_center_size(frame.center() - vec2(0.0, frame.height() * 0.12), Vec2::splat(44.0)), Icon::Film, color::WOOL.gamma_multiply(0.8));
+                if self.looking_up.is_some_and(|at| at.elapsed().as_secs() < 12) {
+                    // The poster is on its way: a soft light keeps passing over the place.
+                    common::shimmer(painter, frame, radius::L, seconds, self.motion.reduced);
+                }
             }
         }
         // The sweep: every 7 s, a soft diagonal band of light crosses the poster.
@@ -179,6 +184,32 @@ impl App {
             common::page(ui, 1400.0, |ui| self.lobby(ui));
         });
         self.lobby_line(ctx, fade);
+        self.film_going_back(ctx);
+    }
+
+    /// Leaving the film for the lobby: the picture shrinks back into the poster it came from.
+    fn film_going_back(&mut self, ctx: &egui::Context) {
+        let Some(since) = self.film_return else { return };
+        let t = since.elapsed().as_secs_f32() / 0.55;
+        let (Some(p), Some(to)) = (&self.player, self.poster_spot) else {
+            self.film_return = None;
+            return;
+        };
+        if t >= 1.0 {
+            self.film_return = None;
+            return;
+        }
+        ctx.request_repaint();
+        let screen = ctx.screen_rect();
+        let aspect = p.get_f64("video-params/aspect").filter(|a| *a > 0.1).map_or(16.0 / 9.0, |a| a as f32);
+        let from = Rect::from_center_size(screen.center(), if screen.width() / screen.height() > aspect { vec2(screen.height() * aspect, screen.height()) } else { vec2(screen.width(), screen.width() / aspect) });
+        let e = crate::ld::motion::ease_out_cubic(t);
+        let shown = Rect::from_min_max(from.min + (to.min - from.min) * e, from.max + (to.max - from.max) * e);
+        let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("film-back")));
+        let alpha = 1.0 - ((t - 0.6) / 0.4).clamp(0.0, 1.0);
+        painter.rect_filled(screen, 0.0, Color32::BLACK.gamma_multiply(0.85 * (1.0 - e)));
+        let uv = crate::ui_player::cover_uv(shown.size(), aspect);
+        painter.add(egui::epaint::RectShape::filled(shown, egui::CornerRadius::same((f32::from(radius::L.nw) * e) as u8), Color32::WHITE.gamma_multiply(alpha)).with_texture(p.texture_id, uv));
     }
 
     /// Along the bottom edge of the window: how far into the film the room is, with the
@@ -339,6 +370,21 @@ impl App {
                         }
                         if let Some(movie) = &self.movie {
                             common::clipped(ui, &movie.overview, theme::body(16.0), color::TEXT_2, 4).on_hover_text(&movie.overview);
+                        } else if self.looking_up.is_some_and(|at| at.elapsed().as_secs() < 12) {
+                            // The details are on their way: their shapes wait in their places.
+                            let seconds = self.art_clock();
+                            let reduced = self.motion.reduced;
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 8.0;
+                                for w in [56.0, 64.0, 82.0] {
+                                    let (chip, _) = ui.allocate_exact_size(vec2(w, 26.0), Sense::hover());
+                                    common::shimmer(ui.painter(), chip, radius::XS, seconds, reduced);
+                                }
+                            });
+                            for w in [0.92_f32, 0.84, 0.6] {
+                                let (line, _) = ui.allocate_exact_size(vec2(ui.available_width() * w, 13.0), Sense::hover());
+                                common::shimmer(ui.painter(), line, 6.5, seconds, reduced);
+                            }
                         } else if self.file.is_some() {
                             common::label(ui, "Read from the file.", theme::body(text::SMALL), color::TEXT_3);
                         }

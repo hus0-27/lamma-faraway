@@ -117,6 +117,22 @@ fn intro_pill(ui: &mut Ui, icon: Icon, words: &str, look: u8, tip: &str) -> egui
     response.on_hover_text(tip)
 }
 
+/// How long the film takes to grow onto the screen.
+const REVEAL: f32 = 0.7;
+
+/// The part of a picture of aspect `aspect` that fills a box of `size` without squashing it,
+/// as texture coordinates (the middle of the picture, cut at two sides).
+pub fn cover_uv(size: Vec2, aspect: f32) -> Rect {
+    let box_aspect = (size.x / size.y.max(1.0)).max(0.01);
+    if box_aspect < aspect {
+        let keep = box_aspect / aspect;
+        Rect::from_min_max(pos2(0.5 - keep / 2.0, 0.0), pos2(0.5 + keep / 2.0, 1.0))
+    } else {
+        let keep = aspect / box_aspect;
+        Rect::from_min_max(pos2(0.0, 0.5 - keep / 2.0), pos2(1.0, 0.5 + keep / 2.0))
+    }
+}
+
 fn presser<'a>(who: &'a WhoPressed, slot: Slot) -> Option<Presser<'a>> {
     let (press, alpha) = who.showing(slot)?;
     Some(Presser { identity: press.identity.as_ref()?, name: &press.who, alpha, age_secs: press.at.elapsed().as_secs_f32() })
@@ -189,7 +205,23 @@ impl App {
         let fit = |area: Vec2, a: f32| if area.x / area.y > a { vec2(area.y * a, area.y) } else { vec2(area.x, area.x / a) };
         let scale = aspect.map_or(rect.width() / screen.width(), |a| fit(rect.size(), a).x / fit(screen.size(), a).x);
         let frame = Rect::from_center_size(rect.center(), screen.size() * scale);
-        painter.image(p.texture_id, frame, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+        match self.film_reveal {
+            // Coming on: the film grows out of the poster (or the Next episode button), the
+            // picture filling its shape as it goes, corners easing square.
+            Some((since, from)) if since.elapsed().as_secs_f32() < REVEAL => {
+                let e = motion::ease_out_cubic(since.elapsed().as_secs_f32() / REVEAL);
+                let a = aspect.unwrap_or(16.0 / 9.0);
+                let to = Rect::from_center_size(rect.center(), fit(rect.size(), a));
+                let shown = Rect::from_min_max(from.min + (to.min - from.min) * e, from.max + (to.max - from.max) * e);
+                let corner = CornerRadius::same((f32::from(radius::L.nw) * (1.0 - e)) as u8);
+                painter.add(egui::epaint::RectShape::filled(shown, corner, Color32::WHITE).with_texture(p.texture_id, cover_uv(shown.size(), a)));
+                ctx.request_repaint();
+            }
+            _ => {
+                self.film_reveal = None;
+                painter.image(p.texture_id, frame, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+            }
+        }
         let (film, film_size) = (p.gl_texture(), p.size());
         let pos = p.get_f64("time-pos").unwrap_or(0.0);
         let dur = p.get_f64("duration").unwrap_or(0.0);
@@ -534,6 +566,7 @@ impl App {
         let left = (film.center().x - width / 2.0).max(self.pill_rect.right() + 16.0).min(film.right() - EDGE - width);
         let ease = motion::ease_out_cubic(t);
         let rect = Rect::from_min_size(pos2(left, film.top() + EDGE + 4.0 - 18.0 * (1.0 - ease)), vec2(width, 48.0));
+        self.next_spot = Some(rect);
         let response = ui.interact(rect, Id::new("next-episode-button"), Sense::click());
         response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Next episode"));
         let hover = ctx.animate_bool_with_time(response.id.with("h"), response.hovered(), 0.14);
