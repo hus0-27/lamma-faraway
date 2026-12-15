@@ -368,8 +368,8 @@ impl App {
         self.doodle_tint = Some(now);
         let drift = if self.motion.reduced { 0.0 } else { self.art_clock() * 0.012 };
         self.art.doodles_in_colour(&painter, ctx.screen_rect(), fade, now, drift);
-        // Your colours fade away down the page, onto a faint map.
-        self.art.fade_to_map(&painter, ctx.screen_rect(), fade);
+        // Your colours break up into grain going down the page.
+        self.art.fade_in_grain(&painter, ctx.screen_rect(), fade);
         if moving || !self.motion.reduced {
             ctx.request_repaint_after(std::time::Duration::from_millis(if moving { 16 } else { 50 }));
         }
