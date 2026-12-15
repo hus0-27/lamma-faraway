@@ -419,3 +419,23 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
         }
     }
 }
+
+/// A small "bad network" sign: signal bars with only the first lit and a red slash, on a
+/// dark disc. Pinned to a face when that person has connection trouble.
+pub fn bad_network(painter: &Painter, centre: Pos2, radius: f32, alpha: f32) {
+    use crate::tokens::color;
+    painter.circle_filled(centre, radius + 1.5, Color32::from_rgba_unmultiplied(14, 13, 18, 235).gamma_multiply(alpha));
+    let unit = radius / 5.0;
+    let base = centre.y + 2.6 * unit;
+    for i in 0..3 {
+        let x = centre.x - 2.6 * unit + 2.1 * unit * i as f32;
+        let h = (1.6 + 1.5 * i as f32) * unit;
+        let bar = Rect::from_min_max(Pos2::new(x, base - h), Pos2::new(x + 1.3 * unit, base));
+        let tint = if i == 0 { color::WARN } else { color::WHITE_16 };
+        painter.rect_filled(bar, 0.5 * unit, tint.gamma_multiply(alpha));
+    }
+    painter.line_segment(
+        [centre + Vec2::new(-3.0, 3.0) * unit, centre + Vec2::new(3.0, -3.0) * unit],
+        Stroke::new((1.1 * unit).max(1.2), color::BAD.gamma_multiply(alpha)),
+    );
+}

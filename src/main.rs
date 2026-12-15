@@ -49,6 +49,9 @@ fn main() -> eframe::Result {
 struct App {
     /// The room and everything that happens in it, shared with the phone app.
     session: Session,
+    /// Closing the window in a room asks first; then we leave, say goodbye and close.
+    quit_ask: Option<Instant>,
+    quit_at: Option<Instant>,
     pending_texture: Option<eframe::glow::Texture>,
     error: Option<String>,
     first_file: Option<String>,
@@ -87,6 +90,8 @@ struct App {
     /// The film shrinking back into the poster on the way to the lobby.
     film_return: Option<Instant>,
     confirm_clear: bool,
+    /// Settings → Sharing: a fetched film (or all of them, `None`) waiting for "Yes, delete".
+    confirm_fetched: Option<Option<std::path::PathBuf>>,
     history_posters: HashMap<String, Option<egui::TextureHandle>>,
     /// How many moments each film in the history has.
     moment_counts: HashMap<String, usize>,
@@ -200,6 +205,8 @@ impl App {
 
         Self {
             session,
+            quit_ask: None,
+            quit_at: None,
             pending_texture: pending,
             error,
             first_file,
@@ -224,6 +231,7 @@ impl App {
             poster_spot: None,
             film_return: None,
             confirm_clear: false,
+            confirm_fetched: None,
             history_posters: HashMap::new(),
             moment_counts: HashMap::new(),
             auto_open: std::env::var("LAMMA_AUTO_OPEN")
@@ -463,6 +471,8 @@ impl eframe::App for App {
         }
         self.session.reduced_motion = self.motion.reduced;
         self.tick(ctx);
+        // Before anything else reads the keys: Enter and Esc belong to the question.
+        self.quit_window(ctx);
         self.handle_keys(ctx);
         self.watch_drift();
 
@@ -489,6 +499,10 @@ impl eframe::App for App {
             let at = egui::pos2(ctx.screen_rect().center().x, ctx.screen_rect().bottom() - 24.0);
             self.session.toasts.show(ctx, at, ld::glass::Backdrop::None, &self.motion, &mut self.avatars);
             self.set_sub_lift(0);
+        }
+        // A friend's connection-trouble notice was pressed: wait for them (as Sync does).
+        if self.session.toasts.take_pressed().is_some() && self.stage == Stage::Watching {
+            self.act(Act::SyncNow);
         }
         ld::keymap::sheet_window(ctx, &mut self.show_keys);
         self.who.tick(ctx);

@@ -45,6 +45,15 @@ pub struct Message {
     pub overlay: bool,
 }
 
+/// How a friend's connection is doing, while their notice is up.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Trouble {
+    /// We stopped hearing from them.
+    Out,
+    /// Back, but this many seconds ahead (+) or behind (-).
+    Behind(f64),
+}
+
 pub struct Member {
     pub name: String,
     /// The character this member asked for; the room may move them (see `App::identities`).
@@ -253,6 +262,18 @@ pub struct Session {
     pub room_people: BTreeMap<String, String>,
     /// Reactions pinned to seconds of the open film.
     pub moments: Vec<settings::Moment>,
+    /// Where each person last left this film (one each), kept with the film.
+    pub last_places: Vec<settings::LastPlace>,
+    /// Where the room will start when everyone is ready, if someone chose "Continue".
+    pub start_at: Option<f64>,
+    /// Since when nobody in the room has been heard from, while there were people: we are
+    /// the one cut off. Chat and reactions wait in `outbox` until the room is back.
+    pub cut_off: Option<Instant>,
+    pub outbox: Vec<Body>,
+    /// Members with connection trouble (their notice is up), and how.
+    pub troubled: HashMap<String, Trouble>,
+    /// Paused until these members are back (someone pressed Sync for them).
+    pub waiting_for: Vec<String>,
 }
 
 impl Session {
@@ -375,6 +396,12 @@ impl Session {
             desync_since: None,
             room_people: BTreeMap::new(),
             moments: Vec::new(),
+            last_places: Vec::new(),
+            start_at: None,
+            cut_off: None,
+            outbox: Vec::new(),
+            troubled: Default::default(),
+            waiting_for: Vec::new(),
         }
     }
 
@@ -531,6 +558,59 @@ impl Session {
         Some((best.clone(), from))
     }
 
+    /// Where films fetched from friends are saved.
+    pub fn fetch_folder(&self) -> PathBuf {
+        let folder = dirs::video_dir().or_else(|| self.data_folder.clone()).unwrap_or_else(std::env::temp_dir).join("Lamma");
+        std::env::var_os("LAMMA_FETCH_FOLDER").map(PathBuf::from).unwrap_or(folder)
+    }
+
+    /// The films fetched from friends that are still on this computer: (file, bytes on disk,
+    /// still arriving), newest first. They stay until deleted in Settings.
+    pub fn fetched_films(&self) -> Vec<(PathBuf, u64, bool)> {
+        let Ok(entries) = std::fs::read_dir(self.fetch_folder()) else { return Vec::new() };
+        let mut films: Vec<(PathBuf, u64, bool, std::time::SystemTime)> = entries
+            .flatten()
+            .filter_map(|e| {
+                let path = e.path();
+                let meta = e.metadata().ok()?;
+                let name = path.file_name()?.to_string_lossy().into_owned();
+                if !meta.is_file() || name.ends_with(".lamma-part") || name.starts_with('.') {
+                    return None;
+                }
+                let partial = fetch::marker_path(&path).exists();
+                // Sparse files: count what is really on disk where we can.
+                #[cfg(unix)]
+                let bytes = { use std::os::unix::fs::MetadataExt; (meta.blocks() * 512).min(meta.len()) };
+                #[cfg(not(unix))]
+                let bytes = meta.len();
+                Some((path, bytes, partial, meta.modified().unwrap_or(std::time::UNIX_EPOCH)))
+            })
+            .collect();
+        films.sort_by(|a, b| b.3.cmp(&a.3));
+        films.into_iter().map(|(p, b, partial, _)| (p, b, partial)).collect()
+    }
+
+    /// Is this file the film open right now (it can't be deleted while it plays or is shared)?
+    pub fn is_open_file(&self, path: &std::path::Path) -> bool {
+        self.file.as_ref().is_some_and(|f| std::path::Path::new(&f.path) == path)
+    }
+
+    /// Delete fetched films (never the one open now). Returns how many were deleted.
+    pub fn delete_fetched(&mut self, paths: &[PathBuf]) -> usize {
+        let folder = self.fetch_folder();
+        let mut gone = 0;
+        for path in paths {
+            if self.is_open_file(path) || path.parent() != Some(folder.as_path()) {
+                continue;
+            }
+            if std::fs::remove_file(path).is_ok() {
+                gone += 1;
+                let _ = std::fs::remove_file(fetch::marker_path(path));
+            }
+        }
+        gone
+    }
+
     /// Start (or pick up again) fetching the room's movie from friends.
     pub fn start_fetch(&mut self) {
         let Some((info, from)) = self.fetchable() else { return };
@@ -543,8 +623,7 @@ impl Session {
                 (f.download.clone(), f.providers.clone())
             }
             None => {
-                let folder = dirs::video_dir().or_else(|| self.data_folder.clone()).unwrap_or_else(std::env::temp_dir).join("Lamma");
-                let folder = std::env::var_os("LAMMA_FETCH_FOLDER").map(PathBuf::from).unwrap_or(folder);
+                let folder = self.fetch_folder();
                 let download = match fetch::Download::create(&folder, &info.name, info.size, &info.fingerprint) {
                     Ok(download) => download,
                     Err(error) => {
@@ -896,6 +975,13 @@ impl Session {
                             if let Some(host) = &self.room_host {
                                 self.net.send(Cmd::Send(Body::Host { id: host.clone() }));
                             }
+                            if !self.last_places.is_empty() {
+                                let places = self.last_places.iter().map(|p| (p.id.clone(), p.who.clone(), p.identity, p.at, p.when)).collect();
+                                self.net.send(Cmd::Send(Body::LastPlaces { places }));
+                            }
+                            if let Some(position) = self.start_at {
+                                self.net.send(Cmd::Send(Body::StartAt { position }));
+                            }
                             self.send_subtitle();
                             if self.room.rev > 0 {
                                 self.net.send(Cmd::Send(Body::Settings(self.room.clone())));
@@ -954,9 +1040,34 @@ impl Session {
                         self.toasts.about(identity, format!("{who} pinned a moment at {}", clock(at)));
                     }
                     Body::Bye => {
+                        if self.troubled.remove(&from).is_some() {
+                            self.toasts.resolve(&format!("trouble-{from}"));
+                        }
                         if let Some(m) = self.members.remove(&from) {
                             let identity = self.identity_of(&from);
                             self.toasts.about(identity, format!("{} left", m.name));
+                        }
+                    }
+                    Body::LastPlace { at } => {
+                        if let Some(m) = self.members.get(&from) {
+                            let place = settings::LastPlace { id: from.clone(), who: m.name.clone(), identity: self.identity_of(&from), at, when: chrono::Utc::now().timestamp() };
+                            self.keep_last_place(place);
+                        }
+                    }
+                    Body::LastPlaces { places } => {
+                        for (id, who, identity, at, when) in places.into_iter().take(64) {
+                            if id != self.me && at.is_finite() && at >= 0.0 {
+                                self.keep_last_place(settings::LastPlace { id, who: who.chars().take(40).collect(), identity, at, when });
+                            }
+                        }
+                    }
+                    Body::StartAt { position } => {
+                        if position.is_finite() && position >= 0.0 && self.stage == Stage::Lobby {
+                            self.start_at = Some(position);
+                            self.pending_seek = Some(position);
+                            let who = self.members.get(&from).map_or("Someone".to_string(), |m| m.name.clone());
+                            let identity = self.identity_of(&from);
+                            self.toasts.about(identity, format!("{who} chose to continue from {}", clock(position)));
                         }
                     }
                     Body::Movie(card) => {
@@ -1025,6 +1136,7 @@ impl Session {
                         }
                     }
                     Body::Start { position } => {
+                        self.start_at = None;
                         let travel = self.members.get(&from).and_then(|m| m.rtt).unwrap_or(0.0) / 2000.0;
                         self.begin_countdown(position, self.countdown().saturating_sub(Duration::from_secs_f32(travel)));
                     }
@@ -1082,6 +1194,9 @@ impl Session {
                     self.tray_open = false;
                     self.chat_counts.clear();
                     self.room_host = None;
+                    self.start_at = None;
+                    self.outbox.clear();
+                    self.cut_off = None;
                     self.home = true;
                     self.load_saved_chat();
                 }
@@ -1095,8 +1210,10 @@ impl Session {
                     eprintln!("[{}] {}", self.name, all.join(" "));
                 }
             }
-            // Someone silent for this long has closed the app or lost power.
-            self.members.retain(|_, m| m.last_seen.elapsed() < Duration::from_secs(30));
+            // Leaving says goodbye. Someone silent has connection trouble and keeps their seat;
+            // only after a long silence are they taken to have gone (the app crashed, say).
+            self.members.retain(|_, m| m.last_seen.elapsed() < Duration::from_secs(20 * 60));
+            self.watch_connections();
             self.maybe_start();
         }
     }
@@ -1107,13 +1224,15 @@ impl Session {
         if self.stage != Stage::Lobby || !self.ready || self.start_sent || self.file.is_none() {
             return;
         }
-        let waiting: Vec<&Member> = self.members.values().filter(|m| m.fresh() && !m.watching).collect();
+        // Someone with connection trouble is waited for, for a couple of minutes.
+        let waiting: Vec<&Member> = self.members.values().filter(|m| m.last_seen.elapsed() < Duration::from_secs(120) && !m.watching).collect();
         let everyone_ready = !waiting.is_empty() && waiting.iter().all(|m| m.ready && m.file.is_some());
         let i_lead = self.members.iter().filter(|(_, m)| m.fresh() && !m.watching).all(|(id, _)| self.me < *id);
         if everyone_ready && i_lead {
             // Start from whoever is furthest into the movie, so someone who
             // resumed with "Continue" brings the room to that spot.
-            let position = waiting.iter().filter_map(|m| m.position).fold(self.my_position().unwrap_or(0.0), f64::max);
+            // A place the room chose ("Continue from where we left") wins.
+            let position = self.start_at.take().unwrap_or_else(|| waiting.iter().filter_map(|m| m.position).fold(self.my_position().unwrap_or(0.0), f64::max));
             self.net.send(Cmd::Send(Body::Start { position }));
             self.start_sent = true;
             self.begin_countdown(position, self.countdown());
@@ -1193,6 +1312,9 @@ impl Session {
             }
             _ => None,
         };
+        // Moving to the place the room chose to continue from was already announced.
+        let chosen = |p: f64| self.start_at.is_some_and(|at| (at - p).abs() < 0.6) && self.stage == Stage::Lobby;
+        let control = control.filter(|c| !(*c == ld::who_pressed::Control::Seek && self.my_position().is_some_and(chosen)));
         if let Some(control) = control {
             let mut line = self.who.record(control, who, Some(identity));
             if let (Control::Seek, Some(position)) = (control, self.my_position()) {
@@ -1289,6 +1411,10 @@ impl Session {
     /// Every member runs this for themselves when the button is pressed.
     pub fn sync_now(&mut self, pressed_by: Option<(&str, Identity)>) {
         let who = pressed_by.map_or("You", |p| p.0);
+        // Someone with connection trouble: Sync waits for them instead.
+        if self.wait_for_troubled(who) {
+            return;
+        }
         let all = self.positions();
         if self.hold_until.is_some() {
             return;
@@ -1333,9 +1459,7 @@ impl Session {
 
     /// Send a reaction to the room and show it here.
     pub fn react(&mut self, sticker: Sticker) {
-        if self.in_room() {
-            self.net.send(Cmd::Send(Body::Reaction { sticker: sticker.clone() }));
-        }
+        self.send_or_hold(Body::Reaction { sticker: sticker.clone() });
         let character = self.my_identity().character;
         self.float(String::new(), character, sticker);
     }
@@ -1505,6 +1629,14 @@ impl Session {
 
     pub fn leave_room(&mut self) {
         self.record_history();
+        // Where we stopped stays on the film for everyone, until we leave again.
+        if let (Some(at), true) = (self.my_position(), self.file.is_some()) {
+            if at > 1.0 {
+                let place = settings::LastPlace { id: self.me.clone(), who: self.name.clone(), identity: self.my_identity(), at, when: chrono::Utc::now().timestamp() };
+                self.keep_last_place(place);
+                self.net.send(Cmd::Send(Body::LastPlace { at }));
+            }
+        }
         self.net.send(Cmd::Leave);
     }
 
@@ -1536,9 +1668,7 @@ impl Session {
         }
         let movie_time = self.my_position().unwrap_or(0.0);
         let (id, at, author) = (rand::random(), chrono::Utc::now().timestamp(), self.prefs.user_id.clone());
-        if self.in_room() {
-            self.net.send(Cmd::Send(Body::Chat { id, author: author.clone(), text: text.clone(), movie_time, at }));
-        }
+        self.send_or_hold(Body::Chat { id, author: author.clone(), text: text.clone(), movie_time, at });
         self.add_message(Message {
             who: self.name.clone(),
             identity: self.my_identity(),
@@ -1561,7 +1691,10 @@ impl Session {
         if self.messages.iter().any(|m| m.id == message.id) {
             return;
         }
-        self.messages.push(message);
+        // In the order they were written, even when one arrives late (sent while its writer
+        // was offline): it slots in before the lines written after it.
+        let at = self.messages.iter().rposition(|m| m.at <= message.at).map_or(0, |i| i + 1);
+        self.messages.insert(at, message);
         self.persist_chat();
     }
 
@@ -1805,6 +1938,158 @@ impl Session {
             (Some(folder), Some(file)) => settings::load_moments(folder, &file.fingerprint),
             _ => Vec::new(),
         };
+        self.last_places = match (&self.data_folder, &self.file) {
+            (Some(folder), Some(file)) => settings::load_last_places(folder, &file.fingerprint),
+            _ => Vec::new(),
+        };
+    }
+
+    /// Keep someone's last place in this film (ours or a friend's).
+    pub fn keep_last_place(&mut self, place: settings::LastPlace) {
+        match (&self.data_folder, &self.file) {
+            (Some(folder), Some(file)) => self.last_places = settings::save_last_place(folder, &file.fingerprint, place),
+            _ => {
+                self.last_places.retain(|p| p.id != place.id);
+                self.last_places.push(place);
+            }
+        }
+    }
+
+    /// Where the room would continue from: the earliest of everyone's last places, so nobody
+    /// misses anything. `None` when nobody left part-way through.
+    pub fn continue_point(&self) -> Option<f64> {
+        let duration = self.my_duration();
+        self.last_places.iter().map(|p| p.at).filter(|at| *at > 10.0 && (duration <= 0.0 || *at < duration * 0.95)).reduce(f64::min)
+    }
+
+    /// Start (or continue) the whole room from `position` once everyone is ready.
+    pub fn choose_start(&mut self, position: f64) {
+        self.start_at = Some(position);
+        self.pending_seek = Some(position);
+        if self.in_room() {
+            self.net.send(Cmd::Send(Body::StartAt { position }));
+        }
+    }
+
+    /// Chat and reactions go out at once, or wait while we are cut off from the room.
+    pub fn send_or_hold(&mut self, body: Body) {
+        if self.cut_off.is_some() {
+            self.outbox.push(body);
+        } else if self.in_room() {
+            self.net.send(Cmd::Send(body));
+        }
+    }
+
+    /// Notice being cut off from everyone (and coming back), and the friends who are.
+    pub fn watch_connections(&mut self) {
+        if !self.in_room() {
+            self.cut_off = None;
+            for id in std::mem::take(&mut self.troubled).into_keys() {
+                self.toasts.resolve(&format!("trouble-{id}"));
+            }
+            self.waiting_for.clear();
+            return;
+        }
+        let anyone = !self.members.is_empty();
+        let heard = self.members.values().any(Member::fresh);
+        // Nobody to hear us: chat and reactions wait, and go out when someone is back. With
+        // two or more friends all gone quiet at once, it is most likely our own connection.
+        let alone_with_one = self.members.len() == 1;
+        match (anyone && !heard, self.cut_off) {
+            (true, None) => {
+                self.cut_off = Some(Instant::now());
+                if !alone_with_one {
+                    self.toasts.error("cut-off", "You seem to be offline. Your messages and reactions will be sent when you're back.");
+                }
+            }
+            (false, Some(_)) => {
+                self.cut_off = None;
+                self.toasts.resolve("cut-off");
+                for body in std::mem::take(&mut self.outbox) {
+                    self.net.send(Cmd::Send(body));
+                }
+                self.send_presence();
+            }
+            _ => {}
+        }
+        if self.cut_off.is_some() && !alone_with_one {
+            return;
+        }
+        // A friend we stopped hearing from has not left (leaving says goodbye): they have
+        // connection trouble. The notice stays until they are back and in step with us.
+        let margin = f64::from(self.room.margin);
+        let watching = self.stage == Stage::Watching;
+        let mut now: Vec<(String, Trouble)> = Vec::new();
+        for (id, m) in &self.members {
+            let state = if !m.fresh() {
+                Trouble::Out
+            } else if !self.troubled.contains_key(id) {
+                continue;
+            } else {
+                match self.offset_of(m).filter(|_| watching && m.watching) {
+                    Some(d) if d.abs() > margin => Trouble::Behind(d),
+                    _ => continue,
+                }
+            };
+            now.push((id.clone(), state));
+        }
+        for (id, state) in &now {
+            let name = self.members[id].name.clone();
+            match (self.troubled.get(id), state) {
+                (Some(Trouble::Out), Trouble::Out) | (Some(Trouble::Behind(_)), Trouble::Behind(_)) => {}
+                (_, Trouble::Out) => {
+                    // With just the two of you, it could be either connection.
+                    let text = if alone_with_one {
+                        format!("Lost touch with {name}. They haven't left. Press to wait for them")
+                    } else {
+                        format!("{name} has connection trouble. They haven't left. Press to wait for them")
+                    };
+                    self.toasts.action(format!("trouble-{id}"), text, self.identity_of(id));
+                }
+                (_, Trouble::Behind(_)) => {
+                    // Back, but not with us yet: the usual "fallen behind" notice takes over,
+                    // and their face keeps the bad-network sign until they are in step.
+                    self.toasts.resolve(&format!("trouble-{id}"));
+                    let identity = self.identity_of(id);
+                    self.toasts.about(identity, format!("{name} is back"));
+                }
+            }
+            self.troubled.insert(id.clone(), *state);
+        }
+        let over: Vec<String> = self.troubled.keys().filter(|id| !now.iter().any(|(n, _)| n == *id)).cloned().collect();
+        for id in over {
+            let was_out = self.troubled.remove(&id).is_some_and(|t| matches!(t, Trouble::Out));
+            self.toasts.resolve(&format!("trouble-{id}"));
+            if let (Some(m), true) = (self.members.get(&id), was_out) {
+                let identity = self.identity_of(&id);
+                self.toasts.about(identity, format!("{} is back with you", m.name));
+            }
+        }
+        // Someone pressed Sync (or the notice) to wait: play again once everyone is back.
+        if !self.waiting_for.is_empty() && self.waiting_for.iter().all(|id| self.members.get(id).is_none_or(Member::fresh)) {
+            let names: Vec<String> = self.waiting_for.iter().filter_map(|id| self.members.get(id)).map(|m| m.name.clone()).collect();
+            self.waiting_for.clear();
+            if watching {
+                self.set_paused(false);
+                self.toast(format!("{} is back: playing", names.join(" and ")));
+                self.send_presence();
+            }
+        }
+    }
+
+    /// Pause here until the friends with connection trouble are back.
+    pub fn wait_for_troubled(&mut self, who: &str) -> bool {
+        let out: Vec<String> = self.troubled.iter().filter(|(_, t)| matches!(t, Trouble::Out)).map(|(id, _)| id.clone()).collect();
+        if out.is_empty() || self.stage != Stage::Watching {
+            return false;
+        }
+        let names: Vec<String> = out.iter().filter_map(|id| self.members.get(id)).map(|m| m.name.clone()).collect();
+        self.set_paused(true);
+        self.hold_until = None;
+        self.waiting_for = out;
+        self.toast(format!("{who} pressed Sync: waiting for {}", names.join(" and ")));
+        self.send_presence();
+        true
     }
 
     pub fn load_saved_chat(&mut self) {

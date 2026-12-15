@@ -353,7 +353,7 @@ impl App {
 
         let in_room = self.in_room();
         let people: Vec<(String, String, crate::Identity)> = std::iter::once((self.my_key(), self.name.clone(), self.my_identity()))
-            .chain(self.members.iter().filter(|(_, m)| m.fresh()).map(|(id, m)| (id.clone(), m.name.clone(), self.identity_of(id))))
+            .chain(self.members.iter().map(|(id, m)| (id.clone(), m.name.clone(), self.identity_of(id))))
             .collect();
         let ping = self.members.values().filter(|m| m.fresh()).filter_map(|m| m.rtt).fold(None, |worst: Option<f32>, ms| Some(worst.map_or(ms, |w| w.max(ms))));
         let holding = self.hold_until.map(|t| t.saturating_duration_since(Instant::now()).as_secs_f32());
@@ -419,9 +419,15 @@ impl App {
                     // A thin ring keeps overlapping faces apart.
                     faded.circle_filled(shown.center(), shown.width() / 2.0 + 1.5, Color32::from_rgba_unmultiplied(14, 13, 18, 200));
                 }
-                avatars.paint(&faded, shown, identity.character, identity.face, Some(identity.badge), Source::Auto, Color32::WHITE);
+                let out = self.members.get(id).is_some_and(|m| !m.fresh());
+                // Greyed while we can't hear them; the sign stays until they are in step again.
+                let troubled = out || self.troubled.contains_key(id);
+                avatars.paint(&faded, shown, identity.character, identity.face, Some(identity.badge), Source::Auto, if out { Color32::from_gray(110) } else { Color32::WHITE });
                 if self.room_host.as_ref() == Some(id) {
                     common::crown(&faded, shown, 1.0);
+                }
+                if troubled {
+                    icons::bad_network(&faded, shown.right_bottom() - Vec2::splat(2.0), 6.0, 1.0);
                 }
                 let status = if *id == self.my_key() {
                     format!("{name} (you) · {}", identity.describe())
@@ -434,7 +440,7 @@ impl App {
                         None if m.watching => String::new(),
                         None => " · in the lobby".to_string(),
                     };
-                    format!("{name}{ms}{where_}")
+                    if m.fresh() { format!("{name}{ms}{where_}") } else { format!("{name} · connection trouble, they haven't left") }
                 };
                 face.on_hover_text(status);
                 x += 26.0;
@@ -471,7 +477,8 @@ impl App {
             }
             divider(x - 7.0);
             // Sync, at the end of the room's line.
-            let can_sync = spread.is_some() && holding.is_none();
+            // Sync also waits for a friend with connection trouble.
+            let can_sync = (spread.is_some() || self.troubled.values().any(|t| matches!(t, lamma_core::session::Trouble::Out))) && holding.is_none() && self.waiting_for.is_empty();
             let sync_rect = Rect::from_min_size(pos2(x, cy - 19.0), vec2(sync_w, 38.0));
             let mut sync_ui = ui.new_child(UiBuilder::new().max_rect(sync_rect));
             sync_ui.set_opacity(alpha);
@@ -521,6 +528,8 @@ impl App {
                 self.create_room();
                 self.toast("Opening the room…".into());
             }
+            // Going Home from a room leaves it: your place is kept on the film.
+            Some(Menu::Home) if self.in_room() => self.leave_room(),
             Some(Menu::Home) => {
                 self.set_paused(true);
                 self.record_history();
@@ -874,6 +883,22 @@ impl App {
         // Pinned moments sit on the bar: hover to see whose, click to jump there.
         let mut jump = None;
         if dur > 0.0 {
+            // Where each person last left: their face hangs under the bar on a little stem.
+            for place in &self.session.last_places {
+                let x = at(place.at);
+                let centre = pos2(x, cy + 16.0);
+                let hit = ui.interact(Rect::from_center_size(centre, Vec2::splat(18.0)), Id::new(("last-place", &place.id)), Sense::click());
+                let grow = ctx.animate_bool_with_time(hit.id.with("h"), hit.hovered(), 0.12);
+                let side = 16.0 + 10.0 * grow;
+                let shown = Rect::from_center_size(centre + vec2(0.0, 4.0 * grow), Vec2::splat(side));
+                painter.line_segment([pos2(x, cy + 3.0), pos2(x, shown.top())], Stroke::new(1.0_f32, fade(color::WOOL.gamma_multiply(0.5))));
+                painter.circle_filled(shown.center(), side / 2.0 + 1.5, Color32::from_rgba_unmultiplied(14, 13, 18, (210.0 * alpha) as u8));
+                avatars.paint(&painter, shown, place.identity.character, place.identity.face, None, Source::Auto, Color32::from_gray(225).gamma_multiply(alpha));
+                let who = if place.id == self.me { "You".to_string() } else { place.who.clone() };
+                if hit.on_hover_text(format!("{who} left here, at {}. Click to go there.", clock(place.at))).clicked() {
+                    jump = Some(place.at + 3.0);
+                }
+            }
             for m in &self.session.moments {
                 let centre = pos2(at(m.at), cy);
                 let hit = ui.interact(Rect::from_center_size(centre, Vec2::splat(22.0)), Id::new(("moment", m.id)), Sense::click());

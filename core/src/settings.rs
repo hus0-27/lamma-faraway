@@ -94,6 +94,49 @@ pub struct Moment {
     pub when: i64,
 }
 
+/// Where someone stopped the last time they left this film. One per person: leaving again
+/// moves it. Kept with the film, like moments, after the film is over.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct LastPlace {
+    /// The member's network id (lasting for a profile).
+    pub id: String,
+    pub who: String,
+    pub identity: lamma_design::identity::Identity,
+    /// Film time, seconds.
+    pub at: f64,
+    /// Unix time they left, seconds.
+    pub when: i64,
+}
+
+fn places_file(folder: &Path, fingerprint: &str) -> PathBuf {
+    let name: String = fingerprint.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').collect();
+    folder.join("places").join(format!("{name}.json"))
+}
+
+pub fn load_last_places(folder: &Path, fingerprint: &str) -> Vec<LastPlace> {
+    std::fs::read(places_file(folder, fingerprint)).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default()
+}
+
+/// Keep `place` as that person's last place in this film, replacing an older one. Returns the
+/// whole list. A place older than the one kept is ignored.
+pub fn save_last_place(folder: &Path, fingerprint: &str, place: LastPlace) -> Vec<LastPlace> {
+    let mut all = load_last_places(folder, fingerprint);
+    if all.iter().any(|p| p.id == place.id && p.when > place.when) {
+        return all;
+    }
+    all.retain(|p| p.id != place.id);
+    all.push(place);
+    all.sort_by(|a, b| a.at.total_cmp(&b.at));
+    let file = places_file(folder, fingerprint);
+    if let Some(parent) = file.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    if let Ok(bytes) = serde_json::to_vec_pretty(&all) {
+        let _ = std::fs::write(file, bytes);
+    }
+    all
+}
+
 fn moments_file(folder: &Path, fingerprint: &str) -> PathBuf {
     let name: String = fingerprint.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').collect();
     folder.join("moments").join(format!("{name}.json"))
@@ -198,6 +241,23 @@ pub fn delete_all_chats(folder: &Path) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn one_last_place_per_person_and_the_newest_wins() {
+        let folder = std::env::temp_dir().join(format!("lamma-places-{}", std::process::id()));
+        let id = lamma_design::identity::Identity::default();
+        let place = |who: &str, at: f64, when: i64| LastPlace { id: who.into(), who: who.into(), identity: id, at, when };
+        save_last_place(&folder, "film", place("a", 600.0, 10));
+        save_last_place(&folder, "film", place("b", 300.0, 11));
+        save_last_place(&folder, "film", place("a", 900.0, 12));
+        // An older report of a's place does not undo the newer one.
+        let all = save_last_place(&folder, "film", place("a", 100.0, 5));
+        assert_eq!(all.len(), 2);
+        assert_eq!((all[0].id.as_str(), all[0].at), ("b", 300.0));
+        assert_eq!((all[1].id.as_str(), all[1].at), ("a", 900.0));
+        assert_eq!(load_last_places(&folder, "film"), all);
+        let _ = std::fs::remove_dir_all(folder);
+    }
+
     use super::*;
 
     #[test]

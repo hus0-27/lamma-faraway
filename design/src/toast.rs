@@ -32,6 +32,9 @@ pub struct Toast {
     pub who: Option<Identity>,
     born: Instant,
     dismissed: Option<Instant>,
+    /// Pressing it does something (see [`Toasts::take_pressed`]); the face is shown greyed
+    /// with a bad-network sign.
+    action: bool,
 }
 
 impl Toast {
@@ -51,6 +54,7 @@ impl Toast {
 pub struct Toasts {
     items: Vec<Toast>,
     next: u64,
+    pressed: Option<String>,
 }
 
 const MAX_VISIBLE: usize = 3;
@@ -81,6 +85,7 @@ impl Toasts {
             who,
             born: Instant::now(),
             dismissed: None,
+            action: false,
         });
     }
 
@@ -97,6 +102,20 @@ impl Toasts {
     /// Stays until `resolve(key)` or dismissed. Say what went wrong and what to do.
     pub fn error(&mut self, key: impl Into<String>, text: impl Into<String>) {
         self.push(Level::Error, text.into(), Some(key.into()), None);
+    }
+    /// Like [`Toasts::error`], about someone whose connection is in trouble; pressing it
+    /// is reported once by [`Toasts::take_pressed`] with its key.
+    pub fn action(&mut self, key: impl Into<String>, text: impl Into<String>, who: Identity) {
+        let key = key.into();
+        self.items.retain(|x| x.key.as_ref() != Some(&key));
+        self.push(Level::Error, text.into(), Some(key), Some(who));
+        if let Some(last) = self.items.last_mut() {
+            last.action = true;
+        }
+    }
+    /// The key of an action notice pressed since the last call.
+    pub fn take_pressed(&mut self) -> Option<String> {
+        self.pressed.take()
     }
     /// The cause is fixed: clear its error.
     pub fn resolve(&mut self, key: &str) {
@@ -140,6 +159,7 @@ impl Toasts {
 
         let mut y = bottom_center.y;
         let mut dismiss = None;
+        let mut pressed_key = None;
         let mut next_wake: Option<Duration> = None;
         for &i in &visible {
             let toast = &self.items[i];
@@ -176,8 +196,20 @@ impl Toasts {
                 .order(Order::Foreground)
                 .fixed_pos(rect.min)
                 .interactable(toast.level == Level::Error);
+            let mut pressed = false;
+            let mut lit = 0.0;
             area.show(ctx, |ui| {
                 let painter = ui.painter();
+                if toast.action {
+                    let body = Rect::from_min_max(rect.min, Pos2::new(rect.right() - 40.0, rect.bottom()));
+                    let resp = ui.interact(body, Id::new(("lamma-toast-do", toast.id)), Sense::click());
+                    resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &toast.text));
+                    if resp.hovered() {
+                        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                    }
+                    pressed = resp.clicked();
+                    lit = ctx.animate_bool_with_time(resp.id.with("h"), resp.hovered(), 0.12);
+                }
                 glass::paint_with_alpha(
                     painter,
                     rect,
@@ -186,6 +218,9 @@ impl Toasts {
                     backdrop,
                     alpha,
                 );
+                if lit > 0.0 {
+                    painter.rect_filled(rect, radius::PILL, color::WHITE_08.gamma_multiply(lit * alpha));
+                }
                 let mut x = rect.left() + space::M - 2.0;
                 if let Some(who) = &toast.who {
                     let r = Rect::from_center_size(
@@ -199,8 +234,11 @@ impl Toasts {
                         who.face,
                         Some(who.badge),
                         Source::Auto,
-                        Color32::WHITE.gamma_multiply(alpha),
+                        if toast.action { Color32::from_gray(120) } else { Color32::WHITE }.gamma_multiply(alpha),
                     );
+                    if toast.action {
+                        crate::icons::bad_network(painter, r.right_bottom() - Vec2::splat(3.0), 7.0, alpha);
+                    }
                     x += 28.0 + space::XS;
                 } else {
                     let dot = match toast.level {
@@ -252,6 +290,12 @@ impl Toasts {
             if appear < 1.0 || leave < 1.0 {
                 next_wake = Some(Duration::from_millis(16));
             }
+            if pressed {
+                pressed_key = toast.key.clone();
+            }
+        }
+        if pressed_key.is_some() {
+            self.pressed = pressed_key;
         }
         if let Some(i) = dismiss {
             self.items[i].dismissed = Some(Instant::now());

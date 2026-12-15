@@ -7,7 +7,7 @@ use crate::ld::motion::{ease_out_back, ease_out_cubic};
 use crate::ld::theme;
 use crate::ld::tokens::{color, text};
 use crate::ui_common::{self as common, Look};
-use crate::{App, Link, Page};
+use crate::{App, Identity, Link, Page};
 use eframe::egui::{self, Color32, Id, Rect, Sense, Stroke, Vec2, pos2, vec2};
 use std::time::Instant;
 
@@ -285,3 +285,95 @@ const WALK: f32 = 0.55;
 
 /// How long the opening moment lasts.
 const START: f32 = 0.86;
+
+impl App {
+    /// Closing the window while in a room asks "Leave the party?" first. Leaving keeps your
+    /// place on the film for everyone, says goodbye to the room, then closes.
+    pub fn quit_window(&mut self, ctx: &egui::Context) {
+        if ctx.input(|i| i.viewport().close_requested()) && self.quit_at.is_none() && self.in_room() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.quit_ask.get_or_insert_with(Instant::now);
+            // Typing stops: the keys answer the question now.
+            ctx.memory_mut(|m| {
+                if let Some(id) = m.focused() {
+                    m.surrender_focus(id);
+                }
+            });
+        }
+        if let Some(at) = self.quit_at {
+            // A moment for the goodbye to reach the room, then close.
+            if at.elapsed().as_secs_f32() > 0.45 {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            } else {
+                ctx.request_repaint();
+            }
+            return;
+        }
+        let Some(since) = self.quit_ask else { return };
+        if !self.in_room() {
+            self.quit_ask = None;
+            return;
+        }
+        let t = if self.motion.reduced { 1.0 } else { ease_out_cubic(since.elapsed().as_secs_f32() / 0.22) };
+        if t < 1.0 {
+            ctx.request_repaint();
+        }
+        let screen = ctx.screen_rect();
+        let mut stay = ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+        let mut leave = ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
+        egui::Area::new(Id::new("quit-veil")).order(egui::Order::Foreground).fixed_pos(screen.min).show(ctx, |ui| {
+            let (veil, response) = ui.allocate_exact_size(screen.size(), Sense::click());
+            ui.painter().rect_filled(veil, 0.0, Color32::from_black_alpha((150.0 * t) as u8));
+            if response.clicked() {
+                stay = true;
+            }
+        });
+        let card = Rect::from_center_size(screen.center() + vec2(0.0, 12.0 * (1.0 - t)), vec2(400.0, 228.0));
+        egui::Area::new(Id::new("quit-card")).order(egui::Order::Tooltip).fixed_pos(card.min).show(ctx, |ui| {
+            let mut painter = ui.painter().clone();
+            painter.set_opacity(t);
+            painter.rect_filled(card, 22.0, color::NIGHT_2);
+            painter.rect_stroke(card, 22.0, Stroke::new(1.0_f32, color::LINE), egui::StrokeKind::Inside);
+            // Your face, with the room's other faces behind it.
+            let me = self.my_identity();
+            let face = Rect::from_center_size(pos2(card.center().x, card.top() + 48.0), Vec2::splat(52.0));
+            let friends: Vec<Identity> = self.members.keys().take(3).map(|id| self.identity_of(id)).collect();
+            for (i, identity) in friends.into_iter().enumerate() {
+                let off = (i as f32 + 1.0) * 30.0 * if i % 2 == 0 { -1.0 } else { 1.0 };
+                let r = Rect::from_center_size(face.center() + vec2(off, 4.0), Vec2::splat(36.0));
+                self.avatars.paint(&painter, r, identity.character, identity.face, Some(identity.badge), crate::ld::avatar::Source::Auto, Color32::from_gray(150));
+            }
+            painter.circle_filled(face.center(), 28.0, color::NIGHT_2);
+            self.avatars.paint_identity(&painter, face, &me);
+            painter.text(pos2(card.center().x, card.top() + 100.0), egui::Align2::CENTER_CENTER, "Leave the party?", theme::semibold(20.0), color::WOOL);
+            let others = self.members.len();
+            let note = if others == 0 { "The room closes when you leave.".to_string() } else { "Your place in the film stays here for everyone.".to_string() };
+            painter.text(pos2(card.center().x, card.top() + 128.0), egui::Align2::CENTER_CENTER, note, theme::medium(text::SMALL), color::TEXT_2);
+            let row = Rect::from_min_max(pos2(card.left() + 24.0, card.bottom() - 68.0), pos2(card.right() - 24.0, card.bottom() - 24.0));
+            ui.scope_builder(egui::UiBuilder::new().max_rect(row), |ui| {
+                ui.set_opacity(t);
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 12.0;
+                    // The two buttons, centred together.
+                    let font = theme::medium(text::BUTTON);
+                    let w = |words: &str| ui.painter().layout_no_wrap(words.to_owned(), font.clone(), Color32::WHITE).size().x + 32.0;
+                    let total = w("Stay") + w("Leave and quit") + 26.0 + 12.0;
+                    ui.add_space(((row.width() - total) / 2.0).max(0.0));
+                    if common::button(ui, "Stay", None, Look::Plain, true).clicked() {
+                        stay = true;
+                    }
+                    if common::button(ui, "Leave and quit", Some(crate::ld::icons::Icon::Leave), Look::Danger, true).on_hover_text("Enter").clicked() {
+                        leave = true;
+                    }
+                });
+            });
+        });
+        if leave {
+            self.quit_ask = None;
+            self.leave_room();
+            self.quit_at = Some(Instant::now());
+        } else if stay {
+            self.quit_ask = None;
+        }
+    }
+}

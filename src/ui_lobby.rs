@@ -220,7 +220,7 @@ impl App {
             return;
         }
         let mine = self.pending_seek.or(self.my_position()).unwrap_or(0.0);
-        let position = self.members.values().filter(|m| m.fresh()).filter_map(|m| m.position).fold(mine, f64::max).clamp(0.0, duration);
+        let position = self.start_at.unwrap_or_else(|| self.members.values().filter(|m| m.fresh()).filter_map(|m| m.position).fold(mine, f64::max)).clamp(0.0, duration);
         let screen = ctx.screen_rect();
         let x_of = |seconds: f64| screen.left() + screen.width() * (seconds / duration).clamp(0.0, 1.0) as f32;
         let strip = Rect::from_min_max(pos2(screen.left(), screen.bottom() - 22.0), screen.max);
@@ -244,6 +244,17 @@ impl App {
                 painter.circle_filled(c, 5.0 + near, color::NIGHT.gamma_multiply(fade));
                 painter.circle_filled(c, 3.5 + near, color::AMBER.gamma_multiply(fade));
             }
+            // Where each person last left the film: their face on the line.
+            let mut avatars = std::mem::take(&mut self.avatars);
+            for place in &self.last_places {
+                let x = x_of(place.at);
+                // Beads on the line itself, so they keep clear of the page above.
+                let side = 15.0 + 7.0 * near;
+                let face = Rect::from_center_size(pos2(x, screen.bottom() - 9.0 - 3.0 * near), Vec2::splat(side));
+                painter.circle_filled(face.center(), side / 2.0 + 1.5, color::NIGHT.gamma_multiply(fade));
+                avatars.paint(painter, face, place.identity.character, place.identity.face, None, crate::ld::avatar::Source::Auto, Color32::WHITE.gamma_multiply(fade));
+            }
+            self.avatars = avatars;
             if position > 1.0 {
                 // Where the room stopped: a bright head on the line, and the time beside it.
                 painter.circle_filled(pos2(end, line.center().y), 4.0 + 1.5 * near, color::AMBER.gamma_multiply(fade));
@@ -258,6 +269,10 @@ impl App {
             if !self.messages.is_empty() {
                 words += &format!(" · {} chat line{}", self.messages.len(), if self.messages.len() == 1 { "" } else { "s" });
             }
+            for place in &self.last_places {
+                let who = if place.id == self.me { "You".to_string() } else { place.who.clone() };
+                words += &format!("\n{who} left at {}", clock(place.at));
+            }
             response.on_hover_text_at_pointer(words);
         });
     }
@@ -271,9 +286,11 @@ impl App {
         let mut copy = false;
         let mut copy_seat = false;
         let mut toggle_chat = false;
+        let mut choose_start = None;
         let me = self.my_identity();
         let offer = self.fetchable();
-        let others: Vec<(String, crate::Identity)> = self.members.iter().filter(|(_, m)| m.fresh()).map(|(id, _)| (id.clone(), self.identity_of(id))).collect();
+        // Someone with connection trouble keeps their seat (greyed): they have not left.
+        let others: Vec<(String, crate::Identity)> = self.members.iter().map(|(id, _)| (id.clone(), self.identity_of(id))).collect();
         let in_progress = others.iter().any(|(id, _)| self.members[id].watching);
         let not_ready: Vec<String> = others.iter().map(|(id, _)| &self.members[id]).filter(|m| !m.watching && !(m.ready && m.file.is_some())).map(|m| m.name.clone()).collect();
         let enough = self.fetch.as_ref().is_none_or(|f| f.finished || f.download.playable());
@@ -427,6 +444,25 @@ impl App {
             common::label(ui, "Seats", theme::semibold(18.0), color::WOOL);
             common::label(ui, format!("{ready_count} of {} ready", others.len() + 1), theme::mono(text::SMALL), color::TEXT_2);
             common::label(ui, if in_progress { "The film is already playing. Join when you like." } else { "Tap your seat when you're set." }, theme::body(text::SMALL), color::TEXT_3);
+            // Coming back to a film: start from the earliest place anyone left, so nobody
+            // misses a thing.
+            if let (Some(point), false) = (self.continue_point(), in_progress) {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    let chosen = self.start_at.is_some_and(|at| (at - point).abs() < 0.5);
+                    let leavers: Vec<crate::Identity> = {
+                        let mut places = self.last_places.clone();
+                        places.sort_by(|a, b| a.at.total_cmp(&b.at));
+                        places.iter().take(4).map(|p| p.identity).collect()
+                    };
+                    let first = self.last_places.iter().min_by(|a, b| a.at.total_cmp(&b.at)).map(|p| if p.id == self.me { "you".to_string() } else { p.who.clone() }).unwrap_or_default();
+                    let words = if chosen { format!("Continuing from {}", clock(point)) } else { format!("Continue from where we left · {}", clock(point)) };
+                    let response = continue_pill(ui, &mut avatars, &leavers, &words, chosen, self.motion.reduced);
+                    let tip = if chosen { "Press to start from the beginning instead".to_string() } else { format!("Start from {}, where {first} left. Everyone's last place is on the line below.", clock(point)) };
+                    if response.on_hover_text(tip).clicked() {
+                        choose_start = Some(if chosen { 0.0 } else { point });
+                    }
+                });
+            }
         });
         ui.add_space(6.0);
         {
@@ -473,15 +509,16 @@ impl App {
                             // You.
                             let status = if self.ready { ("Ready".to_string(), color::TEAL) } else if !can_ready { ("No film yet".to_string(), color::TEXT_3) } else { ("Tap when set".to_string(), color::TEXT_2) };
                             let arriving = self.arriving();
-                            let mine = seat(ui, &mut avatars, &me, &self.name, status, self.ready, None, can_ready && !in_progress, self.screen_since, self.motion.reduced, self.room_host.as_ref() == Some(&self.me), !arriving);
+                            let mine = seat(ui, &mut avatars, &me, &self.name, status, self.ready, None, can_ready && !in_progress, self.screen_since, self.motion.reduced, self.room_host.as_ref() == Some(&self.me), !arriving, false);
                             self.seat_spots.insert(self.me.clone(), Rect::from_center_size(mine.rect.center() - vec2(0.0, 30.0), Vec2::splat(80.0)));
                             if mine.clicked() {
                                 act = Some(Act::ToggleReady);
                             }
                             for (id, identity) in &others {
                                 let m = &self.session.members[id];
-                                let (words, tint) = if m.watching { ("Watching".to_string(), color::TEAL) } else if m.ready && m.file.is_some() { ("Ready".to_string(), color::TEAL) } else { self.copy_check(m.file.as_ref()) };
-                                let theirs = seat(ui, &mut avatars, identity, &m.name, (words, tint), m.ready || m.watching, m.rtt, false, m.joined, self.motion.reduced, self.room_host.as_ref() == Some(id), !arriving);
+                                let troubled = !m.fresh();
+                                let (words, tint) = if troubled { ("Connection trouble".to_string(), color::WARN) } else if m.watching { ("Watching".to_string(), color::TEAL) } else if m.ready && m.file.is_some() { ("Ready".to_string(), color::TEAL) } else { self.copy_check(m.file.as_ref()) };
+                                let theirs = seat(ui, &mut avatars, identity, &m.name, (words, tint), (m.ready || m.watching) && !troubled, if troubled { None } else { m.rtt }, false, m.joined, self.motion.reduced, self.room_host.as_ref() == Some(id), !arriving, troubled);
                                 self.seat_spots.insert(id.clone(), Rect::from_center_size(theirs.rect.center() - vec2(0.0, 30.0), Vec2::splat(80.0)));
                                 theirs.on_hover_text(format!("{}: {}", m.name, self.copy_check(m.file.as_ref()).0));
                             }
@@ -517,6 +554,9 @@ impl App {
         }
         if toggle_chat {
             self.toggle_chat();
+        }
+        if let Some(at) = choose_start {
+            self.choose_start(at);
         }
         if choose {
             self.open_dialog();
@@ -826,7 +866,7 @@ fn ready_button(ui: &mut Ui, response: &egui::Response, look: ReadyLook) {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn seat(ui: &mut Ui, avatars: &mut crate::ld::avatar::AvatarKit, identity: &crate::Identity, name: &str, status: (String, Color32), ready: bool, ping: Option<f32>, clickable: bool, arrived: Instant, reduced: bool, host: bool, face_shown: bool) -> egui::Response {
+fn seat(ui: &mut Ui, avatars: &mut crate::ld::avatar::AvatarKit, identity: &crate::Identity, name: &str, status: (String, Color32), ready: bool, ping: Option<f32>, clickable: bool, arrived: Instant, reduced: bool, host: bool, face_shown: bool, troubled: bool) -> egui::Response {
     let (slot, response) = ui.allocate_exact_size(vec2(160.0, 190.0), if clickable { Sense::click() } else { Sense::hover() });
     // A new arrival slides up into their seat, and their character pops in after.
     let age = arrived.elapsed().as_secs_f32();
@@ -852,7 +892,13 @@ fn seat(ui: &mut Ui, avatars: &mut crate::ld::avatar::AvatarKit, identity: &crat
         // Still walking here from the middle of the screen.
         return response;
     }
-    avatars.paint_identity(painter, face, identity);
+    if troubled {
+        // Greyed, with the bad-network sign: they dropped but have not left.
+        avatars.paint(painter, face, identity.character, identity.face, Some(identity.badge), crate::ld::avatar::Source::Auto, Color32::from_gray(110));
+        icons::bad_network(painter, face.right_bottom() - Vec2::splat(9.0), 12.0, 1.0);
+    } else {
+        avatars.paint_identity(painter, face, identity);
+    }
     if host {
         // Whoever started the room wears the crown.
         common::crown(painter, face, pop.clamp(0.0, 1.0));
@@ -871,5 +917,31 @@ fn seat(ui: &mut Ui, avatars: &mut crate::ld::avatar::AvatarKit, identity: &crat
         painter.text(rect.right_top() + vec2(-14.0, 14.0), egui::Align2::RIGHT_TOP, format!("{ms:.0} ms"), theme::mono(text::CAPTION), color::TEXT_3);
     }
     theme::focus_ring(painter, rect, radius::PANEL, &response);
+    response
+}
+
+/// "Continue from where we left": a pill with the faces of whoever left, earliest first.
+fn continue_pill(ui: &mut Ui, avatars: &mut crate::ld::avatar::AvatarKit, faces: &[crate::Identity], words: &str, chosen: bool, reduced: bool) -> egui::Response {
+    let galley = ui.painter().layout_no_wrap(words.to_owned(), theme::medium(text::SMALL), color::WOOL);
+    let faces_w = if faces.is_empty() { 0.0 } else { 22.0 + 14.0 * (faces.len() - 1) as f32 + 8.0 };
+    let size = vec2(14.0 + faces_w + galley.size().x + 16.0, 36.0);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, words));
+    let hover = ui.ctx().animate_bool_with_time(response.id.with("h"), response.hovered(), if reduced { 0.0 } else { 0.12 });
+    let lit = ui.ctx().animate_bool_with_time(response.id.with("on"), chosen, if reduced { 0.0 } else { 0.2 });
+    let painter = ui.painter();
+    let fill = color::NIGHT_2.lerp_to_gamma(color::AMBER_SOFT, lit);
+    painter.rect_filled(rect, radius::PILL, fill);
+    painter.rect_filled(rect, radius::PILL, color::WHITE_08.gamma_multiply(hover));
+    painter.rect_stroke(rect, radius::PILL, Stroke::new(1.0_f32, color::LINE.lerp_to_gamma(color::AMBER.gamma_multiply(0.7), lit)), egui::StrokeKind::Inside);
+    let mut x = rect.left() + 14.0;
+    for (i, identity) in faces.iter().enumerate() {
+        let face = Rect::from_center_size(pos2(x + 11.0 + 14.0 * i as f32, rect.center().y), Vec2::splat(22.0));
+        painter.circle_filled(face.center(), 12.5, fill);
+        avatars.paint(painter, face, identity.character, identity.face, None, crate::ld::avatar::Source::Auto, Color32::WHITE);
+    }
+    x += faces_w;
+    painter.galley(pos2(x, rect.center().y - galley.size().y / 2.0), galley, color::WOOL.lerp_to_gamma(color::AMBER, lit));
+    theme::focus_ring(painter, rect, radius::PILL, &response);
     response
 }

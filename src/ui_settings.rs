@@ -62,8 +62,16 @@ impl App {
             // A calm sheet under the words, so the doodles stay around them and not behind them.
             let sheet = ui.painter().add(egui::Shape::Noop);
             let top = ui.cursor().top();
-            common::label(ui, "Settings", theme::semibold(text::HEADLINE), color::WOOL);
-            ui.add_space(18.0);
+            // Close sits at the start, beside the menu it closes.
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 10.0;
+                ui.add_space(-12.0);
+                if common::icon_button(ui, Icon::Close, "Close settings (Esc)").clicked() {
+                    self.page = Page::Main;
+                }
+                common::label(ui, "Settings", theme::semibold(text::HEADLINE), color::WOOL);
+            });
+            ui.add_space(14.0);
             for (i, (name, _, dot)) in SECTIONS.iter().enumerate() {
                 let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 50.0), Sense::click());
                 response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::RadioButton, true, self.settings_section == i, *name));
@@ -99,11 +107,6 @@ impl App {
                         ui.spacing_mut().item_spacing.y = 4.0;
                         common::label(ui, name, theme::semibold(text::HEADLINE), color::WOOL);
                         common::label(ui, about, theme::body(16.0), color::TEXT_2);
-                    });
-                    ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
-                        if common::icon_button(ui, Icon::Close, "Close settings (Esc)").clicked() {
-                            self.page = Page::Main;
-                        }
                     });
                 });
                 ui.add_space(18.0);
@@ -200,8 +203,60 @@ impl App {
                 self.send_presence();
             }
         });
-        let folder = dirs::video_dir().map(|d| d.join("Lamma").display().to_string()).unwrap_or_else(|| "Lamma's data folder".into());
-        common::setting_row(ui, "Films you fetch are saved in", &folder, true, |_| {});
+        let folder = self.fetch_folder().display().to_string();
+        let films = self.fetched_films();
+        let total: u64 = films.iter().map(|f| f.1).sum();
+        let note = if films.is_empty() { format!("{folder}\nNothing fetched yet.") } else { format!("{folder}\n{} film{} · {} · kept until you delete them", films.len(), if films.len() == 1 { "" } else { "s" }, crate::media::size_text(total)) };
+        let deletable: Vec<std::path::PathBuf> = films.iter().filter(|f| !self.is_open_file(&f.0)).map(|f| f.0.clone()).collect();
+        let mut delete: Option<Vec<std::path::PathBuf>> = None;
+        common::setting_row(ui, "Films you fetch are saved in", &note, films.is_empty(), |ui| {
+            if self.confirm_fetched == Some(None) {
+                if common::button(ui, "Cancel", None, Look::Plain, true).clicked() {
+                    self.confirm_fetched = None;
+                }
+                if common::button(ui, "Yes, delete all", None, Look::Danger, true).clicked() {
+                    delete = Some(deletable.clone());
+                }
+            } else if !films.is_empty() && common::button(ui, "Delete all", None, Look::Danger, !deletable.is_empty()).on_hover_text("Deletes every fetched film except the one open now. Asks first.").clicked() {
+                self.confirm_fetched = Some(None);
+            }
+        });
+        for (i, (path, bytes, partial)) in films.iter().enumerate() {
+            let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let open = self.is_open_file(path);
+            let mut about = crate::media::size_text(*bytes);
+            if *partial {
+                about += " · not all of it arrived";
+            }
+            if open {
+                about += " · open now";
+            }
+            common::setting_row(ui, &name, &about, i + 1 == films.len(), |ui| {
+                if self.confirm_fetched.as_ref() == Some(&Some(path.clone())) {
+                    if common::button(ui, "Cancel", None, Look::Plain, true).clicked() {
+                        self.confirm_fetched = None;
+                    }
+                    if common::button(ui, "Yes, delete", None, Look::Danger, true).clicked() {
+                        delete = Some(vec![path.clone()]);
+                    }
+                } else {
+                    let response = common::button(ui, "Delete", None, Look::Plain, !open);
+                    let response = if open { response.on_hover_text("This film is open. Leave it first to delete it.") } else { response };
+                    if response.clicked() {
+                        self.confirm_fetched = Some(Some(path.clone()));
+                    }
+                }
+            });
+        }
+        if let Some(paths) = delete {
+            self.confirm_fetched = None;
+            let gone = self.delete_fetched(&paths);
+            if gone > 0 {
+                self.toasts.success(if gone == 1 { "Film deleted".to_string() } else { format!("{gone} films deleted") });
+            } else {
+                self.toasts.info("Nothing was deleted");
+            }
+        }
     }
 
     fn settings_look(&mut self, ui: &mut Ui) {

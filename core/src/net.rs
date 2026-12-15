@@ -80,6 +80,13 @@ pub enum Body {
     NextEpisode { season: u32, episode: u32 },
     /// Who started this room: they wear the crown, also after everyone rejoins.
     Host { id: String },
+    /// I am leaving the room: this is where I stopped in the film.
+    LastPlace { at: f64 },
+    /// Where everyone last left this film, for a newcomer who was not there:
+    /// (member id, name, character, film time, unix time).
+    LastPlaces { places: Vec<(String, String, lamma_design::identity::Identity, f64, i64)> },
+    /// The room starts (or continues) from here when everyone is ready.
+    StartAt { position: f64 },
 }
 
 /// A reaction sent over the film: the sender's character doing one of its
