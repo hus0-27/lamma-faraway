@@ -204,6 +204,8 @@ struct App {
     room_menu: Option<ui_player::RoomMenu>,
     /// How visible the player's controls are (0 hidden, 1 shown), for what lines up with them.
     controls_alpha: f32,
+    /// Held while this window uses the profile's lasting network key.
+    _key_lock: Option<std::fs::File>,
     /// While set, we are paused by "Sync now" and resume at this moment.
     hold_until: Option<Instant>,
     /// Short notes over the video about what just happened in the room.
@@ -334,15 +336,29 @@ impl App {
         let mut prefs = data_folder.as_deref().map(Prefs::load).unwrap_or_default();
         // This person's lasting network key: friends find them by it when they come back
         // to a room. It stays in this profile's data folder and is never sent anywhere.
-        let key = data_folder.as_deref().and_then(|folder| {
-            let file = folder.join("network-key");
-            if let Ok(bytes) = std::fs::read(&file) {
-                return <[u8; 32]>::try_from(bytes.as_slice()).ok();
-            }
-            let fresh: [u8; 32] = rand::random();
+        // Only one window at a time may use it: a second window on the same profile (two
+        // windows on one computer, say) would otherwise be the same person on the network and
+        // end up joining itself. That window gets a key of its own for this run, not saved.
+        let key_lock = data_folder.as_deref().and_then(|folder| {
             let _ = std::fs::create_dir_all(folder);
-            std::fs::write(&file, fresh).ok().map(|_| fresh)
+            let lock = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(folder.join("network-key.lock")).ok()?;
+            lock.try_lock().ok().map(|()| lock)
         });
+        let key = if key_lock.is_some() {
+            data_folder.as_deref().and_then(|folder| {
+                let file = folder.join("network-key");
+                if let Ok(bytes) = std::fs::read(&file) {
+                    return <[u8; 32]>::try_from(bytes.as_slice()).ok();
+                }
+                let fresh: [u8; 32] = rand::random();
+                std::fs::write(&file, fresh).ok().map(|_| fresh)
+            })
+        } else {
+            if std::env::var_os("LAMMA_DEBUG").is_some() {
+                eprintln!("another window has this profile's network key; using a key just for this window");
+            }
+            Some(rand::random())
+        };
         let wake = cc.egui_ctx.clone();
         let net = Net::start(move || wake.request_repaint(), key);
         if prefs.user_id.is_empty() {
@@ -413,6 +429,7 @@ impl App {
             copied: None,
             room_menu: None,
             controls_alpha: 1.0,
+            _key_lock: key_lock,
             hold_until: None,
             toasts: ld::toast::Toasts::new(),
             me: String::new(),

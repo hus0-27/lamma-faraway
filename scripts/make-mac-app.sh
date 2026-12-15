@@ -52,6 +52,7 @@ codesign --force --deep --sign - "$APP"
 STAGE=$(mktemp -d)
 cp -R "$APP" "$STAGE/"
 ln -s /Applications "$STAGE/Applications"
+cp packaging/mac-readme.txt "$STAGE/Read me first.txt"
 hdiutil create -volname "Lamma Faraway" -srcfolder "$STAGE" -ov -format UDZO "dist/Lamma-Faraway-$VERSION-mac-$(uname -m).dmg" >/dev/null
 rm -rf "$STAGE"
 echo "Made: $APP"
