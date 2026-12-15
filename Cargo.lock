@@ -2316,14 +2316,28 @@ checksum = "e2db585e1d738fc771bf08a151420d3ed193d9d895a36df7f6f8a9456b911ddc"
 name = "lamma"
 version = "0.1.0"
 dependencies = [
+ "chrono",
+ "dirs",
+ "eframe",
+ "image",
+ "iroh",
+ "lamma_core",
+ "lamma_design",
+ "rand",
+ "rfd",
+ "winresource",
+]
+
+[[package]]
+name = "lamma_core"
+version = "0.1.0"
+dependencies = [
  "blake3",
  "bytes",
- "chrono",
  "data-encoding",
  "dirs",
  "eframe",
  "flate2",
- "image",
  "iroh",
  "iroh-gossip",
  "lamma_design",
@@ -2332,13 +2346,11 @@ dependencies = [
  "n0-future",
  "postcard",
  "rand",
- "rfd",
  "serde",
  "serde_json",
  "tokio",
  "ureq",
  "windows-sys 0.59.0",
- "winresource",
 ]
 
 [[package]]

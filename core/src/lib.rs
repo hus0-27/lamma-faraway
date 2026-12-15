@@ -1,0 +1,13 @@
+//! The part of Lamma Faraway that draws nothing, shared by the Mac, Windows and Android apps:
+//! rooms and syncing, fetching a film from friends, history, settings and the mpv player.
+
+pub mod fetch;
+pub mod history;
+pub mod media;
+pub mod net;
+pub mod player;
+pub mod settings;
+pub mod shows;
+pub mod subs;
+pub mod sync;
+pub mod tmdb;
