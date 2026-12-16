@@ -15,12 +15,43 @@ come from `../core`, colours, characters and phone controls from `../design`.
 | `rust/src/shell.rs` | between Android and the app: frames, touches, typing, the film's surface |
 | `rust/src/app.rs` | what the app keeps between frames, and which screen shows |
 | `rust/src/home.rs` | the home screen |
-| `rust/src/join.rs` | joining with a code |
+| `rust/src/join.rs` | joining with a code or an invite link |
+| `rust/src/lists.rs` | watch lists with friends, and what other apps share with Lamma |
 | `rust/src/lobby.rs` | the lobby |
-| `rust/src/room.rs` | what opens over a room: leaving, settings, getting the film, chat |
-| `rust/src/watch.rs` | the film; a stand-in for now |
+| `rust/src/skips.rs` | the scenes a room skips |
+| `rust/src/room.rs` | what opens over a room: leaving, settings, getting the film, chat, sound and subtitles |
+| `rust/src/watch.rs` | the film, its room and its chat, upright and sideways |
+| `rust/src/controls.rs` | the buttons over the film, and its timeline |
+| `rust/src/react.rs` | reactions: the tray, holding the film, pinned moments |
+| `rust/src/behind.rs` | the room while Lamma is off the screen, and what its notification says |
+| `rust/src/me.rs` | your name, character, colour and face |
+| `rust/src/you.rs` | the settings |
+| `rust/src/relay.rs` | a relay of one's own |
 | `rust/src/field.rs` | a text box; Android's own box sits over it while someone types |
-| `rust/src/friends.rs` | faces of people met in rooms, kept on this phone only |
-| `app/` | the Android window (Java), the icon and the manifest |
+| `rust/src/friends.rs` | friends on Home, the sheet about one, asking them over |
+| `app/.../MainActivity.java` | the window: files, sharing, typing, turning the screen |
+| `app/.../RoomService.java` | keeps a room open in the background, with the film's buttons on a notification |
+
+Emoji in chat are drawn by the desktop's `../src/emoji.rs`, used as it is.
+
+## In the background
+
+From entering a room to leaving it, `RoomService` runs with a notification. Off the screen no
+frames are drawn: the service calls `Native.tick()` four times a second instead, the film goes
+on without its picture, and a call or another app's sound makes only this phone silent. Swiping
+Lamma away from the recent apps leaves the room.
+
+## Invite links
+
+`https://lamma-faraway.vercel.app/join/<code>` opens Join with the code filled in. Android does
+that without asking only if the website says the app is its own, in a file served at
+`/.well-known/assetlinks.json` (not there yet):
+
+    [{"relation": ["delegate_permission/common.handle_all_urls"],
+      "target": {"namespace": "android_app", "package_name": "faraway.lamma",
+                 "sha256_cert_fingerprints": ["<the release key's SHA-256>"]}}]
+
+`keytool -list -v -keystore <release key>` prints the fingerprint, which is not a secret. Until
+then links open the web page, or Lamma if the person allows it in Android's settings for the app.
 
 The app draws only when something changes. Signing keys are never committed.

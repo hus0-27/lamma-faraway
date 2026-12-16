@@ -294,3 +294,81 @@ fn shots() {
     camera.shoot("me-in-a-room", |app| { in_a_room(app); app.session.resolve_identities(); });
     camera.row("row-me");
 }
+
+#[test]
+#[ignore = "makes pictures, checks nothing"]
+fn shots_watching() {
+    use lamma_core::net::Sticker;
+    use lamma_core::session::{Message, Trouble};
+    use lamma_design::identity::Reaction;
+    let mut camera = Camera::new();
+    camera.app.session.name = "Hussam".into();
+    camera.app.session.toasts.resolve("player");
+    let watching = |app: &mut App| {
+        in_a_room(app);
+        let s = &mut app.session;
+        s.stage = Stage::Watching;
+        s.members.insert("yacine".into(), member("Yacine", who(Character::Cat, Badge::Orange, Face::Laugh), true, true));
+        s.members.insert("rania".into(), member("Rania", who(Character::Cloud, Badge::Blue, Face::Happy), true, true));
+        s.room_host = Some(s.me.clone());
+        s.resolve_identities();
+    };
+    watching(&mut camera.app);
+    for (i, (name, text)) in [("yacine", "the boat again 👀".to_string()), ("rania", "لا تفتح الباب! هذا أسوأ قرار في الفيلم كله".into()), ("amine", "😂😂".into()), ("yacine", lamma_core::emoji::sticker_char(Reaction::ALL[0]).to_string()), ("rania", "I told you he knew. He has known since the first episode, look at his hands".into())].into_iter().enumerate() {
+        let name_shown = camera.app.session.members[name].name.clone();
+        let identity = camera.app.session.identity_of(name);
+        camera.app.session.messages.push(Message { who: name_shown, identity, text, movie_time: 1200.0 + i as f64 * 31.0, local_time: "7:11 PM".into(), at: 0, id: i as u64, author: name.into(), mine: false, movie: None, earlier: false, sent: Instant::now(), overlay: true });
+    }
+    camera.shoot("film-upright", watching);
+    camera.app.session.tray_open = true;
+    camera.shoot("film-tray", watching);
+    camera.app.session.tray_open = false;
+    let react = move |app: &mut App| {
+        watching(app);
+        if app.session.floats.len() < 3 {
+            app.session.float("Yacine".into(), Character::Cat, Sticker::Character(Reaction::ALL[app.session.floats.len()]));
+            let n = app.session.floats.len() as u64;
+            app.session.floats.last_mut().unwrap().born -= std::time::Duration::from_millis(700 * n);
+        }
+    };
+    camera.shoot("film-floats", react);
+    camera.app.session.floats.clear();
+    let trouble = move |app: &mut App| {
+        // Notices fade in by the real clock.
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        watching(app);
+        let gone = app.session.members.get_mut("amine").unwrap();
+        gone.last_seen = Instant::now() - std::time::Duration::from_secs(30);
+        app.session.troubled.insert("amine".into(), Trouble::Out);
+    };
+    camera.app.session.toasts.action("trouble-amine", "Lost touch with Amine. They haven't left. Press to wait for them", who(Character::Penguin, Badge::Green, Face::Happy));
+    camera.shoot("film-lost-touch", trouble);
+    camera.app.session.toasts = Default::default();
+    camera.app.session.troubled.clear();
+    camera.app.open_over(Over::Menu);
+    camera.shoot("film-menu", watching);
+    camera.app.overs.open = None;
+    camera.row("row-film");
+    camera.size = vec2(780.0, 360.0);
+    for m in &mut camera.app.session.messages {
+        m.sent = Instant::now();
+    }
+    camera.shoot("side", watching);
+    camera.app.session.tray_open = true;
+    camera.shoot("side-tray", watching);
+    camera.app.session.tray_open = false;
+    camera.row("row-side-1");
+    camera.app.watch.chat = true;
+    camera.shoot("side-chat", watching);
+    camera.app.watch.chat = false;
+    camera.app.lock_film();
+    camera.shoot("side-locked", watching);
+    camera.app.watch.locked = false;
+    camera.row("row-side-2");
+    camera.app.session.toasts.action("trouble-amine", "Lost touch with Amine. They haven't left. Press to wait for them", who(Character::Penguin, Badge::Green, Face::Happy));
+    camera.shoot("side-lost-touch", trouble);
+    camera.app.session.toasts = Default::default();
+    camera.app.open_over(Over::Menu);
+    camera.shoot("side-menu", watching);
+    camera.row("row-side-3");
+}

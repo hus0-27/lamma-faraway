@@ -4,6 +4,7 @@
 //! so neither thread ever waits for the other's work.
 
 use crate::app::{App, Ask, News};
+use crate::behind::{Card, Outside, Press};
 use crate::field::Typed;
 use crate::room::Phone;
 use egui::{Context, Event, Modifiers, PointerButton, Pos2, RawInput, Rect, TouchDeviceId, TouchId, TouchPhase, ViewportId, pos2, vec2};
@@ -13,6 +14,7 @@ use jni::objects::{GlobalRef, JClass, JObject, JString, JValue};
 use jni::sys::{jboolean, jfloat, jint, jlong};
 use jni::{JNIEnv, JavaVM};
 use lamma_core::player::Player;
+use lamma_design::glass::GlassBlur;
 use lamma_design::mobile::insets::Insets;
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::path::{Path, PathBuf};
@@ -68,8 +70,9 @@ struct Input {
     shared: Option<String>,
     phone: Option<Phone>,
     file: Option<String>,
+    outside: Outside,
 }
-static INPUT: Mutex<Input> = Mutex::new(Input { size: [1, 1], density: 1.0, edges: [0.0; 5], reduced_motion: false, events: Vec::new(), typed: Vec::new(), back: false, pasted: None, invite: None, film: None, shared: None, phone: None, file: None });
+static INPUT: Mutex<Input> = Mutex::new(Input { size: [1, 1], density: 1.0, edges: [0.0; 5], reduced_motion: false, events: Vec::new(), typed: Vec::new(), back: false, pasted: None, invite: None, film: None, shared: None, phone: None, file: None, outside: Outside { presses: Vec::new(), quiet: None, swiped: false } });
 
 /// Change what the next frame will see, and have it drawn.
 fn input(change: impl FnOnce(&mut Input)) {
@@ -93,6 +96,8 @@ unsafe impl Send for OnDrawingThread {}
 static STAGE: Mutex<Option<OnDrawingThread>> = Mutex::new(None);
 
 static WOKEN: AtomicBool = AtomicBool::new(false);
+/// Nothing of Lamma is on the screen: no frames are drawn, `tick` keeps the room going.
+static AWAY: AtomicBool = AtomicBool::new(false);
 
 /// Ask Android for a frame. Any thread may call this, as often as it likes.
 fn wake() {
@@ -148,6 +153,23 @@ fn ask(env: &mut JNIEnv, density: f32, ask: Ask) {
             how = on.into();
             11
         }
+        Ask::Full(on) => {
+            how = on.into();
+            13
+        }
+        Ask::Turn(way) => {
+            how = way as i32;
+            14
+        }
+        // These two reach Android without a window as well.
+        Ask::Room(card) => return tell_room(env, setup, &card),
+        Ask::RoomOver => {
+            let class: &JClass = setup.native.as_obj().into();
+            if env.call_static_method(class, "roomOver", "()V", &[]).is_err() {
+                let _ = env.exception_clear();
+            }
+            return;
+        }
     };
     let px = |v: f32| JValue::Int((v * density).round() as i32);
     let class: &JClass = setup.native.as_obj().into();
@@ -157,6 +179,22 @@ fn ask(env: &mut JNIEnv, density: f32, ask: Ask) {
     })();
     if let Err(error) = sent {
         log(&format!("Android did not take request {what}: {error}"));
+        let _ = env.exception_clear();
+    }
+}
+
+/// What the room's notification says from now on.
+fn tell_room(env: &mut JNIEnv, setup: &Setup, card: &Card) {
+    let class: &JClass = setup.native.as_obj().into();
+    let sent = env.with_local_frame(8, |env| -> jni::errors::Result<()> {
+        let poster = card.poster.as_ref().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+        let (title, with, poster) = (env.new_string(&card.title)?, env.new_string(&card.with)?, env.new_string(poster)?);
+        let ms = |s: f64| JValue::Long((s * 1000.0) as i64);
+        env.call_static_method(class, "room", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZZJJ)V", &[JValue::Object(&title), JValue::Object(&with), JValue::Object(&poster), JValue::Bool(card.on.into()), JValue::Bool(card.playing.into()), ms(card.at), ms(card.long)])?;
+        Ok(())
+    });
+    if sent.is_err() {
+        log("Android did not take the room's card");
         let _ = env.exception_clear();
     }
 }
@@ -230,9 +268,17 @@ pub extern "system" fn Java_faraway_lamma_Native_surface(_: JNIEnv, _: JClass) {
     if let Err(error) = &player {
         log(&format!("no player: {error}"));
     }
+    let blur = GlassBlur::new(gl.clone()).map(|mut blur| {
+        blur.texture_id = Some(painter.register_native_texture(blur.output()));
+        blur
+    });
+    if let Err(error) = &blur {
+        log(&format!("no frosted glass: {error}"));
+    }
     if let Some(OnDrawingThread(stage)) = stage.as_mut() {
         log("new drawing surface, loading the pictures again");
         stage.app.pictures_lost(player);
+        stage.app.watch.blur = blur.ok();
         stage.gl = gl;
         // The old painter's pictures went with the old surface: there is nothing to delete.
         std::mem::forget(std::mem::replace(&mut stage.painter, painter));
@@ -246,7 +292,8 @@ pub extern "system" fn Java_faraway_lamma_Native_surface(_: JNIEnv, _: JClass) {
             wake();
         }
     });
-    let app = App::new(&ctx, player, setup.files.clone());
+    let mut app = App::new(&ctx, player, setup.files.clone());
+    app.watch.blur = blur.ok();
     *stage = Some(OnDrawingThread(Stage { ctx, gl, painter, app, started: Instant::now(), surfaces: 0 }));
 }
 
@@ -363,6 +410,55 @@ pub extern "system" fn Java_faraway_lamma_Native_file(mut env: JNIEnv, _: JClass
     input(|i| i.file = Some(path));
 }
 
+/// A button on the room's notification, the lock screen or the headphones (`Press`).
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_faraway_lamma_Native_press(_: JNIEnv, _: JClass, what: jint, ms: jlong) {
+    if let Some(press) = Press::from_number(what, ms as f64 / 1000.0) {
+        input(|i| i.outside.presses.push(press));
+    }
+}
+
+/// Another app needs the speaker (a call, say), or gave it back.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_faraway_lamma_Native_quiet(_: JNIEnv, _: JClass, on: jboolean) {
+    input(|i| i.outside.quiet = Some(on != 0));
+}
+
+/// Lamma was swiped away from the recent apps.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_faraway_lamma_Native_swiped(_: JNIEnv, _: JClass) {
+    input(|i| i.outside.swiped = true);
+}
+
+/// Lamma left the screen, or is back on it.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_faraway_lamma_Native_away(_: JNIEnv, _: JClass, away: jboolean) {
+    AWAY.store(away != 0, Ordering::Release);
+}
+
+/// In place of a frame while Lamma is off the screen. Answers whether the phone has to stay
+/// awake: a film plays, or is being fetched.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_faraway_lamma_Native_tick(mut env: JNIEnv, _: JClass) -> jboolean {
+    WOKEN.store(false, Ordering::Release);
+    let mut stage = STAGE.lock().unwrap();
+    // Back on the screen while this waited its turn: frames have taken over.
+    if !AWAY.load(Ordering::Acquire) {
+        return 0;
+    }
+    let Some(OnDrawingThread(stage)) = stage.as_mut() else { return 0 };
+    let (outside, density) = {
+        let mut i = INPUT.lock().unwrap();
+        (std::mem::take(&mut i.outside), i.density)
+    };
+    stage.app.leave_screen();
+    stage.app.unseen(&stage.ctx, outside);
+    for wish in std::mem::take(&mut stage.app.asks) {
+        ask(&mut env, density, wish);
+    }
+    stage.app.busy().into()
+}
+
 /// What is on the screen right now, small and blurred, to lie behind a sheet. Without it (an
 /// odd phone) the sheet just darkens the screen.
 fn behind(gl: &glow::Context, ctx: &Context, size: [u32; 2], density: f32) -> Option<egui::TextureHandle> {
@@ -429,6 +525,7 @@ pub extern "system" fn Java_faraway_lamma_Native_draw(mut env: JNIEnv, _: JClass
             shared: i.shared.take(),
             phone: i.phone.take(),
             file: i.file.take(),
+            outside: std::mem::take(&mut i.outside),
         };
         (i.size, density, raw, news)
     };

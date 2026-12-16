@@ -1,10 +1,12 @@
 //! Everything the phone app keeps between frames, and which screen shows.
 
+use crate::behind::{Behind, Card, Outside};
 use crate::field::{Typed, Typing, Writing};
 use crate::home::{self, Home};
 use crate::join::Join;
 use crate::lists::Lists;
 use crate::room::{Over, Overs, Phone};
+use crate::watch::{Turn, Watch};
 use egui::{CentralPanel, Context, Frame as Ground, Rect, TextureHandle, Ui, pos2, vec2};
 use lamma_core::player::Player;
 use lamma_core::session::{Act, Link, Session, Stage};
@@ -43,6 +45,13 @@ pub enum Ask {
     Open(String),
     /// Keep the screen on, or let it sleep again.
     Awake(bool),
+    /// Hide Android's own bars, for the film sideways.
+    Full(bool),
+    /// Which way up the phone should be.
+    Turn(Turn),
+    /// We are in a room: keep us running, with this on the notification.
+    Room(Card),
+    RoomOver,
 }
 
 /// What Android brought since the last frame.
@@ -64,6 +73,7 @@ pub struct News {
     pub shared: Option<String>,
     /// The address of a film that was just picked.
     pub film: Option<String>,
+    pub outside: Outside,
 }
 
 pub struct App {
@@ -89,7 +99,10 @@ pub struct App {
     pub ridge: Option<TextureHandle>,
     /// Where notices sit on this screen, when not above the bottom bar.
     pub toasts_above: Option<f32>,
+    pub watch: Watch,
+    pub behind: Behind,
     awake: bool,
+    full: bool,
     /// The screen behind a sheet, blurred. A sheet about to open wants a new one, and waits
     /// for the frame without it to be drawn first.
     pub veil: Option<TextureHandle>,
@@ -136,7 +149,10 @@ impl App {
             phone: None,
             ridge: None,
             toasts_above: None,
+            watch: Watch::default(),
+            behind: Behind::default(),
             awake: false,
+            full: false,
             veil: None,
             veil_wanted: false,
             asks: Vec::new(),
@@ -156,6 +172,9 @@ impl App {
         self.veil = None;
         self.ridge = None;
         self.me.pictures_lost();
+        self.watch.pictures_lost();
+        // It may be a new window, which knows nothing of what the old one was asked.
+        (self.awake, self.full) = (false, false);
         self.session.poster = None;
         self.session.backdrop = None;
         self.session.player = player.ok();
@@ -164,7 +183,8 @@ impl App {
     pub fn frame(&mut self, ctx: &Context, news: News) {
         self.motion = Motion { reduced: news.reduced_motion }.with_override(self.session.prefs.reduce_motion);
         self.session.reduced_motion = self.motion.reduced;
-        self.session.chat_open = self.overs.open == Some(Over::Chat);
+        self.on_screen();
+        self.session.chat_open = self.overs.open == Some(Over::Chat) || (self.session.player_showing() && self.watch.chat_in_sight());
         if self.session.chat_open {
             self.session.unread = 0;
         }
@@ -181,6 +201,7 @@ impl App {
             self.typing.close(&mut self.asks);
         }
         self.keyboard_was_up = keyboard_up;
+        self.from_outside(news.outside);
         self.typing.take_in(news.typed);
         // A sheet opened during this frame shows in the next one, over a picture of this one.
         let (join, over) = (self.join.open, self.overs.open);
@@ -227,12 +248,16 @@ impl App {
         let insets = news.insets;
         CentralPanel::default().frame(Ground::NONE.fill(color::NIGHT)).show(ctx, |ui| {
             let safe = insets.shrink(screen);
-            if self.me.open && !self.session.player_showing() {
+            // The film starting ends whatever was being changed about you.
+            if self.me.open && self.session.player_showing() {
+                self.close_me();
+            }
+            if self.me.open {
                 self.toasts_above = Some(safe.bottom() - 12.0);
                 return self.me_screen(ui, screen, safe);
             }
             if self.session.in_room() {
-                return if self.session.player_showing() { self.watch_screen(ui, screen, safe) } else { self.lobby_screen(ui, screen, safe) };
+                return if self.session.player_showing() { self.watch_screen(ui, screen, insets, news.keyboard) } else { self.lobby_screen(ui, screen, safe) };
             }
             let page = Rect::from_min_max(safe.min, pos2(screen.right() - insets.right, screen.bottom() - insets.bottom - NAVBAR_H));
             match self.tab {
@@ -280,6 +305,18 @@ impl App {
             self.awake = awake;
             self.asks.push(Ask::Awake(awake));
         }
+        let full = self.session.player_showing() && self.watch.sideways;
+        if full != self.full {
+            self.full = full;
+            self.asks.push(Ask::Full(full));
+        }
+        // Out of the film, the phone turns as it is held again.
+        if !self.session.player_showing() && std::mem::take(&mut self.watch.shown) {
+            self.watch.locked = false;
+            self.watch.chat = false;
+            self.asks.push(Ask::Turn(Turn::Free));
+        }
+        self.tell_android();
         // Friends' status keeps moving in a room; at rest the phone draws nothing at all.
         if self.in_or_entering() {
             ctx.request_repaint_after(Duration::from_millis(500));
@@ -302,6 +339,7 @@ impl App {
             self.close_over();
         } else if self.me.open && !self.session.player_showing() {
             self.close_me();
+        } else if self.session.player_showing() && self.back_from_film() {
         } else if self.session.in_room() {
             self.open_over(Over::Leave);
         } else if self.in_or_entering() || self.join.open {

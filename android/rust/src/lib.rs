@@ -11,7 +11,8 @@
 //! * `me`: your name, character, colour and face.
 //! * `relay`: a relay of one's own.
 //! * `room`: what opens over a room: leaving, settings, getting the film, chat.
-//! * `watch`: the film (a stand-in for now).
+//! * `watch`: the film, its room and its chat. `controls`: the buttons over it and the timeline.
+//!   `react`: reactions. `behind`: the room while Lamma isn't on the screen.
 //! * `skips`: the scenes a room skips.
 //! * `veil`: the blurred screen behind a sheet.
 //! * `field`: a text box. Android does the typing, so every keyboard works.
@@ -22,9 +23,19 @@
 // type and open films are built, so do those parts in a build without the check page.
 #![cfg_attr(not(all(target_os = "android", feature = "check")), allow(dead_code))]
 
+// Emoji in chat are drawn by the desktop's own file, which looks for these two names.
+extern crate self as eframe;
+pub use egui;
+use lamma_design as ld;
+#[path = "../../../src/emoji.rs"]
+#[allow(dead_code)]
+mod emoji;
+
 mod app;
+mod behind;
 #[cfg(feature = "check")]
 mod check;
+mod controls;
 mod field;
 mod friends;
 mod home;
@@ -32,6 +43,7 @@ mod join;
 mod lists;
 mod lobby;
 mod me;
+mod react;
 mod relay;
 mod room;
 #[cfg(test)]

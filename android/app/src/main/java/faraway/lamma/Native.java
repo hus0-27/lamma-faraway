@@ -34,8 +34,28 @@ final class Native {
     static native void phone(long free, boolean metered);
     static native void file(String path);
 
+    // While Lamma is off the screen (RoomService).
+    static native void away(boolean away);
+    /** In place of draw(). True while the phone has to stay awake. */
+    static native boolean tick();
+    static native void press(int what, long ms);
+    static native void quiet(boolean on);
+    static native void swiped();
+
+    /** From Rust, on any thread: the room's notification, from now on. */
+    static void room(String title, String with, String poster, boolean on, boolean playing, long at, long length) {
+        RoomService.show(app, new RoomService.Card(title, with, poster, on, playing, at, length));
+    }
+
+    /** From Rust, on any thread: we left the room. */
+    static void roomOver() { RoomService.end(); }
+
     /** From Rust, on any thread: something changed, draw. */
     static void wake() {
+        if (RoomService.isAway()) {
+            RoomService.soon();
+            return;
+        }
         MainActivity w = window;
         if (w != null) w.surface.requestRender();
     }

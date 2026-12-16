@@ -2,9 +2,10 @@
 
 use crate::app::{App, Ask};
 use crate::home::broken;
+use crate::emoji;
 use egui::{Align2, Color32, Context, Rect, ScrollArea, Sense, Ui, UiBuilder, Vec2, WidgetInfo, WidgetType, pos2, vec2};
 use lamma_core::media;
-use lamma_core::session::Act;
+use lamma_core::session::{Act, Stage};
 use lamma_design::icons::{self, Icon};
 use lamma_design::mobile::sheet::{Floor, Sheet, SheetEvent};
 use lamma_design::mobile::tokens::{BUTTON_H, BUTTON_H_2, TOUCH, text};
@@ -32,10 +33,14 @@ pub enum Over {
     NewList,
     EditList,
     Relay,
+    /// The room during the film: who to ask over, the lobby, its settings, leaving.
+    Menu,
+    /// The film's sound and subtitles, for this phone.
+    Tracks,
 }
 
 impl Over {
-    const ALL: [Over; 12] = [Over::Leave, Over::Settings, Over::Fetch, Over::Chat, Over::Invite, Over::Friend, Over::Overlay, Over::Find, Over::Entry, Over::NewList, Over::EditList, Over::Relay];
+    const ALL: [Over; 14] = [Over::Leave, Over::Settings, Over::Fetch, Over::Chat, Over::Invite, Over::Friend, Over::Overlay, Over::Find, Over::Entry, Over::NewList, Over::EditList, Over::Relay, Over::Menu, Over::Tracks];
 
     /// Makes no sense without a room around it.
     fn needs_room(self) -> bool {
@@ -98,7 +103,7 @@ impl App {
         // The film starting puts away what belongs to the lobby.
         let showing = self.session.player_showing();
         let started = showing && !std::mem::replace(&mut self.overs.showing, showing);
-        if (!self.session.in_room() && self.overs.open.is_some_and(Over::needs_room)) || (started && matches!(self.overs.open, Some(Over::Fetch | Over::Settings | Over::Invite))) {
+        if (!self.session.in_room() && self.overs.open.is_some_and(Over::needs_room)) || (started && matches!(self.overs.open, Some(Over::Fetch | Over::Settings | Over::Invite | Over::Chat))) {
             if self.overs.open.take() == Some(Over::Chat) {
                 self.typing.close(&mut self.asks);
             }
@@ -120,6 +125,8 @@ impl App {
                 Over::NewList => self.new_list_inside(ui, floor),
                 Over::EditList => self.edit_list_inside(ui),
                 Over::Relay => self.relay_inside(ui),
+                Over::Menu => self.menu_inside(ui),
+                Over::Tracks => self.sound_inside(ui, floor),
             });
             self.overs.sheets[i].1 = sheet;
             if event == SheetEvent::Dismissed {
@@ -318,6 +325,84 @@ impl App {
         }
     }
 
+    /// The room, from the film: everything that has no button of its own there.
+    fn menu_inside(&mut self, ui: &mut Ui) {
+        let (faces, _) = crate::lobby::everyone(self);
+        let note = match faces.len() {
+            1 => "Nobody else is here yet".to_string(),
+            n => format!("{n} of you are watching"),
+        };
+        let row = top(ui, "This room", &note);
+        let s = &self.session;
+        let mut list = vec![(Icon::Share, "Invite friends"), (Icon::Lobby, "Back to the lobby")];
+        if s.episode.is_some() && s.intro_mark.is_none() && s.stage == Stage::Watching {
+            list.push((Icon::SkipIntro, "The intro starts here"));
+        }
+        list.extend([(Icon::Settings, "Room settings"), (Icon::Leave, "Leave the party")]);
+        // Sideways they stand in two columns, or the last ones would fall off the screen.
+        let columns = if row.width() > 520.0 { 2 } else { 1 };
+        let width = (row.width() - 16.0 * (columns - 1) as f32) / columns as f32;
+        let mut chosen = None;
+        let start = row.min - vec2(0.0, 10.0);
+        for (i, (icon, words)) in list.iter().enumerate() {
+            let at = Rect::from_min_size(start + vec2((i % columns) as f32 * (width + 16.0), (i / columns) as f32 * 52.0), vec2(width, 52.0));
+            let resp = ui.interact(at, ui.id().with(("menu", i)), Sense::click());
+            resp.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, *words));
+            let p = ui.painter();
+            if resp.is_pointer_button_down_on() {
+                p.rect_filled(at.expand2(vec2(8.0, 0.0)), radius::M, color::SMOKE);
+            }
+            let tone = if *icon == Icon::Leave { color::BAD } else { color::WOOL };
+            icons::paint(p, Rect::from_center_size(at.left_center() + vec2(12.0, 0.0), Vec2::splat(20.0)), *icon, if *icon == Icon::Leave { tone } else { color::TEXT_2 });
+            p.text(at.left_center() + vec2(38.0, 0.0), Align2::LEFT_CENTER, *words, theme::body(text::BODY), tone);
+            theme::focus_ring(p, at, radius::M, &resp);
+            if resp.clicked() {
+                chosen = Some(*icon);
+            }
+        }
+        let rows = list.len().div_ceil(columns);
+        ui.allocate_rect(Rect::from_min_size(start, vec2(row.width(), rows as f32 * 52.0)), Sense::hover());
+        let Some(chosen) = chosen else { return };
+        self.overs.open = None;
+        match chosen {
+            Icon::Share => self.invite_someone(),
+            Icon::Lobby => {
+                // Only this phone steps out; the others keep watching.
+                let s = &mut self.session;
+                s.record_history();
+                s.set_paused(true);
+                s.stage = Stage::Lobby;
+                s.ready = false;
+                s.tray_open = false;
+                s.send_presence();
+            }
+            Icon::SkipIntro => self.session.mark_intro(),
+            Icon::Settings => self.open_over(Over::Settings),
+            _ => self.open_over(Over::Leave),
+        }
+    }
+
+    /// The film's subtitles and sound, straight from the film.
+    fn sound_inside(&mut self, ui: &mut Ui, floor: &Floor) {
+        let row = top(ui, "Subtitles and sound", "Only for you, on this phone");
+        let Some(player) = &self.session.player else { return };
+        let (sounds, subs) = (player.audio_tracks(), player.sub_tracks());
+        let none = subs.iter().all(|t| !t.2);
+        let mut list: Vec<((Tracks, Option<i64>), String, bool)> = vec![((Tracks::Subtitles, None), "No subtitles".into(), none)];
+        list.extend(subs.into_iter().map(|(id, label, on)| ((Tracks::Subtitles, Some(id)), label, on)));
+        // One soundtrack is no choice.
+        if sounds.len() > 1 {
+            list.extend(sounds.into_iter().map(|(id, label, on)| ((Tracks::Sound, Some(id)), format!("Sound: {label}"), on)));
+        }
+        let tallest = (floor.screen.height() - floor.top_inset - floor.bottom_inset - 130.0).clamp(96.0, 420.0);
+        match choices(ui, row, tallest, &list) {
+            Some((Tracks::Sound, Some(id))) => player.select_audio(id),
+            Some((Tracks::Subtitles, id)) => player.select_subtitle(id),
+            _ => return,
+        }
+        self.overs.open = None;
+    }
+
     fn overlay_inside(&mut self, ui: &mut Ui) {
         let row = top(ui, "Chat over the film", "How long a line stays. Only for you.");
         let now = self.session.prefs.overlay_seconds;
@@ -352,8 +437,16 @@ impl App {
             ui.spacing_mut().item_spacing.y = 0.0;
             let width = at.width();
             for m in &self.session.messages {
-                let rows = broken(ui.painter(), &m.text, &theme::body(text::BODY), width - 40.0, usize::MAX);
-                let (rect, resp) = ui.allocate_exact_size(vec2(width, 24.0 + 21.0 * rows.len() as f32 + 11.0), Sense::hover());
+                let tint = if m.earlier { color::TEXT_2 } else { color::WOOL };
+                // Words alone are broken by us, so Arabic stands at the right edge; with emoji or
+                // a reaction among them they are laid out around the pictures.
+                let pictures = (!emoji::find(&m.text).is_empty()).then(|| {
+                    let side = if emoji::only_emoji(&m.text) { 40.0 } else { 22.0 };
+                    emoji::layout(ui, &m.text, theme::body(text::BODY), tint, width - 40.0, side)
+                });
+                let rows = if pictures.is_some() { Vec::new() } else { broken(ui.painter(), &m.text, &theme::body(text::BODY), width - 40.0, usize::MAX) };
+                let tall = pictures.as_ref().map_or(21.0 * rows.len() as f32, |l| l.galley.size().y);
+                let (rect, resp) = ui.allocate_exact_size(vec2(width, 24.0 + tall + 11.0), Sense::hover());
                 resp.widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, format!("{}: {}", m.who, m.text)));
                 if !ui.is_rect_visible(rect) {
                     continue;
@@ -362,13 +455,17 @@ impl App {
                 self.avatars.paint_identity(p, Rect::from_min_size(rect.min + vec2(0.0, 3.0), Vec2::splat(29.0)), &m.identity);
                 let tone = if m.mine { color::AMBER } else { color::WOOL };
                 p.text(rect.min + vec2(40.0, 11.0), Align2::LEFT_CENTER, bidi::visual(&m.who), theme::semibold(text::SMALL), tone);
-                let time = if m.movie_time > 0.0 { lamma_core::session::clock(m.movie_time) } else { m.local_time.clone() };
+                let time = if m.movie_time > 0.0 { crate::controls::clock(m.movie_time, false) } else { m.local_time.clone() };
                 p.text(pos2(rect.right(), rect.top() + 11.0), Align2::RIGHT_CENTER, time, theme::mono(11.0), color::TEXT_3);
                 let rtl = bidi::starts_rtl(&m.text);
+                if let Some(laid) = &pictures {
+                    let x = if rtl { rect.right() - laid.galley.size().x } else { rect.left() + 40.0 };
+                    emoji::paint(laid, p, pos2(x, rect.top() + 24.0), &mut self.watch.emoji, &mut self.avatars, &m.identity, 1.0);
+                }
                 for (i, row) in rows.iter().enumerate() {
                     let y = rect.top() + 24.0 + 21.0 * i as f32;
                     let (x, align) = if rtl { (rect.right(), Align2::RIGHT_TOP) } else { (rect.left() + 40.0, Align2::LEFT_TOP) };
-                    p.text(pos2(x, y), align, row, theme::body(text::BODY), if m.earlier { color::TEXT_2 } else { color::WOOL });
+                    p.text(pos2(x, y), align, row, theme::body(text::BODY), tint);
                 }
             }
         });
