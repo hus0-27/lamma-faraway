@@ -1,13 +1,15 @@
 # Lamma Faraway website
 
-The landing page, download page, terms and invite pages, served by Vercel from this folder
-(project root directory: `site`).
+Next.js (App Router) on Vercel, project root `site/`. Built from the "Lamma Faraway design
+system" canvas (website V2), with GSAP (ScrollTrigger, SplitText, DrawSVG, MotionPath) and
+Lenis for the scroll scenes.
 
-- `design/` holds the pages exported from the "Lamma Faraway design system" canvas.
-  `python3 site/make.py` turns them into `public/` (run it after exporting new versions).
-- `public/js/dc.js` draws those pages in the browser with Preact (`public/js/preact.js`, MIT).
-- `api/release.js` (`/api/release`) and `api/get.js` (`/get/mac-arm`, `/get/windows`, …) read the
-  `latest` GitHub release. While the repository is private, set `GITHUB_TOKEN` in Vercel to a
-  fine-grained token with read-only Contents access to this repository.
-- `api/join.js` serves `/join/<code>?h=<host>&f=<film>&n=<people>`: the invite page, with a
-  link preview drawn by `api/og.js`. Nothing is stored; everything comes from the link.
+- `app/page.tsx`: the landing page. Its scenes live in `components/landing/`.
+- `app/download`, `app/terms`: the download and terms pages.
+- `app/join/[code]`: the page an invite link opens (`/join/<code>?h=<host>&f=<film>&n=<people>`),
+  with a link preview drawn by `app/api/og`. Nothing is stored; it all comes from the link.
+- `app/get/[file]` and `app/api/release`: read the `latest` GitHub release. While the
+  repository is private, set `GITHUB_TOKEN` in Vercel (fine-grained, read-only Contents).
+- `public/b/`: pictures from the design system, by their id there.
+
+Run it: `cd site && npm install && npm run dev`.

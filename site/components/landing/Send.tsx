@@ -1,0 +1,95 @@
+'use client';
+import { useRef } from 'react';
+import { CAST } from '@/lib/faces';
+import { Face } from '../Face';
+import { gsap, MQ, useGSAP } from './gsap';
+
+// The painting is 1527 × 647: Hussam's hut on the left, Rania's cabin on the right.
+const ARC = 'M150 468 C 430 60, 1120 40, 1414 486';
+const SIZE = 2.1; // GB
+
+export function Send() {
+  const root = useRef<HTMLElement>(null);
+
+  useGSAP(() => {
+    const pct = root.current!.querySelector<HTMLElement>('[data-pct]')!;
+    const mm = gsap.matchMedia();
+    mm.add(MQ.motion, () => {
+      const tl = gsap.timeline({
+        defaults: { ease: 'none' },
+        scrollTrigger: { trigger: root.current, start: 'top top', end: '+=170%', scrub: 0.6, pin: '[data-pin]', anticipatePin: 1 },
+      });
+      const bubble = { autoAlpha: 1, y: 0, scale: 1, duration: 0.06, ease: 'back.out(1.6)' };
+      const progress = { p: 0 };
+      tl.fromTo('[data-say="rania"]', { autoAlpha: 0, y: 10, scale: 0.96 }, bubble, 0.04)
+        .fromTo('[data-say="hussam"]', { autoAlpha: 0, y: 10, scale: 0.96 }, bubble, 0.13)
+        .fromTo('[data-arc]', { drawSVG: '0%' }, { drawSVG: '100%', duration: 0.62 }, 0.22)
+        .fromTo('[data-packet]', { autoAlpha: 0 }, { autoAlpha: 1, duration: 0.03 }, 0.22)
+        .to('[data-packet]', { motionPath: { path: '[data-arc-path]', align: '[data-arc-path]', alignOrigin: [0.5, 0.5], autoRotate: false }, duration: 0.62 }, 0.22)
+        .to(progress, { p: 1, duration: 0.62, onUpdate: () => { pct.textContent = `${(progress.p * SIZE).toFixed(1)} of ${SIZE} GB · ${Math.round(progress.p * 100)}%`; } }, 0.22)
+        .fromTo('[data-meter]', { scaleX: 0 }, { scaleX: 1, duration: 0.62 }, 0.22)
+        .to('[data-packet]', { autoAlpha: 0, scale: 0.4, duration: 0.04 }, 0.84)
+        .fromTo('[data-glow]', { autoAlpha: 0 }, { autoAlpha: 1, duration: 0.08 }, 0.82)
+        .fromTo('[data-done]', { autoAlpha: 0, y: 12, scale: 0.96 }, { autoAlpha: 1, y: 0, scale: 1, duration: 0.08, ease: 'back.out(1.6)' }, 0.88)
+        .to({}, { duration: 0.06 });
+    });
+    mm.add(MQ.still, () => {
+      gsap.set('[data-say], [data-done], [data-glow]', { autoAlpha: 1 });
+      gsap.set('[data-meter]', { scaleX: 1 });
+      pct.textContent = `${SIZE} of ${SIZE} GB · 100%`;
+    });
+  }, { scope: root });
+
+  return (
+    <section ref={root} className="relative">
+      <div data-pin className="relative flex min-h-[100svh] flex-col justify-center overflow-hidden md:h-[100svh]">
+        <div className="relative z-10 mx-auto w-full max-w-[1240px] px-6 pt-24 md:absolute md:inset-x-0 md:top-0 md:px-10 md:pt-[14svh]">
+          <p className="eyebrow"><span className="text-dim">02</span>&ensp;no copy? no problem</p>
+          <h2 className="mt-4 max-w-[13ch] text-[clamp(34px,4.2vw,58px)] font-semibold leading-[1.02] tracking-[-0.035em]">A friend sends it straight to you.</h2>
+          <p className="mt-5 max-w-[42ch] text-[clamp(16px,1.35vw,19px)] leading-[1.55] text-mist">The film goes from their computer to yours, in its original quality. No uploading it anywhere, no waiting for a link.</p>
+        </div>
+
+        <div className="relative mt-10 aspect-[1527/647] w-full md:absolute md:inset-x-0 md:bottom-0 md:mt-0">
+          <img src="/b/edb91ec29578a4b9b021e355276bfef4.webp" alt="Two cabins on far shores of a sea at night, a full moon between them" className="absolute inset-0 h-full w-full object-cover" loading="lazy" />
+          <div className="pointer-events-none absolute inset-x-0 top-0 h-[45%] bg-gradient-to-b from-night to-transparent" />
+          <svg viewBox="0 0 1527 647" preserveAspectRatio="xMidYMid slice" className="absolute inset-0 h-full w-full" aria-hidden="true">
+            <defs>
+              <filter id="soft" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="14" /></filter>
+              <linearGradient id="beam" x1="0" x2="1"><stop offset="0" stopColor="#FFB547" /><stop offset="1" stopColor="#FFE2A0" /></linearGradient>
+            </defs>
+            <path data-arc-path d={ARC} fill="none" stroke="none" />
+            <path d={ARC} fill="none" stroke="rgba(255,255,255,.12)" strokeWidth="2" strokeDasharray="2 10" strokeLinecap="round" />
+            <path data-arc d={ARC} fill="none" stroke="url(#beam)" strokeWidth="3.5" strokeLinecap="round" style={{ filter: 'drop-shadow(0 0 8px rgba(255,181,71,.8))' }} />
+            <circle data-glow cx="1416" cy="494" r="46" fill="#FFC56A" filter="url(#soft)" opacity="0" />
+            <g data-packet opacity="0">
+              <circle r="30" fill="#FFB547" opacity=".35" filter="url(#soft)" />
+              <rect x="-17" y="-24" width="34" height="48" rx="5" fill="#16131C" stroke="#FFB547" strokeWidth="2" />
+              <image href="/b/4bb9c386e3b158fd9f58b8a9b8a9d8f1.webp" x="-15" y="-22" width="30" height="44" preserveAspectRatio="xMidYMid slice" />
+            </g>
+          </svg>
+
+          <div className="pointer-events-none absolute right-[3%] top-[-6%] flex flex-col items-end gap-2 md:top-[36%]">
+            <p data-say="rania" className="bubble invisible opacity-0"><Face kind="cloud" mood="sad" size={24} /><b style={{ color: CAST.rania.ink }}>Rania</b> wait, I don’t have it</p>
+          </div>
+          <div className="pointer-events-none absolute left-[3%] top-[20%] md:top-[46%]">
+            <p data-say="hussam" className="bubble invisible opacity-0"><Face kind="llama" size={24} /><b style={{ color: CAST.hussam.ink }}>Hussam</b> sending it. same quality as mine</p>
+          </div>
+        </div>
+
+        <div className="relative z-10 mx-auto mb-16 mt-8 w-full max-w-[460px] px-6 md:absolute md:inset-x-0 md:bottom-[5svh] md:mb-0">
+          <div className="rounded-2xl border border-white/10 bg-ink/80 p-4 shadow-2xl backdrop-blur-xl">
+            <div className="flex items-center justify-between text-[14px]">
+              <span className="font-semibold">The Long Ridge.mkv</span>
+              <span data-pct className="tc">0.0 of {SIZE} GB · 0%</span>
+            </div>
+            <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-white/10"><div data-meter className="h-full origin-left scale-x-0 rounded-full bg-amber" /></div>
+            <p data-done className="invisible mt-3 flex items-center gap-2 text-[14px] text-mint opacity-0">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7" /></svg>
+              Rania has it now. Same file, checked.
+            </p>
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}

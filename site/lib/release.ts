@@ -1,0 +1,69 @@
+// The latest Lamma release on GitHub. Shared by the pages (at build time, refreshed every
+// five minutes), /api/release and /get/<kind>.
+// GITHUB_TOKEN (optional, a fine-grained token with read-only "Contents" access to the
+// repository) lets the site read releases while the repository is private.
+
+export const REPO = process.env.LAMMA_REPO || 'hus0-27/lamma-faraway';
+export const MAC_MIN = process.env.MAC_MIN || '15';
+
+export type Kind = 'mac-arm' | 'mac-intel' | 'windows' | 'windows-zip' | 'android';
+export type ReleaseFile = { name: string; size: number; sha256: string | null; api: string; direct: string; updated: string };
+export type Release = { version: string; published: string | null; files: Partial<Record<Kind, ReleaseFile>> };
+/** What the browser may see (no API addresses). */
+export type PublicRelease = { version: string; macMin: string; files: Partial<Record<Kind, { size: number; sha256: string | null }>> };
+
+function headers(extra?: Record<string, string>) {
+  const h: Record<string, string> = { 'User-Agent': 'lamma-site', Accept: 'application/vnd.github+json', ...extra };
+  if (process.env.GITHUB_TOKEN) h.Authorization = 'Bearer ' + process.env.GITHUB_TOKEN;
+  return h;
+}
+
+function kindOf(name: string): Kind | null {
+  const n = name.toLowerCase();
+  if (n.endsWith('.dmg')) return /x86_64|x64|intel/.test(n) ? 'mac-intel' : 'mac-arm';
+  if (n.endsWith('setup.exe')) return 'windows';
+  if (n.endsWith('windows.zip')) return 'windows-zip';
+  if (n.endsWith('.apk')) return 'android';
+  return null;
+}
+
+export async function latest(): Promise<Release> {
+  const r = await fetch(`https://api.github.com/repos/${REPO}/releases/tags/latest`, { headers: headers(), next: { revalidate: 300 } });
+  if (!r.ok) throw new Error('GitHub answered ' + r.status);
+  const rel = await r.json();
+  const files: Release['files'] = {};
+  let version = '';
+  for (const a of rel.assets || []) {
+    const kind = kindOf(a.name);
+    if (!kind) continue;
+    const m = String(a.name).match(/(\d+\.\d+\.\d+)/);
+    if (m && !version) version = m[1];
+    files[kind] = {
+      name: a.name, size: a.size, updated: a.updated_at,
+      sha256: typeof a.digest === 'string' && a.digest.startsWith('sha256:') ? a.digest.slice(7) : null,
+      api: a.url, direct: a.browser_download_url,
+    };
+  }
+  return { version: version ? 'v' + version : '', published: rel.published_at ?? null, files };
+}
+
+export async function publicRelease(): Promise<PublicRelease | null> {
+  try {
+    const rel = await latest();
+    const files: PublicRelease['files'] = {};
+    for (const [k, f] of Object.entries(rel.files)) if (f) files[k as Kind] = { size: f.size, sha256: f.sha256 };
+    return { version: rel.version, macMin: MAC_MIN, files };
+  } catch {
+    return null;
+  }
+}
+
+/** Where the browser should go to download one file. */
+export async function downloadUrl(file: ReleaseFile): Promise<string> {
+  if (!process.env.GITHUB_TOKEN) return file.direct;
+  // Private repository: GitHub answers the asset API with a short-lived signed link.
+  const r = await fetch(file.api, { headers: headers({ Accept: 'application/octet-stream' }), redirect: 'manual', cache: 'no-store' });
+  const to = r.headers.get('location');
+  if (r.status >= 300 && r.status < 400 && to) return to;
+  throw new Error('GitHub gave no download link (' + r.status + ')');
+}
