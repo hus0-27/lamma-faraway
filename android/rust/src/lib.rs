@@ -9,6 +9,7 @@
 //! * `lobby`: the room before the film.
 //! * `room`: what opens over a room: leaving, settings, getting the film, chat.
 //! * `watch`: the film (a stand-in for now).
+//! * `skips`: the scenes a room skips.
 //! * `veil`: the blurred screen behind a sheet.
 //! * `field`: a text box. Android does the typing, so every keyboard works.
 //! * `friends`: the friends on Home, the sheet about one, and asking them over.
@@ -29,6 +30,7 @@ mod lobby;
 mod room;
 #[cfg(test)]
 mod shots;
+mod skips;
 mod watch;
 #[cfg(target_os = "android")]
 mod shell;

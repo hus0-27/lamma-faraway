@@ -31,7 +31,7 @@ final class Native {
     static native void invite(String link);
     static native void film(String address);
     static native void phone(long free, boolean metered);
-    static native void subtitle(String path);
+    static native void file(String path);
 
     /** From Rust, on any thread: something changed, draw. */
     static void wake() {

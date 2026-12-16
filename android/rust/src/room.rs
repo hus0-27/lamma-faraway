@@ -253,8 +253,14 @@ impl App {
                     choice(ui, "Subtitles", tracks.1.iter().find(|t| t.2).map_or("Off".into(), |t| t.1.clone()), Tracks::Subtitles);
                 }
             }
+            let shared = self.session.skips.as_ref().map(|s| s.name.clone());
+            let (rect, _) = row(ui, "Scenes to skip", Some(shared.as_deref().unwrap_or("A .mcf or .skp file, for everyone")));
+            let add = Rect::from_center_size(pos2(right - 38.0, rect.center().y), vec2(76.0, 40.0));
+            if ui.push_id("skips", |ui| widgets::pill(ui, add, "Add", None).clicked()).inner {
+                pick = true;
+            }
             if pick {
-                self.asks.push(Ask::PickSubtitle);
+                self.asks.push(Ask::PickFile);
             }
             ui.allocate_rect(Rect::from_min_max(start, pos2(right, y)), Sense::hover());
             y - start.y

@@ -215,4 +215,23 @@ fn shots() {
     camera.shoot("lobby-invite", lobby);
     camera.app.overs.open = None;
     camera.row("row-lobby");
+    let skipping = |app: &mut App| {
+        in_a_room(app);
+        let text = "WEBVTT MovieContentFilter 1.1.0\n\n00:10:00.000 --> 00:10:20.000\nsex=high\n\n00:20:00.000 --> 00:20:04.000\nviolence=medium\n\n00:30:00.000 --> 00:30:01.000\nprofanity=low\n";
+        app.session.skips = Some(lamma_core::skips::parse("The.Long.Ridge.2024.mcf", text).unwrap());
+        app.session.skip_filter.shift = 1.0;
+    };
+    camera.shoot("lobby-skips", skipping);
+    camera.app.open_over(Over::Settings);
+    camera.shoot("lobby-settings", skipping);
+    camera.app.overs.open = None;
+    let watching = |app: &mut App| {
+        in_a_room(app);
+        app.session.stage = Stage::Watching;
+    };
+    camera.app.session.skips = None;
+    camera.app.session.covered = Some(("Hussam".into(), Instant::now()));
+    camera.shoot("watch-covered", watching);
+    camera.app.session.covered = None;
+    camera.row("row-watch");
 }

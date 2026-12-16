@@ -47,7 +47,7 @@ import javax.microedition.khronos.opengles.GL10;
  * keyboard, safe edges and files, and does the few things only Android can.
  */
 public class MainActivity extends Activity implements GLSurfaceView.Renderer {
-    private static final int PICK_FILM = 1, PICK_SUBTITLE = 2;
+    private static final int PICK_FILM = 1, PICK_FILE = 2;
 
     GLSurfaceView surface;
     private final Handler later = new Handler(Looper.getMainLooper());
@@ -91,18 +91,22 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
         if (Build.VERSION.SDK_INT >= 33) back = Native::back;
         Native.window = this;
         // Not again when Android brings the app back by itself.
-        if (saved == null) invited(getIntent());
+        if (saved == null) arrived(getIntent());
     }
 
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
-        invited(intent);
+        arrived(intent);
     }
 
-    /** A tapped invite link fills in the join sheet. */
-    private void invited(Intent intent) {
-        boolean again = (intent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0;
-        if (!again && Intent.ACTION_VIEW.equals(intent.getAction()) && intent.getData() != null) Native.invite(intent.getDataString());
+    /** What opened the app: a tapped invite link fills in the join sheet, a shared file goes to the room. */
+    private void arrived(Intent intent) {
+        if ((intent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return;
+        if (Intent.ACTION_VIEW.equals(intent.getAction()) && intent.getData() != null) Native.invite(intent.getDataString());
+        if (Intent.ACTION_SEND.equals(intent.getAction())) {
+            Uri shared = intent.getParcelableExtra(Intent.EXTRA_STREAM);
+            if (shared != null) new Thread(() -> bringFile(shared)).start();
+        }
     }
 
     @Override protected void onDestroy() {
@@ -186,7 +190,7 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
             case 7 -> getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("Lamma", text));
             case 8 -> startActivity(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text), null));
             case 9 -> Native.phone(getFilesDir().getUsableSpace(), getSystemService(ConnectivityManager.class).isActiveNetworkMetered());
-            case 10 -> startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), PICK_SUBTITLE);
+            case 10 -> startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), PICK_FILE);
             case 11 -> {
                 if (how != 0) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
                 else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -314,7 +318,7 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
         Uri picked = data == null ? null : data.getData();
         if (result != RESULT_OK || picked == null) return;
         // It may live in the cloud: never wait for it here.
-        if (request == PICK_SUBTITLE) new Thread(() -> bringSubtitle(picked)).start();
+        if (request == PICK_FILE) new Thread(() -> bringFile(picked)).start();
         if (request == PICK_FILM) new Thread(() -> bringFilm(picked)).start();
     }
 
@@ -346,18 +350,18 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
         return otherwise;
     }
 
-    /** Copies a picked subtitle file to where Rust can read it, under its own name. */
-    private void bringSubtitle(Uri from) {
-        File folder = new File(getCacheDir(), "subtitles"), to = new File(folder, nameOf(from, "subtitles.srt"));
+    /** Copies a small file (subtitles, scenes to skip) to where Rust can read it, under its own name. */
+    private void bringFile(Uri from) {
+        File folder = new File(getCacheDir(), "files"), to = new File(folder, nameOf(from, "subtitles.srt"));
         folder.mkdirs();
         try (InputStream in = getContentResolver().openInputStream(from); OutputStream out = new FileOutputStream(to)) {
             byte[] some = new byte[65536];
             // Rust turns away anything over 2 MB; no need to bring a whole film first.
             for (int n, all = 0; all < 3_000_000 && (n = in.read(some)) > 0; all += n) out.write(some, 0, n);
         } catch (Exception e) {
-            Log.e("Lamma", "could not bring the subtitles", e);
+            Log.e("Lamma", "could not bring the file", e);
         }
-        Native.subtitle(to.getPath());
+        Native.file(to.getPath());
     }
 
     private void paste() {

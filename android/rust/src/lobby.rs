@@ -330,7 +330,7 @@ impl App {
         if resp.clicked() {
             self.open_over(Over::Settings);
         }
-        y = row.bottom() + 10.0;
+        y = self.skips_card(ui, left, right, row.bottom() + 10.0);
 
         // --- The last thing said ---
         let row = Rect::from_min_max(pos2(left, y), pos2(right, y + 46.0));

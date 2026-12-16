@@ -66,9 +66,9 @@ struct Input {
     invite: Option<String>,
     film: Option<String>,
     phone: Option<Phone>,
-    subtitle: Option<String>,
+    file: Option<String>,
 }
-static INPUT: Mutex<Input> = Mutex::new(Input { size: [1, 1], density: 1.0, edges: [0.0; 5], reduced_motion: false, events: Vec::new(), typed: Vec::new(), back: false, pasted: None, invite: None, film: None, phone: None, subtitle: None });
+static INPUT: Mutex<Input> = Mutex::new(Input { size: [1, 1], density: 1.0, edges: [0.0; 5], reduced_motion: false, events: Vec::new(), typed: Vec::new(), back: false, pasted: None, invite: None, film: None, phone: None, file: None });
 
 /// Change what the next frame will see, and have it drawn.
 fn input(change: impl FnOnce(&mut Input)) {
@@ -138,7 +138,7 @@ fn ask(env: &mut JNIEnv, density: f32, ask: Ask) {
             8
         }
         Ask::Phone => 9,
-        Ask::PickSubtitle => 10,
+        Ask::PickFile => 10,
         Ask::Awake(on) => {
             how = on.into();
             11
@@ -344,11 +344,11 @@ pub extern "system" fn Java_faraway_lamma_Native_phone(_: JNIEnv, _: JClass, fre
     input(|i| i.phone = Some(Phone { free: free.max(0) as u64, metered: metered != 0 }));
 }
 
-/// A subtitle file was picked and copied here.
+/// A small file was picked or shared, and copied here.
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_faraway_lamma_Native_subtitle(mut env: JNIEnv, _: JClass, path: JString) {
+pub extern "system" fn Java_faraway_lamma_Native_file(mut env: JNIEnv, _: JClass, path: JString) {
     let path: String = env.get_string(&path).map(Into::into).unwrap_or_default();
-    input(|i| i.subtitle = Some(path));
+    input(|i| i.file = Some(path));
 }
 
 /// What is on the screen right now, small and blurred, to lie behind a sheet. Without it (an
@@ -415,7 +415,7 @@ pub extern "system" fn Java_faraway_lamma_Native_draw(mut env: JNIEnv, _: JClass
             invite: i.invite.take(),
             film: i.film.take(),
             phone: i.phone.take(),
-            subtitle: i.subtitle.take(),
+            file: i.file.take(),
         };
         (i.size, density, raw, news)
     };

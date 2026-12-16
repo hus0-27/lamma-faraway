@@ -36,7 +36,8 @@ pub enum Ask {
     Share(String),
     /// How much room there is, and whether the connection counts data.
     Phone,
-    PickSubtitle,
+    /// Choose a small file for the room: subtitles, or scenes to skip.
+    PickFile,
     /// Keep the screen on, or let it sleep again.
     Awake(bool),
 }
@@ -54,8 +55,8 @@ pub struct News {
     /// An invite link that was tapped somewhere on the phone.
     pub invite: Option<String>,
     pub phone: Option<Phone>,
-    /// A subtitle file that was picked, copied to where we can read it.
-    pub subtitle: Option<String>,
+    /// A small file that was picked or shared, copied to where we can read it.
+    pub file: Option<String>,
     /// The address of a film that was just picked.
     pub film: Option<String>,
 }
@@ -183,12 +184,15 @@ impl App {
         if let Some(phone) = news.phone {
             self.phone = Some(phone);
         }
-        if let Some(path) = news.subtitle {
+        if let Some(path) = news.file {
             // Android's picker shows every kind of file.
-            if lamma_core::subs::is_subtitle(&path) {
+            let ending = path.rsplit('.').next().unwrap_or_default().to_lowercase();
+            if matches!(ending.as_str(), "mcf" | "skp") {
+                self.session.share_skips(&path);
+            } else if lamma_core::subs::is_subtitle(&path) {
                 self.session.share_subtitle(&path);
             } else {
-                self.session.toasts.info("That isn't a subtitle file");
+                self.session.toasts.info("That isn't a subtitle or a skip file");
             }
         }
         self.toasts_above = None;
