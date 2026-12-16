@@ -187,7 +187,6 @@ impl Toasts {
             };
 
             let font = theme::medium(text::SMALL);
-            let galley = ctx.fonts(|f| f.layout_no_wrap(crate::bidi::visual(&toast.text).into_owned(), font, color::WOOL));
             let lead = if toast.who.is_some() {
                 28.0 + space::XS
             } else {
@@ -198,7 +197,15 @@ impl Toasts {
             } else {
                 0.0
             };
-            let size = Vec2::new(galley.size().x + lead + tail + space::M * 2.0 - 4.0, 44.0);
+            let chrome = lead + tail + space::M * 2.0 - 4.0;
+            // Too wide for the window (a phone, a narrow window): wrap into lines, so the
+            // words and the close button always stay on screen.
+            let room = (ctx.screen_rect().width() - 2.0 * space::M - chrome).max(120.0);
+            let lines = ctx.fonts(|f| wrap_lines(f, &toast.text, &font, room));
+            let shown = lines.iter().map(|l| crate::bidi::visual(l).into_owned()).collect::<Vec<_>>().join("\n");
+            let galley = ctx.fonts(|f| f.layout_no_wrap(shown, font, color::WOOL));
+            let size = Vec2::new(galley.size().x + chrome, (galley.size().y + 24.0).max(44.0));
+            let corner = if lines.len() > 1 { egui::CornerRadius::same(18) } else { radius::PILL };
             let rect =
                 Rect::from_center_size(Pos2::new(bottom_center.x, y - size.y / 2.0 + rise), size);
             y -= size.y + space::XS;
@@ -224,18 +231,18 @@ impl Toasts {
                 glass::paint_with_alpha(
                     painter,
                     rect,
-                    radius::PILL,
+                    corner,
                     GlassKind::Text,
                     backdrop,
                     alpha,
                 );
                 if lit > 0.0 {
-                    painter.rect_filled(rect, radius::PILL, color::WHITE_08.gamma_multiply(lit * alpha));
+                    painter.rect_filled(rect, corner, color::WHITE_08.gamma_multiply(lit * alpha));
                 }
                 let mut x = rect.left() + space::M - 2.0;
                 if let Some(who) = &toast.who {
                     let r = Rect::from_center_size(
-                        Pos2::new(x + 14.0, rect.center().y),
+                        Pos2::new(x + 14.0, rect.top() + 22.0),
                         Vec2::splat(28.0),
                     );
                     avatars.paint(
@@ -258,7 +265,7 @@ impl Toasts {
                         Level::Error => color::BAD,
                     };
                     painter.circle_filled(
-                        Pos2::new(x + 4.0, rect.center().y),
+                        Pos2::new(x + 4.0, rect.top() + 22.0),
                         4.0,
                         dot.gamma_multiply(alpha),
                     );
@@ -271,7 +278,7 @@ impl Toasts {
                 );
                 if toast.level == Level::Error {
                     let b = Rect::from_center_size(
-                        Pos2::new(rect.right() - 22.0, rect.center().y),
+                        Pos2::new(rect.right() - 22.0, rect.top() + 22.0),
                         Vec2::splat(28.0),
                     );
                     let resp = ui.interact(b, Id::new(("lamma-toast-x", toast.id)), Sense::click());
@@ -315,6 +322,41 @@ impl Toasts {
             ctx.request_repaint_after(w);
         }
     }
+}
+
+/// Break a notice into lines of at most `width`, at spaces, in reading order (each line is
+/// put into display order afterwards, so Arabic wraps correctly too). A word longer than a
+/// line is cut.
+fn wrap_lines(fonts: &egui::text::Fonts, text: &str, font: &egui::FontId, width: f32) -> Vec<String> {
+    let measure = |s: &str| fonts.layout_no_wrap(crate::bidi::visual(s).into_owned(), font.clone(), Color32::WHITE).size().x;
+    if measure(text) <= width {
+        return vec![text.to_string()];
+    }
+    let mut lines: Vec<String> = Vec::new();
+    let mut line = String::new();
+    for word in text.split(' ') {
+        let tried = if line.is_empty() { word.to_string() } else { format!("{line} {word}") };
+        if measure(&tried) <= width || line.is_empty() {
+            line = tried;
+        } else {
+            lines.push(std::mem::take(&mut line));
+            line = word.to_string();
+        }
+        // A single word wider than a line: cut it.
+        while measure(&line) > width && line.chars().count() > 1 {
+            let mut cut = line.chars().count() - 1;
+            while cut > 1 && measure(&line.chars().take(cut).collect::<String>()) > width {
+                cut -= 1;
+            }
+            let head: String = line.chars().take(cut).collect();
+            line = line.chars().skip(cut).collect();
+            lines.push(head);
+        }
+    }
+    if !line.is_empty() {
+        lines.push(line);
+    }
+    lines
 }
 
 #[cfg(test)]

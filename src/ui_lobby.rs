@@ -289,6 +289,7 @@ impl App {
         let mut act = None;
         let mut choose = false;
         let mut add_subtitle = false;
+        let mut add_skips = false;
         let mut leave = false;
         let mut copy = false;
         let mut copy_seat = false;
@@ -439,7 +440,7 @@ impl App {
                 ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
                 common::card().fill(SURFACE).show(ui, |ui| {
                     ui.set_width(side - 50.0);
-                    add_subtitle = self.room_card(ui);
+                    (add_subtitle, add_skips) = self.room_card(ui);
                 });
             });
         });
@@ -590,6 +591,9 @@ impl App {
         if add_subtitle {
             self.subtitle_dialog();
         }
+        if add_skips {
+            self.skips_dialog();
+        }
         if let Some(act) = act {
             self.act(act);
         }
@@ -598,9 +602,11 @@ impl App {
         let _ = (Instant::now, Duration::ZERO);
     }
 
-    /// The room's settings in the lobby. Returns true when "add a subtitle file" was pressed.
-    fn room_card(&mut self, ui: &mut Ui) -> bool {
+    /// The room's settings in the lobby. Returns which of "add subtitles" and "add a skip
+    /// file" were pressed.
+    fn room_card(&mut self, ui: &mut Ui) -> (bool, bool) {
         let mut add_subtitle = false;
+        let mut add_skips = false;
         ui.horizontal(|ui| {
             common::label(ui, "Room settings", theme::semibold(18.0), color::WOOL);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| common::label(ui, "applies to everyone", theme::body(text::SMALL), color::TEXT_3));
@@ -647,53 +653,75 @@ impl App {
             });
         });
         ui.add_space(10.0);
-        let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 44.0), Sense::click());
-        common::dashed(ui.painter(), rect, 14.0, Stroke::new(1.0_f32, color::TEXT_3));
-        let hover = ui.ctx().animate_bool_with_time(response.id.with("h"), response.hovered(), 0.12);
-        ui.painter().rect_filled(rect, CornerRadius::same(14), color::WHITE_08.gamma_multiply(hover));
-        ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, "+ Add a subtitle file for everyone", theme::medium(text::SMALL), color::WOOL);
-        theme::focus_ring(ui.painter(), rect, radius::M, &response);
-        add_subtitle |= response.clicked();
-
-        // Sound and subtitle tracks are your own choice, not the room's.
-        if let Some(p) = &self.player {
-            let (audio, subs) = (p.audio_tracks(), p.sub_tracks());
-            if audio.len() > 1 || !subs.is_empty() {
-                ui.add_space(14.0);
-                let line = ui.available_rect_before_wrap();
-                ui.painter().hline(line.x_range(), line.top(), Stroke::new(1.0_f32, color::LINE));
-                ui.add_space(10.0);
-                common::label(ui, "Only for you", theme::body(text::SMALL), color::TEXT_3);
-                let half = (ui.available_width() - 12.0) / 2.0;
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 12.0;
-                    if audio.len() > 1 {
-                        let on = audio.iter().find(|t| t.2).map_or("Sound".to_string(), |t| t.1.clone());
-                        egui::ComboBox::from_id_salt("lobby-sound").width(half).selected_text(on).show_ui(ui, |ui| {
-                            for (id, label, selected) in &audio {
-                                if ui.selectable_label(*selected, label).clicked() {
-                                    p.select_audio(*id);
-                                }
-                            }
-                        });
-                    }
-                    if !subs.is_empty() {
-                        let on = subs.iter().find(|t| t.2).map_or("Subtitles off".to_string(), |t| t.1.clone());
-                        egui::ComboBox::from_id_salt("lobby-subs").width(half).selected_text(on).show_ui(ui, |ui| {
-                            if ui.selectable_label(subs.iter().all(|t| !t.2), "Subtitles off").clicked() {
-                                p.select_subtitle(None);
-                            }
-                            for (id, label, selected) in &subs {
-                                if ui.selectable_label(*selected, label).clicked() {
-                                    p.select_subtitle(Some(*id));
-                                }
-                            }
-                        });
-                    }
-                });
+        // Two dashed buttons side by side: subtitles, and a skip file for scenes to pass over.
+        let row = ui.allocate_exact_size(vec2(ui.available_width(), 44.0), Sense::hover()).0;
+        let half = (row.width() - 10.0) / 2.0;
+        for (i, (words, tip)) in [("+ Subtitles for everyone", "Add a subtitle file (.srt, .ass, .vtt) for the whole room"), ("+ Skip file", "Scenes to skip, marked by other people: .mcf (MovieContentFilter) or .skp (VideoSkip)")].into_iter().enumerate() {
+            let rect = Rect::from_min_size(row.min + vec2(i as f32 * (half + 10.0), 0.0), vec2(half, 44.0));
+            let response = ui.interact(rect, ui.id().with(("room-file", i)), Sense::click()).on_hover_text(tip);
+            common::dashed(ui.painter(), rect, 14.0, Stroke::new(1.0_f32, color::TEXT_3));
+            let hover = ui.ctx().animate_bool_with_time(response.id.with("h"), response.hovered(), 0.12);
+            ui.painter().rect_filled(rect, CornerRadius::same(14), color::WHITE_08.gamma_multiply(hover));
+            ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, words, theme::medium(text::SMALL), color::WOOL);
+            theme::focus_ring(ui.painter(), rect, radius::M, &response);
+            if response.clicked() {
+                if i == 0 {
+                    add_subtitle = true;
+                } else {
+                    add_skips = true;
+                }
             }
         }
-        add_subtitle
+        // The skip file the room has, and what it skips (for everyone).
+        if let Some(list) = self.skips.clone() {
+            ui.add_space(10.0);
+            let counts = list.counts();
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                for (i, kind) in lamma_core::skips::Kind::ALL.into_iter().enumerate() {
+                    if counts[i] == 0 {
+                        continue;
+                    }
+                    let on = self.skip_filter.kinds[i];
+                    let words = format!("{} · {}", kind.label(), counts[i]);
+                    let tip = format!("{} scenes marked in {}. Press to {} them.", counts[i], list.name, if on { "stop skipping" } else { "skip" });
+                    if toggle_chip(ui, &words, on).on_hover_text(tip).clicked() {
+                        self.change_skip_filter(|f| f.kinds[i] = !on);
+                    }
+                }
+            });
+            ui.horizontal(|ui| {
+                let level = usize::from(self.skip_filter.from_level.clamp(1, 3)) - 1;
+                if let Some(i) = common::segmented(ui, &["All", "Medium+", "Strong"], Some(level)) {
+                    self.change_skip_filter(|f| f.from_level = i as u8 + 1);
+                }
+                // The file may be timed for another copy of the film: shift it to match.
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    let words = if self.skip_filter.shift == 0.0 { "Timing".to_string() } else { format!("{:+.0} s", self.skip_filter.shift) };
+                    let response = toggle_chip(ui, &words, self.skip_filter.shift != 0.0).on_hover_text("If the file was made for another copy of the film, move its scenes earlier or later");
+                    let id = ui.id().with("skip-timing");
+                    if response.clicked() {
+                        ui.memory_mut(|m| m.toggle_popup(id));
+                    }
+                    egui::popup::popup_below_widget(ui, id, &response, egui::PopupCloseBehavior::CloseOnClickOutside, |ui| {
+                        ui.set_min_width(170.0);
+                        ui.horizontal(|ui| {
+                            if ui.button("−1 s").clicked() {
+                                self.change_skip_filter(|f| f.shift -= 1.0);
+                            }
+                            common::label(ui, format!("{:+.0} s", self.skip_filter.shift), theme::mono(text::SMALL), color::WOOL);
+                            if ui.button("+1 s").clicked() {
+                                self.change_skip_filter(|f| f.shift += 1.0);
+                            }
+                            if ui.button("Reset").clicked() {
+                                self.change_skip_filter(|f| f.shift = 0.0);
+                            }
+                        });
+                    });
+                });
+            });
+        }
+        (add_subtitle, add_skips)
     }
 
     /// Everyone, only me, or (shown, not choosable) only someone else.
@@ -969,5 +997,21 @@ fn continue_pill(ui: &mut Ui, avatars: &mut crate::ld::avatar::AvatarKit, faces:
     x += faces_w;
     painter.galley(pos2(x, rect.center().y - galley.size().y / 2.0), galley, color::WOOL.lerp_to_gamma(color::AMBER, lit));
     theme::focus_ring(painter, rect, radius::PILL, &response);
+    response
+}
+
+/// A small rounded chip that is on or off (amber when on).
+fn toggle_chip(ui: &mut Ui, words: &str, on: bool) -> egui::Response {
+    let galley = ui.painter().layout_no_wrap(words.to_owned(), theme::medium(text::SMALL), color::WOOL);
+    let (rect, response) = ui.allocate_exact_size(galley.size() + vec2(24.0, 14.0), Sense::click());
+    response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Checkbox, true, on, words));
+    let hover = ui.ctx().animate_bool_with_time(response.id.with("h"), response.hovered(), 0.12);
+    let lit = ui.ctx().animate_bool_with_time(response.id.with("on"), on, 0.15);
+    let fill = color::WHITE_08.lerp_to_gamma(color::AMBER_SOFT, lit);
+    ui.painter().rect_filled(rect, radius::PILL, fill);
+    ui.painter().rect_filled(rect, radius::PILL, color::WHITE_08.gamma_multiply(hover * 0.6));
+    ui.painter().rect_stroke(rect, radius::PILL, Stroke::new(1.0_f32, color::LINE.lerp_to_gamma(color::AMBER.gamma_multiply(0.7), lit)), StrokeKind::Inside);
+    ui.painter().galley(rect.center() - galley.size() / 2.0, galley, color::TEXT_2.lerp_to_gamma(color::AMBER, lit));
+    theme::focus_ring(ui.painter(), rect, radius::PILL, &response);
     response
 }

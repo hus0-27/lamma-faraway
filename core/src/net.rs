@@ -90,6 +90,12 @@ pub enum Body {
     StartAt { position: f64 },
     /// How to reach me directly, so friends can find me again outside a room (see `knock`).
     Address { code: String },
+    /// The room owner covers (or uncovers) the picture for everyone.
+    Cover { on: bool },
+    /// One piece of the room's skip file (see `skips`).
+    Skips { id: u64, name: String, index: u16, total: u16, data: Vec<u8> },
+    /// What the room skips: kinds as bits, from which level, times shifted (tenths of a second).
+    SkipFilter { kinds: u8, from_level: u8, shift: i32 },
 }
 
 /// A reaction sent over the film: the sender's character doing one of its

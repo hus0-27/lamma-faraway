@@ -22,6 +22,8 @@ pub enum Action {
     /// Close the top-most thing: tray, chat, menu, shortcut sheet, then fullscreen.
     Close,
     ShowShortcuts,
+    /// The room owner covers or uncovers the picture.
+    Cover,
 }
 
 /// Shortcut sheet rows: (keys, what it does). Show it under Settings and on `?`.
@@ -36,6 +38,7 @@ pub const SHEET: &[(&str, &str)] = &[
     ("Shift 1 – 6", "Send a reaction, bottom row"),
     ("F", "Full screen"),
     ("I", "File info"),
+    ("B", "Cover the picture for everyone (room owner)"),
     ("Esc", "Close what's open"),
     ("?", "Show these shortcuts"),
 ];
@@ -95,6 +98,7 @@ pub fn read(ctx: &Context) -> Vec<Action> {
                 Key::S => Action::SyncNow,
                 Key::F => Action::Fullscreen,
                 Key::I => Action::FileInfo,
+                Key::B => Action::Cover,
                 Key::Slash if shift_only => Action::ShowShortcuts,
                 Key::Questionmark => Action::ShowShortcuts,
                 _ => continue,

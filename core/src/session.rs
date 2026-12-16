@@ -240,6 +240,20 @@ pub struct Session {
     pub invitations: HashMap<String, (String, String)>,
     /// A friend's room to go to once the current room has closed.
     join_after_leave: Option<String>,
+    /// The room owner has covered the picture: who, and since when.
+    pub covered: Option<(String, Instant)>,
+    /// The room's skip file and what it skips.
+    pub skips: Option<crate::skips::SkipList>,
+    skip_text: Option<(u64, String)>,
+    pub skip_filter: crate::skips::Filter,
+    skip_inbox: crate::skips::Inbox,
+    /// The skipped scene we are in now (picture hidden and/or sound off here).
+    pub in_cut: Option<crate::skips::Cut>,
+    /// We muted the sound or hid the subtitles for a scene, to give them back after.
+    muted_for_cut: bool,
+    kept_mute: bool,
+    /// The last jump past a scene (its end), so it is done once.
+    jumped_to: Option<(f64, Instant)>,
     pub data_folder: Option<PathBuf>,
     pub last_record: Instant,
     /// True once the open file has actually been played, not just opened.
@@ -402,6 +416,15 @@ impl Session {
             addr_hints: HashMap::new(),
             invitations: HashMap::new(),
             join_after_leave: None,
+            covered: None,
+            skips: None,
+            skip_text: None,
+            skip_filter: crate::skips::Filter::default(),
+            skip_inbox: crate::skips::Inbox::default(),
+            in_cut: None,
+            muted_for_cut: false,
+            kept_mute: false,
+            jumped_to: None,
             data_folder,
             last_record: Instant::now(),
             watched: false,
@@ -1042,6 +1065,10 @@ impl Session {
                             if let Some(code) = self.my_addr_code() {
                                 self.net.send(Cmd::Send(Body::Address { code }));
                             }
+                            self.send_skips();
+                            if self.covered.is_some() && self.is_owner() {
+                                self.net.send(Cmd::Send(Body::Cover { on: true }));
+                            }
                             if !self.last_places.is_empty() {
                                 let places = self.last_places.iter().map(|p| (p.id.clone(), p.who.clone(), p.identity, p.at, p.when)).collect();
                                 self.net.send(Cmd::Send(Body::LastPlaces { places }));
@@ -1114,6 +1141,34 @@ impl Session {
                             let identity = self.identity_of(&from);
                             self.toasts.about(identity, format!("{} left", m.name));
                         }
+                    }
+                    Body::Cover { on } => {
+                        // Only the room's owner covers the picture.
+                        if self.room_host.as_deref() == Some(from.as_str()) {
+                            let who = self.members.get(&from).map_or("The host".to_string(), |m| m.name.clone());
+                            self.covered = on.then(|| (who, Instant::now()));
+                        }
+                    }
+                    Body::Skips { id, name, index, total, data } => {
+                        if self.skip_text.as_ref().is_some_and(|(mine, _)| *mine == id) {
+                            continue;
+                        }
+                        match self.skip_inbox.add(id, &name, index, total, data) {
+                            Some(Ok((name, text))) => match crate::skips::parse(&name, &text) {
+                                Ok(list) => {
+                                    let who = self.members.get(&from).map_or("Someone".to_string(), |m| m.name.clone());
+                                    self.toast(format!("{who} added a skip file: {} scenes", list.cuts.len()));
+                                    self.skips = Some(list);
+                                    self.skip_text = Some((id, text));
+                                }
+                                Err(error) => self.toast(error),
+                            },
+                            Some(Err(error)) => self.toast(error),
+                            None => {}
+                        }
+                    }
+                    Body::SkipFilter { kinds, from_level, shift } => {
+                        self.skip_filter = crate::skips::Filter::unpack(kinds, from_level, shift);
                     }
                     Body::Address { code } => {
                         if code.len() < 2048 {
@@ -1300,6 +1355,10 @@ impl Session {
                     self.tray_open = false;
                     self.chat_counts.clear();
                     self.room_host = None;
+                    self.covered = None;
+                    self.skips = None;
+                    self.skip_text = None;
+                    self.in_cut = None;
                     self.start_at = None;
                     self.outbox.clear();
                     self.cut_off = None;
@@ -1326,7 +1385,111 @@ impl Session {
             self.watch_connections();
             self.maybe_start();
         }
+        self.mind_skips();
         self.tend_friends();
+    }
+
+    /// Is this person the room's owner (the crown)? Alone in a room, you are.
+    pub fn is_owner(&self) -> bool {
+        self.in_room() && self.room_host.as_ref().is_none_or(|h| *h == self.me)
+    }
+
+    /// The owner covers the picture for everyone, or uncovers it.
+    pub fn set_cover(&mut self, on: bool) {
+        if !self.is_owner() {
+            return;
+        }
+        self.covered = on.then(|| (self.name.clone(), Instant::now()));
+        self.net.send(Cmd::Send(Body::Cover { on }));
+    }
+
+    /// Read a skip file from this computer and give it to the room.
+    pub fn share_skips(&mut self, path: &str) {
+        let name = std::path::Path::new(path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let read = std::fs::metadata(path)
+            .map_err(|e| e.to_string())
+            .and_then(|m| if m.len() as usize > crate::skips::MAX_BYTES { Err(format!("{name} is too large for a skip file")) } else { Ok(()) })
+            .and_then(|_| std::fs::read(path).map_err(|e| e.to_string()))
+            .map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
+        match read.and_then(|text| crate::skips::parse(&name, &text).map(|list| (list, text))) {
+            Ok((list, text)) => {
+                let counts = list.counts();
+                self.toast(format!("Skip file added: {} scenes of sex or nudity, {} of violence, {} of language", counts[0], counts[1], counts[2]));
+                self.skips = Some(list);
+                self.skip_text = Some((rand::random(), text));
+                self.send_skips();
+            }
+            Err(error) => self.toast(error),
+        }
+    }
+
+    fn send_skips(&self) {
+        let (true, Some((id, text)), Some(list)) = (self.in_room(), &self.skip_text, &self.skips) else { return };
+        for (index, total, data) in crate::skips::pieces(text) {
+            self.net.send(Cmd::Send(Body::Skips { id: *id, name: list.name.clone(), index, total, data }));
+        }
+        let (kinds, from_level, shift) = self.skip_filter.pack();
+        self.net.send(Cmd::Send(Body::SkipFilter { kinds, from_level, shift }));
+    }
+
+    /// Change what the room skips, for everyone.
+    pub fn change_skip_filter(&mut self, change: impl FnOnce(&mut crate::skips::Filter)) {
+        change(&mut self.skip_filter);
+        if self.in_room() {
+            let (kinds, from_level, shift) = self.skip_filter.pack();
+            self.net.send(Cmd::Send(Body::SkipFilter { kinds, from_level, shift }));
+        }
+    }
+
+    /// Is the picture hidden right now, and why (for the words over the black)?
+    pub fn picture_hidden(&self) -> Option<String> {
+        if let Some((who, _)) = &self.covered {
+            return Some(format!("Covered by {who}"));
+        }
+        match &self.in_cut {
+            Some(cut) if cut.action == crate::skips::Action::Skip => Some(format!("Skipping a scene · {}", cut.kind.label().to_lowercase())),
+            Some(cut) if cut.action == crate::skips::Action::Blank => Some(format!("Picture hidden for a moment · {}", cut.kind.label().to_lowercase())),
+            _ => None,
+        }
+    }
+
+    /// Every frame: hide or silence a skipped scene here, and (for one person in the room)
+    /// jump everyone past it.
+    fn mind_skips(&mut self) {
+        let watching = self.stage == Stage::Watching;
+        let now = self.my_position();
+        let cut = match (&self.skips, now, watching) {
+            (Some(list), Some(t), true) => list.at(&self.skip_filter, t),
+            _ => None,
+        };
+        let silence = self.covered.is_some() || cut.as_ref().is_some_and(|c| c.action != crate::skips::Action::Blank);
+        if let Some(p) = &self.player {
+            if silence && !self.muted_for_cut {
+                // Remember whether you had muted it yourself, to leave it as you had it.
+                self.kept_mute = p.get_bool("mute");
+                let _ = p.mpv.set_property("mute", true);
+                let _ = p.mpv.set_property("sub-visibility", false);
+                self.muted_for_cut = true;
+            } else if !silence && self.muted_for_cut {
+                let _ = p.mpv.set_property("mute", self.kept_mute);
+                let _ = p.mpv.set_property("sub-visibility", true);
+                self.muted_for_cut = false;
+            }
+        }
+        // One person jumps the room past a scene: the owner if they're watching, otherwise
+        // whoever's id comes first; everyone else hides it until the jump arrives.
+        if let Some(c) = cut.as_ref().filter(|c| c.action == crate::skips::Action::Skip) {
+            let owner_watching = self.room_host.as_ref().and_then(|h| self.members.get(h)).is_some_and(|m| m.fresh() && m.watching);
+            let me_first = self.members.iter().filter(|(_, m)| m.fresh() && m.watching).all(|(id, _)| self.me < *id);
+            let i_jump = self.is_owner() || (!owner_watching && me_first);
+            let fresh_jump = self.jumped_to.is_some_and(|(end, at)| (end - c.end).abs() < 0.5 && at.elapsed() < Duration::from_secs(4));
+            if i_jump && !fresh_jump {
+                self.jumped_to = Some((c.end, Instant::now()));
+                self.act(Act::Seek(c.end + 0.1));
+                self.toast(format!("Skipped a scene · {}", c.kind.label().to_lowercase()));
+            }
+        }
+        self.in_cut = cut;
     }
 
     /// How friends can reach us outside a room, taken from our own invite.

@@ -262,6 +262,13 @@ impl App {
         }
     }
 
+    fn skips_dialog(&mut self) {
+        let picked = rfd::FileDialog::new().add_filter("Skip files", &["mcf", "skp"]).pick_file();
+        if let Some(path) = picked {
+            self.share_skips(&path.to_string_lossy());
+        }
+    }
+
     fn subtitle_dialog(&mut self) {
         let picked = rfd::FileDialog::new().add_filter("Subtitles", &["srt", "ass", "ssa", "vtt", "sub"]).pick_file();
         if let Some(path) = picked {
@@ -372,6 +379,11 @@ impl App {
                 Action::Mute => self.toggle_mute(),
                 Action::SyncNow => self.act(Act::SyncNow),
                 Action::FileInfo => self.show_info = !self.show_info,
+                Action::Cover if on_player && self.is_owner() => {
+                    let on = self.covered.is_none();
+                    self.set_cover(on);
+                }
+                Action::Cover => {}
                 Action::ToggleChat if self.in_room() => self.toggle_chat(),
                 Action::ToggleReactions if self.in_room() => self.tray_open = !self.tray_open,
                 Action::React(index) if self.in_room() => {
@@ -461,9 +473,17 @@ impl eframe::App for App {
             let path = path.to_string_lossy();
             if subs::is_subtitle(&path) {
                 self.share_subtitle(&path);
+            } else if path.to_ascii_lowercase().ends_with(".mcf") || path.to_ascii_lowercase().ends_with(".skp") {
+                self.share_skips(&path);
             } else {
                 // Dropping a film anywhere outside a room starts a room with it.
                 self.open_path(&path);
+            }
+        }
+        // Test only: LAMMA_SKIPS=<file> gives the room a skip file as soon as we're in one.
+        if self.skips.is_none() && self.in_room() && self.is_owner() {
+            if let Some(path) = std::env::var_os("LAMMA_SKIPS") {
+                self.share_skips(&path.to_string_lossy());
             }
         }
         if let Some(p) = &self.player {

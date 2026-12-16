@@ -43,6 +43,8 @@ pub enum Icon {
     PictureInPicture,
     Fit,
     More,
+    /// A screen switched off: the room owner covers the picture.
+    Cover,
 }
 
 impl Icon {
@@ -84,6 +86,7 @@ impl Icon {
             Icon::PictureInPicture => "Small window",
             Icon::Fit => "Fit to screen",
             Icon::More => "More",
+            Icon::Cover => "Cover the picture",
         }
     }
 }
@@ -214,6 +217,13 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
                 g.line(&[(16.0, 9.0), (21.0, 15.0)]);
                 g.line(&[(21.0, 9.0), (16.0, 15.0)]);
             }
+        }
+        Icon::Cover => {
+            g.round_rect(3.0, 4.5, 21.0, 16.5, 3.0);
+            g.line(&[(9.0, 20.0), (15.0, 20.0)]);
+            g.caps(&[(9.0, 20.0), (15.0, 20.0)]);
+            g.line(&[(4.5, 3.5), (19.5, 18.5)]);
+            g.caps(&[(4.5, 3.5), (19.5, 18.5)]);
         }
         Icon::Subtitles => {
             g.round_rect(3.0, 5.5, 21.0, 18.5, 3.5);

@@ -13,6 +13,7 @@ pub mod player;
 pub mod session;
 pub mod settings;
 pub mod shows;
+pub mod skips;
 pub mod subs;
 pub mod sync;
 pub mod tmdb;

@@ -29,6 +29,7 @@ enum Menu {
     Lobby,
     Open,
     Subtitle,
+    Skips,
     Settings,
     Keys,
     Leave,
@@ -191,6 +192,9 @@ impl App {
         let painter = ui.painter_at(rect);
         painter.rect_filled(rect, 0.0, Color32::BLACK);
 
+        // Asked before the player is borrowed below.
+        let hidden = self.picture_hidden();
+        let uncover_hint = self.covered.is_some() && self.is_owner();
         let Some(p) = &mut self.session.player else {
             let msg = self.error.clone().unwrap_or_default();
             painter.text(rect.center(), egui::Align2::CENTER_CENTER, msg, theme::body(text::BODY), color::BAD);
@@ -222,6 +226,21 @@ impl App {
                 painter.image(p.texture_id, frame, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
             }
         }
+        // Covered by the room's owner, or a skipped scene: the picture goes dark at once
+        // (no fade in, so nothing slips through), with a quiet word about why.
+        let shade = ctx.animate_bool_with_time(Id::new("picture-hidden"), hidden.is_some(), 0.25);
+        if hidden.is_some() || shade > 0.0 {
+            let dark = if hidden.is_some() { 1.0 } else { shade };
+            painter.rect_filled(frame.expand(1.0), 0.0, Color32::BLACK.gamma_multiply(dark));
+            if let Some(words) = &hidden {
+                let glyph = Rect::from_center_size(frame.center() - vec2(0.0, 22.0), Vec2::splat(30.0));
+                icons::paint(&painter, glyph, Icon::Cover, color::TEXT_3);
+                painter.text(frame.center() + vec2(0.0, 14.0), egui::Align2::CENTER_CENTER, words, theme::medium(text::BODY), color::TEXT_2);
+                if uncover_hint {
+                    painter.text(frame.center() + vec2(0.0, 38.0), egui::Align2::CENTER_CENTER, "Press B or the cover button to show the film again", theme::body(text::SMALL), color::TEXT_3);
+                }
+            }
+        }
         let (film, film_size) = (p.gl_texture(), p.size());
         let pos = p.get_f64("time-pos").unwrap_or(0.0);
         let dur = p.get_f64("duration").unwrap_or(0.0);
@@ -231,7 +250,8 @@ impl App {
         if let Some(blur) = &mut self.blur {
             blur.update(film, film_size);
         }
-        let backdrop = self.blur.as_ref().map_or(Backdrop::None, |b| Backdrop::film(b, frame));
+        // While the picture is hidden, the frosted controls must not show it blurred either.
+        let backdrop = if hidden.is_some() { Backdrop::None } else { self.blur.as_ref().map_or(Backdrop::None, |b| Backdrop::film(b, frame)) };
 
         if !loaded {
             painter.text(rect.center(), egui::Align2::CENTER_CENTER, "Drop a film here", theme::semibold(text::TITLE), color::TEXT_3);
@@ -516,6 +536,7 @@ impl App {
             }
             Some(Menu::Open) => self.open_dialog(),
             Some(Menu::Subtitle) => self.subtitle_dialog(),
+            Some(Menu::Skips) => self.skips_dialog(),
             Some(Menu::Settings) => self.open_settings(0),
             Some(Menu::Keys) => self.show_keys = true,
             Some(Menu::Intro) => {
@@ -635,6 +656,8 @@ impl App {
         row(Menu::Open, Icon::Film, "Open another film…", None, false, true);
         if in_room {
             row(Menu::Subtitle, Icon::Subtitles, "Add a subtitle for everyone…", None, false, false);
+            let skipping = self.skips.as_ref().map(|l| format!("{} scenes", l.chosen(&self.skip_filter).len()));
+            row(Menu::Skips, Icon::Cover, "Add a skip file…", skipping, false, false);
         }
         if self.episode.is_some() && self.intro().is_some() {
             row(Menu::Intro, Icon::History, "Mark the intro again", self.intro().map(|i| clock(i.length)), false, false);
@@ -836,6 +859,7 @@ impl App {
         let fade = |c: Color32| c.gamma_multiply(alpha);
         glass::paint_with_alpha(&painter, dock, radius::PANEL, GlassKind::Text, backdrop, alpha);
         let mut act = None;
+        let mut cover: Option<bool> = None;
         let in_room = self.in_room();
         let mut avatars = std::mem::take(&mut self.avatars);
 
@@ -889,6 +913,23 @@ impl App {
         // Pinned moments sit on the bar: hover to see whose, click to jump there.
         let mut jump = None;
         if dur > 0.0 {
+            // Scenes the room skips: a red stretch on the bar.
+            if let Some(list) = &self.session.skips {
+                for cut in list.chosen(&self.session.skip_filter) {
+                    let (a, b) = (at(cut.start.max(0.0)), at(cut.end.min(dur)));
+                    if b > a {
+                        let band = Rect::from_min_max(pos2(a, cy - 2.0), pos2(b.max(a + 2.0), cy + 2.0));
+                        painter.rect_filled(band, 1.0, fade(color::BAD.gamma_multiply(0.85)));
+                        let what = match cut.action {
+                            lamma_core::skips::Action::Skip => "skipped",
+                            lamma_core::skips::Action::Blank => "picture hidden",
+                            lamma_core::skips::Action::Mute => "sound off",
+                        };
+                        ui.interact(band.expand2(vec2(2.0, 6.0)), Id::new(("skip-cut", cut.start.to_bits())), Sense::hover())
+                            .on_hover_text(format!("{} · {} · {}–{}", cut.kind.label(), what, clock(cut.start), clock(cut.end)));
+                    }
+                }
+            }
             // Where each person last left: their face hangs under the bar on a little stem.
             for place in &self.session.last_places {
                 let x = at(place.at);
@@ -976,6 +1017,13 @@ impl App {
             }
             if DockButton::new(Icon::Forward10, "Ahead 10 s (→)", backdrop).presser(presser(&self.who, Slot::Forward10)).show(ui, &mut avatars).clicked() {
                 act = Some(Act::Seek(pos + 10.0));
+            }
+            // The room's owner can cover the picture for everyone, without pausing.
+            if in_room && self.is_owner() {
+                let covered = self.covered.is_some();
+                if DockButton::new(Icon::Cover, if covered { "Show the film again (B)" } else { "Cover the picture for everyone (B)" }, backdrop).accent(Accent::Rose, covered).show(ui, &mut avatars).clicked() {
+                    cover = Some(!covered);
+                }
             }
             if let Some(p) = &self.player {
                 let muted = p.get_bool("mute");
@@ -1194,6 +1242,9 @@ impl App {
         }
         if let Some(sticker) = reacted {
             self.react(sticker);
+        }
+        if let Some(on) = cover {
+            self.set_cover(on);
         }
         if let Some(act) = act {
             self.act(act);
