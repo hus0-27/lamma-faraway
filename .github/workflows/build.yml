@@ -59,11 +59,12 @@ jobs:
           gh release upload latest dist/Lamma-Faraway-Setup.exe dist/Lamma-Faraway-Windows.zip --clobber
 
   mac:
-    # macos-14, not macos-latest: Homebrew's mpv libraries only run on the macOS they were
+    # macos-15, not macos-latest: Homebrew's mpv libraries only run on the macOS they were
     # built on and newer, and macos-latest (macOS 26) made the app need macOS 26.
-    runs-on: macos-14
+    # (GitHub no longer offers macos-14.)
+    runs-on: macos-15
     env:
-      MACOSX_DEPLOYMENT_TARGET: "14.0"
+      MACOSX_DEPLOYMENT_TARGET: "15.0"
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable

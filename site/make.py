@@ -81,12 +81,12 @@ function relMeta(rel, key) {
                         "const { os, found, arch, copied, rel } = this.state;", "state")
     text = must_replace(text,
         "meta: isDesktop ? '[VERSION] · [SIZE] · ' + (os === 'mac' ? 'macOS [MIN VERSION] or later' : 'Windows 10 or 11, 64-bit') : '',",
-        "meta: isDesktop ? relMeta(rel, os === 'mac' ? 'mac-' + arch : 'windows') + (os === 'mac' ? 'macOS ' + ((rel && rel.macMin) || '14') + ' or later' : 'Windows 10 or 11, 64-bit') : '',\n"
+        "meta: isDesktop ? relMeta(rel, os === 'mac' ? 'mac-' + arch : 'windows') + (os === 'mac' ? 'macOS ' + ((rel && rel.macMin) || '15') + ' or later' : 'Windows 10 or 11, 64-bit') : '',\n"
         "      sha: (() => { const f = rel && rel.files && rel.files[isDesktop ? (os === 'mac' ? 'mac-' + arch : 'windows') : 'windows']; return f && f.sha256 ? f.sha256 : (rel ? 'not published for this file' : 'loading…'); })(),",
         "meta")
-    text = text.replace("macOS [MIN VERSION]+", "macOS ' + ((rel && rel.macMin) || '14') + '+")
-    text = must_replace(text, "{ name: 'macOS · Intel', sub: 'Intel Macs · macOS ' + ((rel && rel.macMin) || '14') + '+', href: REL + FILES['mac-intel'], action: 'Download .dmg',",
-        "{ name: 'macOS · Intel', sub: 'Intel Macs · macOS ' + ((rel && rel.macMin) || '14') + '+', href: REL + FILES['mac-intel'], action: rel && rel.files && !rel.files['mac-intel'] ? 'Not built yet' : 'Download .dmg',",
+    text = text.replace("macOS [MIN VERSION]+", "macOS ' + ((rel && rel.macMin) || '15') + '+")
+    text = must_replace(text, "{ name: 'macOS · Intel', sub: 'Intel Macs · macOS ' + ((rel && rel.macMin) || '15') + '+', href: REL + FILES['mac-intel'], action: 'Download .dmg',",
+        "{ name: 'macOS · Intel', sub: 'Intel Macs · macOS ' + ((rel && rel.macMin) || '15') + '+', href: REL + FILES['mac-intel'], action: rel && rel.files && !rel.files['mac-intel'] ? 'Not built yet' : 'Download .dmg',",
         "intel card")
     text = must_replace(text, "SHA-256 [CHECKSUM FROM THE RELEASE]", "SHA-256 {{sha}}", "checksum")
     if "[VERSION]" in text or "[SIZE]" in text or "[MIN VERSION]" in text:
