@@ -80,6 +80,7 @@ pub struct App {
     pub join: Join,
     pub lists: Lists,
     pub relay: crate::relay::Relay,
+    pub me: crate::me::Me,
     /// What is open over the room.
     pub overs: Overs,
     /// What Android last said about its storage and connection.
@@ -130,6 +131,7 @@ impl App {
             join: Join::default(),
             lists: Lists::default(),
             relay: Default::default(),
+            me: Default::default(),
             overs: Overs::default(),
             phone: None,
             ridge: None,
@@ -153,6 +155,7 @@ impl App {
         self.posters.clear();
         self.veil = None;
         self.ridge = None;
+        self.me.pictures_lost();
         self.session.poster = None;
         self.session.backdrop = None;
         self.session.player = player.ok();
@@ -224,6 +227,10 @@ impl App {
         let insets = news.insets;
         CentralPanel::default().frame(Ground::NONE.fill(color::NIGHT)).show(ctx, |ui| {
             let safe = insets.shrink(screen);
+            if self.me.open && !self.session.player_showing() {
+                self.toasts_above = Some(safe.bottom() - 12.0);
+                return self.me_screen(ui, screen, safe);
+            }
             if self.session.in_room() {
                 return if self.session.player_showing() { self.watch_screen(ui, screen, safe) } else { self.lobby_screen(ui, screen, safe) };
             }
@@ -261,7 +268,7 @@ impl App {
             _ => {}
         }
 
-        let holds = self.typing.is_open() || self.overs.open.is_some() || self.join.open || self.in_or_entering() || self.tab != Tab::Home;
+        let holds = self.typing.is_open() || self.overs.open.is_some() || self.join.open || self.me.open || self.in_or_entering() || self.tab != Tab::Home;
         if holds != self.holds_back {
             self.holds_back = holds;
             self.asks.push(Ask::Back(holds));
@@ -293,6 +300,8 @@ impl App {
             self.typing.close(&mut self.asks);
         } else if self.overs.open.is_some() {
             self.close_over();
+        } else if self.me.open && !self.session.player_showing() {
+            self.close_me();
         } else if self.session.in_room() {
             self.open_over(Over::Leave);
         } else if self.in_or_entering() || self.join.open {
@@ -306,7 +315,7 @@ impl App {
         use home::Tapped;
         match self.home_screen(ui, page) {
             None => {}
-            Some(Tapped::Me) => self.tab = Tab::You,
+            Some(Tapped::Me) => self.open_me(),
             Some(Tapped::SeeAll) => self.tab = Tab::History,
             // One room at a time: let the one being found answer first.
             Some(Tapped::Join | Tapped::Rejoin | Tapped::Start | Tapped::Resume { .. }) if self.in_or_entering() => {}

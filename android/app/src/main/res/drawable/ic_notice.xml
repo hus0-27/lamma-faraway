@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The notification tray's icon: the small mark (design/assets/logo/mark-small.svg) in one colour,
+     with antennas thick enough to see at 24 dp. Android tints it and uses only its shape. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp" android:viewportWidth="200" android:viewportHeight="200">
+  <path android:pathData="M44 18L80 56M144 28L118 56" android:strokeColor="#FFFFFFFF" android:strokeWidth="13" android:strokeLineCap="square"/>
+  <path android:fillColor="#FFFFFFFF" android:fillType="evenOdd"
+      android:pathData="M46 52H154A34 34 0 0 1 188 86V158A34 34 0 0 1 154 192H46A34 34 0 0 1 12 158V86A34 34 0 0 1 46 52ZM50 68A22 22 0 0 0 28 90V154A22 22 0 0 0 50 176H150A22 22 0 0 0 172 154V90A22 22 0 0 0 150 68Z"/>
+  <group android:translateX="34" android:translateY="66" android:scaleX="0.6" android:scaleY="0.6">
+    <group android:rotation="6" android:pivotX="90" android:pivotY="200">
+      <path android:fillColor="#FFFFFFFF" android:fillType="evenOdd"
+          android:pathData="M68 190L68 62L70 8L82 54L88 54L92 14L101 57L152 81L157 89L157 97L152 104L110 120L110 186ZM122 70L134 82L122 94L110 82Z"/>
+    </group>
+  </group>
+</vector>

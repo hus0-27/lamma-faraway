@@ -107,12 +107,7 @@ impl App {
 
     fn keep_name(&mut self) {
         let Some(name) = self.join.name.take() else { return };
-        let name: String = name.trim().chars().take(40).collect();
-        if !name.is_empty() {
-            self.session.name = name.clone();
-            self.session.prefs.name = name;
-            self.session.save_prefs();
-        }
+        self.rename(&name);
     }
 
     fn named(&self) -> bool {

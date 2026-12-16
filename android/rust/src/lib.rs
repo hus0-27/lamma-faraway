@@ -8,6 +8,7 @@
 //! * `join`: the sheet a friend's code goes into.
 //! * `lists`: the watch lists with friends, and what other apps share with Lamma.
 //! * `lobby`: the room before the film.
+//! * `me`: your name, character, colour and face.
 //! * `relay`: a relay of one's own.
 //! * `room`: what opens over a room: leaving, settings, getting the film, chat.
 //! * `watch`: the film (a stand-in for now).
@@ -30,6 +31,7 @@ mod home;
 mod join;
 mod lists;
 mod lobby;
+mod me;
 mod relay;
 mod room;
 #[cfg(test)]

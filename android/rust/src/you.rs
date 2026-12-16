@@ -98,6 +98,15 @@ impl App {
     }
 
     fn settings_cards(&mut self, ui: &mut Ui, cards: &mut Cards) {
+        cards.card(ui, "You");
+        let me = self.session.my_identity();
+        let name = if self.session.prefs.name.is_empty() { "What's your name?".to_string() } else { broken(ui.painter(), &self.session.name, &theme::body(15.0), 190.0, 1).join("") };
+        let row = cards.opens(ui, &name, &me.describe(), "");
+        self.avatars.paint_identity(ui.painter(), Rect::from_center_size(pos2(row.rect.right() - 60.0, row.rect.center().y), vec2(44.0, 44.0)), &me);
+        if row.clicked() {
+            self.open_me();
+        }
+
         cards.card(ui, "Room");
         if let Some(i) = cards.choice(ui, "Allowed drift", &["1 s", "2 s", "3 s"], usize::from(self.session.room.margin.clamp(1, 3)) - 1) {
             self.session.change_room(|r| r.margin = i as u8 + 1);

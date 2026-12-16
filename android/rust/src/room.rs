@@ -278,6 +278,14 @@ impl App {
             if pick {
                 self.asks.push(Ask::PickFile);
             }
+            let me = self.session.my_identity();
+            let (rect, _) = row(ui, "Your character", Some(&me.describe()));
+            let change = Rect::from_center_size(pos2(right - 45.0, rect.center().y), vec2(90.0, 40.0));
+            // It takes the lobby's place; while the film shows it waits for the lobby.
+            if !self.session.player_showing() && ui.push_id("me", |ui| widgets::pill(ui, change, "Change", None).clicked()).inner {
+                self.overs.open = None;
+                self.open_me();
+            }
             ui.allocate_rect(Rect::from_min_max(start, pos2(right, y)), Sense::hover());
             y - start.y
         });

@@ -283,4 +283,14 @@ fn shots() {
     camera.app.open_relay();
     camera.shoot("relay", |_| {});
     camera.row("row-settings");
+    camera.app.overs.open = None;
+    camera.app.open_me();
+    camera.size = egui::vec2(360.0, 900.0);
+    camera.app.session.prefs.name = "Hussam".into();
+    camera.shoot("me", |_| std::thread::sleep(std::time::Duration::from_millis(15)));
+    camera.app.session.members.insert("yacine".into(), member("Yacine", who(Character::Cat, Badge::Orange, Face::Laugh), true, true));
+    camera.app.session.members.insert("rania".into(), member("Rania", who(Character::Cloud, Badge::Blue, Face::Happy), true, true));
+    camera.app.session.prefs.identity.badge = Badge::Cyan;
+    camera.shoot("me-in-a-room", |app| { in_a_room(app); app.session.resolve_identities(); });
+    camera.row("row-me");
 }
