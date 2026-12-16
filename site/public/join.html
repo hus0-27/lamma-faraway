@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>You're invited · Lamma Faraway</title>
+<!--META-->
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#0E0D12">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<style>html{background:#0E0D12}x-dc{display:none}</style>
+<script src="/js/preact.js"></script>
+<script src="/js/dc.js" defer></script>
+</head>
+<body>
+<template id="dc-page"><x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0E0D12}
+a{color:#FFB547}a:hover{color:#FFD08A}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:10px;height:54px;padding:0 26px;border-radius:27px;font:600 16px 'IBM Plex Sans',system-ui,sans-serif;text-decoration:none;border:0;cursor:pointer}
+.amber{background:#FFB547;color:#16131C}.amber:hover{background:#FFC567;color:#16131C}
+.ghost{background:transparent;color:#F2EBDD;box-shadow:inset 0 0 0 1.5px #3A3644}.ghost:hover{box-shadow:inset 0 0 0 1.5px #CFC8D8;color:#F2EBDD}
+.btn:focus-visible{outline:3px solid #FFB547;outline-offset:3px}
+</style>
+</helmet>
+<main style="min-height: 100vh; box-sizing: border-box; padding: 28px 20px 56px; display: flex; flex-direction: column; align-items: center; gap: 36px; font-family: 'IBM Plex Sans', system-ui, sans-serif; color: #F2EBDD">
+<header style="width: 100%; max-width: 980px; display: flex; align-items: center; justify-content: space-between">
+<a href="/" style="display: flex; align-items: center; gap: 10px; color: #F2EBDD; text-decoration: none; font-size: 18px; font-weight: 600"><img src="/favicon.svg" width="30" height="30" alt="">Lamma Faraway</a>
+<a href="/download" style="font-size: 15px; font-weight: 500; color: #CFC8D8; text-decoration: none">Download</a>
+</header>
+<div ref="{{fit}}" style="width: 100%; max-width: 980px; height: {{boxH}}px; position: relative">
+<div style="position: absolute; left: 0; top: 0; width: 1200px; height: 630px; transform-origin: 0 0; transform: scale({{scale}}); border-radius: 30px; overflow: hidden">
+<dc-import name="InviteCard" host="{{host}}" film="{{film}}" note="{{note}}" people="{{people}}" code="{{code}}" hint-size="1200px,630px"></dc-import>
+</div>
+</div>
+<section style="width: 100%; max-width: 980px; display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px">
+<div style="background: #16131C; border-radius: 22px; padding: 24px; display: flex; flex-direction: column; gap: 14px">
+<div style="font-size: 14px; color: #9C96AB; font-family: 'IBM Plex Mono', monospace">1 · Get Lamma</div>
+<div style="font-size: 17px; line-height: 1.45">Free for Mac and Windows, no account. Skip this if you have it.</div>
+<a class="btn amber" href="/download" style="margin-top: auto; align-self: flex-start">Download Lamma</a>
+</div>
+<div style="background: #16131C; border-radius: 22px; padding: 24px; display: flex; flex-direction: column; gap: 14px">
+<div style="font-size: 14px; color: #9C96AB; font-family: 'IBM Plex Mono', monospace">2 · Copy the invite</div>
+<div style="font-size: 17px; line-height: 1.45">Open Lamma, press Join a room, and paste it there.</div>
+<button class="btn ghost" type="button" onClick="{{copy}}" style="margin-top: auto; align-self: flex-start">{{copyLabel}}</button>
+</div>
+</section>
+<sc-if value="{{noCode}}" hint-placeholder-val="{{ false }}"><p style="max-width: 640px; text-align: center; color: #CFC8D8; font-size: 16px; line-height: 1.5; margin: 0">This link has no room code in it. Ask whoever sent it to press Copy invite in Lamma again.</p></sc-if>
+<p style="max-width: 640px; text-align: center; color: #9C96AB; font-size: 14px; line-height: 1.5; margin: 0">The room lives on your friends' computers, not on this website. This page only shows the invite.</p>
+</main>
+</x-dc></template>
+<script type="text/x-dc" data-dc-script data-props='{"host":{"editor":"text","default":""},"film":{"editor":"text","default":""},"note":{"editor":"text","default":""},"people":{"editor":"int","default":0},"code":{"editor":"text","default":""},"$preview":{"width":1200,"height":1100}}'>
+class Component extends DCLogic {
+  constructor(p) {
+    super(p);
+    this.state = { w: 980, copied: false };
+    this.fit = (el) => { this.box = el; };
+    this.onResize = () => { if (this.box) this.setState({ w: this.box.clientWidth || 980 }); };
+  }
+  componentDidMount() { window.addEventListener('resize', this.onResize); this.onResize(); }
+  componentWillUnmount() { window.removeEventListener('resize', this.onResize); clearTimeout(this.t); }
+  renderVals() {
+    const p = this.props, scale = Math.min(1, this.state.w / 1200);
+    const code = p.code || '';
+    return {
+      fit: this.fit, scale: scale.toFixed(4), boxH: Math.round(630 * scale),
+      host: p.host || '', film: p.film || '', note: p.note || '', people: p.people || 0, code,
+      noCode: !code,
+      copyLabel: this.state.copied ? 'Copied' : 'Copy the invite',
+      copy: () => {
+        try { navigator.clipboard.writeText(code); } catch (e) {}
+        this.setState({ copied: true }); clearTimeout(this.t); this.t = setTimeout(() => this.setState({ copied: false }), 1800);
+      },
+    };
+  }
+}
+</script>
+</body>
+</html>

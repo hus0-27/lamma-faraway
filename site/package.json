@@ -1,0 +1,9 @@
+{
+  "name": "lamma-site",
+  "private": true,
+  "type": "module",
+  "description": "The Lamma Faraway website: the design system's pages, the download links and invite previews.",
+  "dependencies": {
+    "@vercel/og": "^0.8.5"
+  }
+}

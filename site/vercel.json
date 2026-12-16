@@ -1,0 +1,16 @@
+{
+  "cleanUrls": true,
+  "outputDirectory": "public",
+  "rewrites": [
+    { "source": "/get/:file", "destination": "/api/get?file=:file" },
+    { "source": "/join/:code", "destination": "/api/join?code=:code" },
+    { "source": "/join", "destination": "/api/join" }
+  ],
+  "headers": [
+    { "source": "/b/(.*)", "headers": [{ "key": "Cache-Control", "value": "public, max-age=31536000, immutable" }] },
+    { "source": "/(.*)", "headers": [
+      { "key": "X-Content-Type-Options", "value": "nosniff" },
+      { "key": "Referrer-Policy", "value": "strict-origin-when-cross-origin" }
+    ] }
+  ]
+}
