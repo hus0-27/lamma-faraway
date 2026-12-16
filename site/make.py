@@ -16,6 +16,7 @@ DESIGN = HERE / "design"
 OUT = HERE / "public"
 
 SITE = "Lamma Faraway"
+URL = "https://lamma-faraway.vercel.app"
 BLURB = "Watch films together from far away. Free, private, no account: your friends join your room and everyone sees the same frame."
 
 RUNTIME = '<script src="/js/preact.js"></script>\n<script src="/js/dc.js" defer></script>'
@@ -23,7 +24,7 @@ RUNTIME = '<script src="/js/preact.js"></script>\n<script src="/js/dc.js" defer>
 LINKS = {"Website.dc.html": "/", "Download.dc.html": "/download", "Terms.dc.html": "/terms"}
 
 
-def head_extra(title, path, image="/og/card.png"):
+def head_extra(title, path, image=URL + "/api/og?home=1"):
     return f"""<meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="description" content="{BLURB}">
 <meta name="theme-color" content="#0E0D12">
@@ -32,7 +33,8 @@ def head_extra(title, path, image="/og/card.png"):
 <meta property="og:title" content="{title}">
 <meta property="og:description" content="{BLURB}">
 <meta property="og:type" content="website">
-<meta property="og:url" content="{path}">
+<meta property="og:url" content="{URL}{path}">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <meta property="og:image" content="{image}">
 <meta name="twitter:card" content="summary_large_image">
 <style>html{{background:#0E0D12}}x-dc{{display:none}}</style>"""

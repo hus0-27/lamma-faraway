@@ -146,6 +146,61 @@ pub fn rejoin_code(invite: &str, members: &[String]) -> Option<String> {
     Some(ticket.encode())
 }
 
+/// The website that shows invite links (`/join/<code>`). A build can point elsewhere with
+/// LAMMA_SITE_URL.
+pub const SITE: &str = match option_env!("LAMMA_SITE_URL") {
+    Some(url) => url,
+    None => "https://lamma-faraway.vercel.app",
+};
+
+/// The room code inside an invite: the text itself, or the part after "/join/" when a whole
+/// invite link was pasted.
+fn code_part(text: &str) -> &str {
+    match text.find("/join/") {
+        Some(at) => {
+            let rest = &text[at + 6..];
+            let end = rest.find(|c: char| c == '?' || c == '#' || c == '/' || c.is_whitespace()).unwrap_or(rest.len());
+            &rest[..end]
+        }
+        None => text,
+    }
+}
+
+/// The link friends get when "Copy invite" is pressed: it opens a page with the invite card,
+/// and pasting the whole link into Lamma's Join box works as well as the bare code.
+/// Only the host's name, the film's title and how many are in go with it, so the card can
+/// show them; nothing is stored on the website.
+pub fn invite_link(code: &str, host: &str, film: Option<&str>, people: usize) -> String {
+    let enc = |s: &str| {
+        let mut out = String::new();
+        for b in s.bytes() {
+            match b {
+                b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => out.push(b as char),
+                _ => out.push_str(&format!("%{b:02X}")),
+            }
+        }
+        out
+    };
+    let mut link = format!("{SITE}/join/{code}");
+    let mut parts = Vec::new();
+    let host: String = host.trim().chars().take(40).collect();
+    if !host.is_empty() {
+        parts.push(format!("h={}", enc(&host)));
+    }
+    if let Some(film) = film.map(str::trim).filter(|f| !f.is_empty()) {
+        let film: String = film.chars().take(90).collect();
+        parts.push(format!("f={}", enc(&film)));
+    }
+    if people > 0 {
+        parts.push(format!("n={people}"));
+    }
+    if !parts.is_empty() {
+        link.push('?');
+        link.push_str(&parts.join("&"));
+    }
+    link
+}
+
 impl Ticket {
     fn encode(&self) -> String {
         let bytes = postcard::to_stdvec(self).expect("ticket encodes");
@@ -153,7 +208,7 @@ impl Ticket {
     }
 
     fn decode(text: &str) -> Result<Self, String> {
-        let clean: String = text.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
+        let clean: String = code_part(text).chars().filter(|c| c.is_ascii_alphanumeric()).collect();
         let bytes = data_encoding::BASE32_NOPAD
             .decode(clean.to_ascii_uppercase().as_bytes())
             .map_err(|_| "That invite code is not valid.".to_string())?;
@@ -593,6 +648,11 @@ mod tests {
         assert_eq!(back.topic, TopicId::from_bytes([3u8; 32]));
         let ids: Vec<EndpointId> = back.peers.iter().map(|p| p.id).collect();
         assert_eq!(ids, vec![me, friend]);
+        // A whole invite link works as well as the bare code.
+        let link = invite_link(&code, "Hussam Kechid", Some("Past Lives & more"), 2);
+        assert!(link.contains("h=Hussam%20Kechid") && link.contains("f=Past%20Lives%20%26%20more") && link.ends_with("n=2"));
+        let again = Ticket::decode(&format!("watch with us: {link} see you")).unwrap();
+        assert_eq!(again.topic, back.topic);
     }
 
     #[test]

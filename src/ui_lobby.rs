@@ -330,7 +330,7 @@ impl App {
                 quiet.galley(pos2(rect.left() + 28.0 + words.size().x, rect.center().y - action.size().y / 2.0), action, color::AMBER);
                 common::copied_slide(ui.painter(), rect, radius::M, copied_at, "Copied");
                 theme::focus_ring(ui.painter(), rect, radius::M, &response);
-                copy = response.on_hover_text("Copy the code your friends paste to join this room").clicked();
+                copy = response.on_hover_text("Copy a link to this room. Friends open it, or paste it into Join").clicked();
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 // The wordmark gives way first when the row gets tight.
