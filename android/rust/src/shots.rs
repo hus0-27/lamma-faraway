@@ -274,4 +274,13 @@ fn shots() {
     camera.app.start_list();
     camera.shoot("list-new", |_| {});
     camera.row("row-lists");
+    camera.app.overs.open = None;
+    camera.app.tab = Tab::You;
+    camera.app.session.prefs.relay = "https://relay.example.com/?token=secret".into();
+    camera.size = egui::vec2(360.0, 1250.0);
+    camera.shoot("settings-all", |_| {});
+    camera.size = SIZE;
+    camera.app.open_relay();
+    camera.shoot("relay", |_| {});
+    camera.row("row-settings");
 }

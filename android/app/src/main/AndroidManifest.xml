@@ -20,6 +20,14 @@
         <category android:name="android.intent.category.BROWSABLE"/>
         <data android:scheme="lamma" android:host="join"/>
       </intent-filter>
+      <!-- The same from an invite link. Android opens it here by itself once the website names
+           this app and its signing key (android/README.md); until then it asks, or opens the page. -->
+      <intent-filter android:autoVerify="true">
+        <action android:name="android.intent.action.VIEW"/>
+        <category android:name="android.intent.category.DEFAULT"/>
+        <category android:name="android.intent.category.BROWSABLE"/>
+        <data android:scheme="https" android:host="lamma-faraway.vercel.app" android:pathPrefix="/join/"/>
+      </intent-filter>
       <!-- A reel, a link, a title or a screenshot goes to a watch list. -->
       <intent-filter>
         <action android:name="android.intent.action.SEND"/>

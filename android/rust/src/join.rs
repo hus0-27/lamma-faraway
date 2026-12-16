@@ -12,8 +12,8 @@ use lamma_design::mobile::tokens::text;
 use lamma_design::mobile::widgets::{self, Kind};
 use lamma_design::{bidi, theme, tokens::color, tokens::radius};
 
-/// How an invite link starts; the code follows.
-const LINK: &str = "lamma://join/";
+/// What comes before the code in an invite link, on the website and in `lamma://join/` alike.
+const LINK: &str = "/join/";
 
 pub struct Join {
     pub open: bool,
@@ -36,8 +36,10 @@ impl Default for Join {
 /// The room's code inside what someone pasted: on its own, broken over lines, in an invite
 /// link, or in the middle of a message. The core checks it, so a half-copied code is `None`.
 pub fn code_in(words: &str) -> Option<String> {
-    let after = words.find(LINK).map_or(words, |at| &words[at + LINK.len()..]);
-    std::iter::once(after).chain(after.split_whitespace()).find_map(|part| {
+    // After the code, a link from the website says who invites, to which film.
+    let after = words.find(LINK).map_or(words, |at| words[at + LINK.len()..].split(['?', '#', '/']).next().unwrap_or_default());
+    // One word at a time first: a word after the code, glued to it, would pass for part of it.
+    after.split_whitespace().chain(std::iter::once(after)).find_map(|part| {
         let code: String = part.chars().filter(char::is_ascii_alphanumeric).collect::<String>().to_ascii_lowercase();
         // 33 bytes are a room with nobody to find it by: that is not an invite.
         (code.len() > 53 && net::rejoin_code(&code, &[]).is_some_and(|again| again.len() > 53)).then_some(code)
@@ -297,7 +299,7 @@ mod tests {
     #[test]
     fn a_code_is_found_however_it_was_copied() {
         let code = code();
-        for words in [code.clone(), format!("  {code}\n"), code.to_uppercase(), format!("{}\n{}", &code[..40], &code[40..]), format!("Film at nine! {code} see you"), format!("lamma://join/{code}"), format!("Tap this: lamma://join/{code} 👋")] {
+        for words in [code.clone(), format!("  {code}\n"), code.to_uppercase(), format!("{}\n{}", &code[..40], &code[40..]), format!("Film at nine! {code} see you"), format!("{code} now"), format!("lamma://join/{code}"), format!("Tap this: lamma://join/{code} 👋"), net::invite_link(&code, "Sara & co", Some("The Long Ridge?"), 3), format!("Come! {} now", net::invite_link(&code, "", None, 0))] {
             assert_eq!(code_in(&words).as_deref(), Some(code.as_str()), "{words}");
         }
     }

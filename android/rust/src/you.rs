@@ -136,6 +136,12 @@ impl App {
             self.session.send_presence();
         }
 
+        cards.card(ui, "Connection");
+        let now = if self.session.prefs.relay.is_empty() { "Automatic".to_string() } else { broken(ui.painter(), crate::relay::shown(&self.session.prefs.relay), &theme::body(text::SMALL), 170.0, 1).join("") };
+        if cards.opens(ui, "Relay", "", &now).clicked() {
+            self.open_relay();
+        }
+
         cards.card(ui, "This phone");
         let now = [None, Some(true), Some(false)].iter().position(|m| *m == self.session.prefs.reduce_motion).unwrap_or(0);
         if let Some(i) = cards.choice(ui, "Reduce motion", &["System", "On", "Off"], now) {

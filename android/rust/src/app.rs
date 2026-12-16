@@ -79,6 +79,7 @@ pub struct App {
     pub typing: Typing,
     pub join: Join,
     pub lists: Lists,
+    pub relay: crate::relay::Relay,
     /// What is open over the room.
     pub overs: Overs,
     /// What Android last said about its storage and connection.
@@ -128,6 +129,7 @@ impl App {
             typing: Typing::default(),
             join: Join::default(),
             lists: Lists::default(),
+            relay: Default::default(),
             overs: Overs::default(),
             phone: None,
             ridge: None,

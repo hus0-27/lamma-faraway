@@ -31,14 +31,15 @@ pub enum Over {
     Entry,
     NewList,
     EditList,
+    Relay,
 }
 
 impl Over {
-    const ALL: [Over; 11] = [Over::Leave, Over::Settings, Over::Fetch, Over::Chat, Over::Invite, Over::Friend, Over::Overlay, Over::Find, Over::Entry, Over::NewList, Over::EditList];
+    const ALL: [Over; 12] = [Over::Leave, Over::Settings, Over::Fetch, Over::Chat, Over::Invite, Over::Friend, Over::Overlay, Over::Find, Over::Entry, Over::NewList, Over::EditList, Over::Relay];
 
     /// Makes no sense without a room around it.
     fn needs_room(self) -> bool {
-        !matches!(self, Over::Friend | Over::Overlay | Over::Find | Over::Entry | Over::NewList | Over::EditList)
+        !matches!(self, Over::Friend | Over::Overlay | Over::Find | Over::Entry | Over::NewList | Over::EditList | Over::Relay)
     }
 }
 
@@ -118,6 +119,7 @@ impl App {
                 Over::Entry => self.entry_inside(ui, floor),
                 Over::NewList => self.new_list_inside(ui, floor),
                 Over::EditList => self.edit_list_inside(ui),
+                Over::Relay => self.relay_inside(ui),
             });
             self.overs.sheets[i].1 = sheet;
             if event == SheetEvent::Dismissed {

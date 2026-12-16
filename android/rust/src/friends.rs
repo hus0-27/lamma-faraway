@@ -122,7 +122,9 @@ impl App {
 
     pub fn share_invite(&mut self) {
         if let Link::InRoom { invite } = &self.session.link {
-            self.asks.push(Ask::Share(invite.clone()));
+            let people = self.session.members.len().max(1);
+            let link = lamma_core::net::invite_link(invite, &self.session.name, self.film_title().as_deref(), people);
+            self.asks.push(Ask::Share(link));
         }
     }
 
