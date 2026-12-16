@@ -3,7 +3,6 @@
 
 use crate::app::{App, Ask};
 use egui::{Align2, Color32, Rect, Ui, UiBuilder, pos2, vec2};
-use lamma_core::session::Session;
 use lamma_design::mobile::tokens::EDGE;
 use lamma_design::mobile::widgets::{self, Kind};
 use lamma_design::{bidi, theme, tokens::color};
@@ -14,17 +13,15 @@ pub struct Check {
     typed: Vec<String>,
 }
 
-impl Check {
-    pub fn take_in(&mut self, session: &mut Session, film: Option<i32>) {
-        if let (Some(file), Some(player)) = (film, &session.player) {
+impl App {
+    pub fn check_film(&mut self, address: &str) {
+        if let Some(player) = &self.session.player {
             // Silent: whoever holds the phone may be on a call.
             let _ = player.mpv.set_property("mute", true);
-            player.load(&format!("fdclose://{file}"), true);
+            player.load(address, true);
         }
     }
-}
 
-impl App {
     pub fn check_tab(&mut self, ui: &mut Ui, page: Rect, above_keyboard: f32) {
         let film = Rect::from_min_size(page.min, vec2(page.width(), (page.width() * 9.0 / 16.0).round()));
         let ppp = ui.ctx().pixels_per_point();

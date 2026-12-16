@@ -19,6 +19,21 @@ pub enum Over {
     /// Before many gigabytes: how big, how much room, and whose data.
     Fetch,
     Chat,
+    /// Friends to ask over, and the link for the others.
+    Invite,
+    /// About one friend, from Home.
+    Friend,
+    /// How long chat stays over the film.
+    Overlay,
+}
+
+impl Over {
+    const ALL: [Over; 7] = [Over::Leave, Over::Settings, Over::Fetch, Over::Chat, Over::Invite, Over::Friend, Over::Overlay];
+
+    /// Makes no sense without a room around it.
+    fn needs_room(self) -> bool {
+        !matches!(self, Over::Friend | Over::Overlay)
+    }
 }
 
 /// Choosing one of the film's own tracks, inside the settings.
@@ -30,13 +45,17 @@ pub enum Tracks {
 
 pub struct Overs {
     pub open: Option<Over>,
-    sheets: [(Over, Sheet); 4],
+    sheets: [(Over, Sheet); Over::ALL.len()],
     tracks: Option<Tracks>,
+    /// Who the friend sheet is about.
+    pub friend: Option<String>,
+    /// The film was on screen in the last frame.
+    showing: bool,
 }
 
 impl Default for Overs {
     fn default() -> Self {
-        Self { open: None, sheets: [Over::Leave, Over::Settings, Over::Fetch, Over::Chat].map(|o| (o, Sheet::new(("room", o as u8)))), tracks: None }
+        Self { open: None, sheets: Over::ALL.map(|o| (o, Sheet::new(("room", o as u8)))), tracks: None, friend: None, showing: false }
     }
 }
 
@@ -66,13 +85,16 @@ impl App {
 
     /// `open` is what was open as the frame began.
     pub fn over_sheets(&mut self, ctx: &Context, floor: &Floor, open: Option<Over>) {
-        if !self.session.in_room() || (self.session.player_showing() && matches!(self.overs.open, Some(Over::Fetch | Over::Settings))) {
+        // The film starting puts away what belongs to the lobby.
+        let showing = self.session.player_showing();
+        let started = showing && !std::mem::replace(&mut self.overs.showing, showing);
+        if (!self.session.in_room() && self.overs.open.is_some_and(Over::needs_room)) || (started && matches!(self.overs.open, Some(Over::Fetch | Over::Settings | Over::Invite))) {
             if self.overs.open.take() == Some(Over::Chat) {
                 self.typing.close(&mut self.asks);
             }
         }
         let motion = self.motion;
-        for i in 0..4 {
+        for i in 0..Over::ALL.len() {
             let over = self.overs.sheets[i].0;
             let mut sheet = std::mem::replace(&mut self.overs.sheets[i].1, Sheet::new(0));
             let event = sheet.show(ctx, floor, open == Some(over) && self.overs.open == Some(over), &motion, |ui| match over {
@@ -80,6 +102,9 @@ impl App {
                 Over::Settings => self.settings_inside(ui, floor),
                 Over::Fetch => self.fetch_inside(ui),
                 Over::Chat => self.chat_inside(ui, floor),
+                Over::Invite => self.invite_inside(ui),
+                Over::Friend => self.friend_inside(ui),
+                Over::Overlay => self.overlay_inside(ui),
             });
             self.overs.sheets[i].1 = sheet;
             if event == SheetEvent::Dismissed {
@@ -252,26 +277,7 @@ impl App {
             let none = list.iter().all(|t| !t.2);
             list.insert(0, (None, "Off".into(), none));
         }
-        let height = (TOUCH * list.len() as f32).min(floor.screen.height() * 0.5);
-        let area = Rect::from_min_size(row.min - vec2(0.0, 8.0), vec2(row.width(), height));
-        let mut chosen = None;
-        let mut inner = ui.new_child(UiBuilder::new().max_rect(area));
-        ScrollArea::vertical().id_salt("tracks").max_height(height).auto_shrink(false).show(&mut inner, |ui| {
-            ui.spacing_mut().item_spacing.y = 0.0;
-            for (i, (id, label, on)) in list.iter().enumerate() {
-                let (rect, _) = ui.allocate_exact_size(vec2(area.width(), TOUCH), Sense::hover());
-                let resp = ui.interact(rect, ui.id().with(("track", i)), Sense::click());
-                resp.widget_info(|| WidgetInfo::selected(WidgetType::RadioButton, true, *on, label));
-                let words = broken(ui.painter(), label, &theme::body(15.0), area.width() - 40.0, 1).join("");
-                ui.painter().text(rect.left_center(), Align2::LEFT_CENTER, words, theme::body(15.0), if *on { color::WOOL } else { color::TEXT_2 });
-                if *on {
-                    icons::paint(ui.painter(), Rect::from_center_size(rect.right_center() - vec2(12.0, 0.0), Vec2::splat(18.0)), Icon::Check, color::AMBER);
-                }
-                if resp.clicked() {
-                    chosen = Some(*id);
-                }
-            }
-        });
+        let chosen = choices(ui, row, floor.screen.height() * 0.5, &list);
         if let Some(id) = chosen {
             match (which, id) {
                 (Tracks::Sound, Some(id)) => player.select_audio(id),
@@ -280,7 +286,17 @@ impl App {
             }
             self.overs.tracks = None;
         }
-        ui.allocate_rect(area, Sense::hover());
+    }
+
+    fn overlay_inside(&mut self, ui: &mut Ui) {
+        let row = top(ui, "Chat over the film", "How long a line stays. Only for you.");
+        let now = self.session.prefs.overlay_seconds;
+        let list: Vec<(u64, String, bool)> = crate::you::OVERLAY.iter().map(|(s, words)| (*s, words.to_string(), *s == now)).collect();
+        if let Some(seconds) = choices(ui, row, 400.0, &list) {
+            self.session.prefs.overlay_seconds = seconds;
+            self.session.save_prefs();
+            self.overs.open = None;
+        }
     }
 
     fn chat_inside(&mut self, ui: &mut Ui, floor: &Floor) {
@@ -352,8 +368,34 @@ impl App {
     }
 }
 
+/// A list to choose one thing from. Returns what was chosen.
+fn choices<T: Clone>(ui: &mut Ui, row: Rect, tallest: f32, list: &[(T, String, bool)]) -> Option<T> {
+    let height = (TOUCH * list.len() as f32).min(tallest);
+    let area = Rect::from_min_size(row.min - vec2(0.0, 8.0), vec2(row.width(), height));
+    let mut chosen = None;
+    let mut inner = ui.new_child(UiBuilder::new().max_rect(area));
+    ScrollArea::vertical().id_salt("choices").max_height(height).auto_shrink(false).show(&mut inner, |ui| {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        for (i, (id, label, on)) in list.iter().enumerate() {
+            let (rect, _) = ui.allocate_exact_size(vec2(area.width(), TOUCH), Sense::hover());
+            let resp = ui.interact(rect, ui.id().with(("choice", i)), Sense::click());
+            resp.widget_info(|| WidgetInfo::selected(WidgetType::RadioButton, true, *on, label));
+            let words = broken(ui.painter(), label, &theme::body(15.0), area.width() - 40.0, 1).join("");
+            ui.painter().text(rect.left_center(), Align2::LEFT_CENTER, words, theme::body(15.0), if *on { color::WOOL } else { color::TEXT_2 });
+            if *on {
+                icons::paint(ui.painter(), Rect::from_center_size(rect.right_center() - vec2(12.0, 0.0), Vec2::splat(18.0)), Icon::Check, color::AMBER);
+            }
+            if resp.clicked() {
+                chosen = Some(id.clone());
+            }
+        }
+    });
+    ui.allocate_rect(area, Sense::hover());
+    chosen
+}
+
 /// A sheet's title and the line under it. Returns where the rest begins.
-fn top(ui: &Ui, title: &str, note: &str) -> Rect {
+pub fn top(ui: &Ui, title: &str, note: &str) -> Rect {
     let page = ui.max_rect();
     let p = ui.painter();
     widgets::heading(p, page.min + vec2(0.0, 35.0), title, text::HEADLINE, color::WOOL);

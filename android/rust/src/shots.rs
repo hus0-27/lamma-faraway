@@ -1,0 +1,218 @@
+//! Pictures of the phone's screens without a phone, to hold beside the guides:
+//!
+//!     LAMMA_NO_RELAY=1 LAMMA_SHOTS=/some/folder cargo test shots -- --ignored
+//!
+//! The app draws the same shapes it draws on Android; this colours them in slowly, on the
+//! computer. The people and films are made up. What Android itself adds (the keyboard, the
+//! film, the blur behind a sheet) is missing, so it never replaces looking at a phone.
+
+use crate::app::{App, News};
+use crate::room::Over;
+use egui::{ImageData, Mesh, RawInput, Rect, TextureId, epaint::Primitive, pos2, vec2};
+use image::{Rgba, RgbaImage};
+use lamma_core::friends::{Film, Friends};
+use lamma_core::knock::{RoomPeek, Status};
+use lamma_core::net::FileInfo;
+use lamma_core::session::{Link, Member, Stage};
+use lamma_design::identity::{Badge, Character, Face, Identity};
+use lamma_design::mobile::insets::Insets;
+use lamma_design::mobile::navbar::Tab;
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::time::Instant;
+
+const SIZE: egui::Vec2 = vec2(360.0, 780.0);
+const DENSITY: f32 = 2.0;
+
+struct Camera {
+    ctx: egui::Context,
+    app: App,
+    textures: HashMap<TextureId, egui::ColorImage>,
+    time: f64,
+    size: egui::Vec2,
+    folder: PathBuf,
+    row: Vec<RgbaImage>,
+}
+
+fn look(image: &egui::ColorImage, u: f32, v: f32) -> [f32; 4] {
+    let [w, h] = image.size;
+    let (x, y) = ((u * w as f32 - 0.5).clamp(0.0, w as f32 - 1.0), (v * h as f32 - 0.5).clamp(0.0, h as f32 - 1.0));
+    let (x0, y0) = (x as usize, y as usize);
+    let (x1, y1) = ((x0 + 1).min(w - 1), (y0 + 1).min(h - 1));
+    let (fx, fy) = (x - x0 as f32, y - y0 as f32);
+    let at = |x: usize, y: usize| image.pixels[y * w + x].to_array().map(f32::from);
+    let (a, b, c, d) = (at(x0, y0), at(x1, y0), at(x0, y1), at(x1, y1));
+    std::array::from_fn(|i| (a[i] * (1.0 - fx) + b[i] * fx) * (1.0 - fy) + (c[i] * (1.0 - fx) + d[i] * fx) * fy)
+}
+
+fn fill(out: &mut RgbaImage, clip: Rect, mesh: &Mesh, texture: &egui::ColorImage) {
+    let (cx0, cy0) = ((clip.left() * DENSITY).max(0.0) as i32, (clip.top() * DENSITY).max(0.0) as i32);
+    let (cx1, cy1) = (((clip.right() * DENSITY) as i32).min(out.width() as i32), ((clip.bottom() * DENSITY) as i32).min(out.height() as i32));
+    for t in mesh.indices.chunks_exact(3) {
+        let [a, b, c] = [t[0], t[1], t[2]].map(|i| mesh.vertices[i as usize]);
+        let [pa, pb, pc] = [a, b, c].map(|v| v.pos * DENSITY);
+        let area = (pb - pa).x * (pc - pa).y - (pb - pa).y * (pc - pa).x;
+        if area.abs() < 1e-6 {
+            continue;
+        }
+        let x0 = (pa.x.min(pb.x).min(pc.x).floor() as i32).max(cx0);
+        let x1 = (pa.x.max(pb.x).max(pc.x).ceil() as i32).min(cx1);
+        let y0 = (pa.y.min(pb.y).min(pc.y).floor() as i32).max(cy0);
+        let y1 = (pa.y.max(pb.y).max(pc.y).ceil() as i32).min(cy1);
+        // A pixel on an edge two triangles share belongs to one of them only.
+        let owns = |from: egui::Pos2, to: egui::Pos2| { let d = (to - from) * area.signum(); d.y < 0.0 || (d.y == 0.0 && d.x > 0.0) };
+        let own = [owns(pb, pc), owns(pc, pa), owns(pa, pb)];
+        for y in y0..y1 {
+            for x in x0..x1 {
+                let p = pos2(x as f32 + 0.5, y as f32 + 0.5);
+                let side = |u: egui::Pos2, v: egui::Pos2| ((v - u).x * (p - u).y - (v - u).y * (p - u).x) / area;
+                let w = [side(pb, pc), side(pc, pa), side(pa, pb)];
+                if (0..3).any(|i| w[i] < 0.0 || (w[i] == 0.0 && !own[i])) {
+                    continue;
+                }
+                let mix = |f: &dyn Fn(&egui::epaint::Vertex) -> f32| w[0] * f(&a) + w[1] * f(&b) + w[2] * f(&c);
+                let seen = look(texture, mix(&|v| v.uv.x), mix(&|v| v.uv.y));
+                let tint: [f32; 4] = std::array::from_fn(|i| mix(&|v| f32::from(v.color.to_array()[i])));
+                let src: [f32; 4] = std::array::from_fn(|i| seen[i] * tint[i] / 255.0);
+                let dst = out.get_pixel_mut(x as u32, y as u32);
+                for i in 0..4 {
+                    dst.0[i] = (src[i] + f32::from(dst.0[i]) * (1.0 - src[3] / 255.0)).clamp(0.0, 255.0) as u8;
+                }
+            }
+        }
+    }
+}
+
+impl Camera {
+    fn new() -> Self {
+        let folder = std::env::temp_dir().join(format!("lamma-shots-{}", std::process::id()));
+        std::fs::remove_dir_all(&folder).ok();
+        std::fs::create_dir_all(&folder).unwrap();
+        let ctx = egui::Context::default();
+        let app = App::new(&ctx, Err("no player on this stage".into()), folder.clone());
+        let out = PathBuf::from(std::env::var("LAMMA_SHOTS").expect("LAMMA_SHOTS: where to put the pictures"));
+        std::fs::create_dir_all(&out).unwrap();
+        Self { ctx, app, textures: HashMap::new(), time: 0.0, size: SIZE, folder: out, row: Vec::new() }
+    }
+
+    /// Let a second pass, then take the picture.
+    fn shoot(&mut self, name: &str, mut stage: impl FnMut(&mut App)) {
+        let mut last = None;
+        for _ in 0..20 {
+            self.time += 0.05;
+            let mut raw = RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), self.size)), time: Some(self.time), max_texture_side: Some(8192), ..Default::default() };
+            raw.viewports.entry(egui::ViewportId::ROOT).or_default().native_pixels_per_point = Some(DENSITY);
+            let app = &mut self.app;
+            stage(app);
+            let insets = if self.size.x > self.size.y { Insets::from_pixels(0.0, 0.0, 80.0, 0.0, DENSITY) } else { Insets::from_pixels(64.0, 48.0, 0.0, 0.0, DENSITY) };
+            let mut news = Some(News { insets, ..Default::default() });
+            let out = self.ctx.run(raw, |ctx| app.frame(ctx, news.take().unwrap_or_default()));
+            for (id, delta) in out.textures_delta.set {
+                let image = match &delta.image {
+                    ImageData::Color(image) => (**image).clone(),
+                    ImageData::Font(font) => egui::ColorImage { size: font.size, pixels: font.srgba_pixels(None).collect() },
+                };
+                match delta.pos {
+                    None => drop(self.textures.insert(id, image)),
+                    Some([x, y]) => {
+                        let whole = self.textures.get_mut(&id).unwrap();
+                        for row in 0..image.size[1] {
+                            let to = (y + row) * whole.size[0] + x;
+                            whole.pixels[to..to + image.size[0]].copy_from_slice(&image.pixels[row * image.size[0]..(row + 1) * image.size[0]]);
+                        }
+                    }
+                }
+            }
+            last = Some(out.shapes);
+        }
+        let mut picture = RgbaImage::from_pixel((self.size.x * DENSITY) as u32, (self.size.y * DENSITY) as u32, Rgba([14, 13, 18, 255]));
+        for part in self.ctx.tessellate(last.unwrap(), DENSITY) {
+            if let Primitive::Mesh(mesh) = part.primitive {
+                if let Some(texture) = self.textures.get(&mesh.texture_id) {
+                    fill(&mut picture, part.clip_rect, &mesh, texture);
+                }
+            }
+        }
+        picture.save(self.folder.join(format!("{name}.png"))).unwrap();
+        self.row.push(picture);
+    }
+
+    /// The pictures since the last row, side by side.
+    fn row(&mut self, name: &str) {
+        let row = std::mem::take(&mut self.row);
+        let (w, h) = (row.iter().map(|p| p.width() + 16).sum(), row.iter().map(|p| p.height()).max().unwrap());
+        let mut all = RgbaImage::from_pixel(w, h, Rgba([90, 90, 90, 255]));
+        let mut x = 0;
+        for picture in row {
+            image::imageops::replace(&mut all, &picture, x, 0);
+            x += i64::from(picture.width()) + 16;
+        }
+        all.save(self.folder.join(format!("{name}.png"))).unwrap();
+    }
+}
+
+fn who(character: Character, badge: Badge, face: Face) -> Identity {
+    Identity { character, badge, face }
+}
+
+/// Made-up friends, each with something to say.
+fn friends(app: &mut App) {
+    let now = chrono::Utc::now().timestamp();
+    let mut list = Friends::default();
+    let film = |fingerprint: &'static str, title: &'static str| Film { fingerprint, title, poster: None };
+    list.note("sara", "Sara", who(Character::Owl, Badge::Yellow, Face::Happy), &film("a", "Harbour Lights"), now - 86_400 * 4);
+    list.note("amine", "Amine", who(Character::Penguin, Badge::Green, Face::Sleepy), &film("a", "Harbour Lights"), now - 86_400 * 3);
+    list.note("rania", "Rania", who(Character::Cloud, Badge::Blue, Face::Happy), &film("b", "The Long Ridge"), now - 86_400);
+    list.note("yacine", "Yacine", who(Character::Cat, Badge::Orange, Face::Laugh), &film("b", "The Long Ridge"), now - 86_400 * 9);
+    list.note("yacine", "Yacine", who(Character::Cat, Badge::Orange, Face::Laugh), &film("c", "موعد في بيروت"), now - 3_600);
+    app.session.friends = list;
+}
+
+fn online(app: &mut App) {
+    let status = |name: &str, room| Some(Status { name: name.into(), identity: Identity::default(), room });
+    let room = RoomPeek { film: "Harbour Lights".into(), people: vec!["Rania".into(), "Sara".into()], invite: "x".into() };
+    app.session.friend_status.insert("yacine".into(), (status("Yacine", None), Instant::now()));
+    app.session.friend_status.insert("rania".into(), (status("Rania", Some(room)), Instant::now()));
+}
+
+fn member(name: &str, identity: Identity, ready: bool, file: bool) -> Member {
+    let file = file.then(|| FileInfo { name: "The.Long.Ridge.2024.1080p.mkv".into(), size: 4_200_000_000, fingerprint: "b".into(), duration: 7_860.0, fetching: None, sharing: true });
+    Member { name: name.into(), claim: identity, since_ms: 0, joined: Instant::now(), last_seen: Instant::now(), rtt: Some(40.0), position: None, paused: true, file, ready, watching: false }
+}
+
+fn in_a_room(app: &mut App) {
+    app.session.stage = Stage::Lobby;
+    app.session.link = Link::InRoom { invite: "ab".repeat(40) };
+    app.session.members.insert("amine".into(), member("Amine", who(Character::Penguin, Badge::Green, Face::Happy), true, true));
+}
+
+#[test]
+#[ignore = "makes pictures, checks nothing"]
+fn shots() {
+    let mut camera = Camera::new();
+    camera.app.session.name = "Hussam".into();
+    camera.app.session.toasts.resolve("player");
+    friends(&mut camera.app);
+    camera.shoot("home", online);
+    camera.shoot("home-hidden", |app| app.session.prefs.show_online = false);
+    camera.app.session.prefs.show_online = true;
+    camera.app.open_friend("rania");
+    camera.shoot("friend", online);
+    camera.app.overs.open = None;
+    camera.app.open_friend("yacine");
+    camera.shoot("friend-online", online);
+    camera.app.overs.open = None;
+    camera.row("row-friends");
+    camera.app.tab = Tab::You;
+    camera.shoot("settings", |_| {});
+    camera.app.tab = Tab::Home;
+    let lobby = |app: &mut App| {
+        in_a_room(app);
+        online(app);
+    };
+    camera.shoot("lobby", lobby);
+    camera.app.open_over(Over::Invite);
+    camera.shoot("lobby-invite", lobby);
+    camera.app.overs.open = None;
+    camera.row("row-lobby");
+}

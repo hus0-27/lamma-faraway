@@ -56,9 +56,5 @@ impl App {
         if widgets::button(&mut buttons, "Leave", None, Kind::Danger, Some(third), true).clicked() {
             self.open_over(Over::Leave);
         }
-        // Pressing the notice about someone who dropped waits for them, like Sync.
-        if self.session.toasts.take_pressed().is_some() && on {
-            self.session.act(Act::SyncNow);
-        }
     }
 }

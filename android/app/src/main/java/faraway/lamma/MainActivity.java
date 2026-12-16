@@ -16,7 +16,6 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
-import android.os.ParcelFileDescriptor;
 import android.provider.DocumentsContract;
 import android.provider.OpenableColumns;
 import android.provider.Settings;
@@ -71,7 +70,8 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
                 | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
         }
         if (Build.VERSION.SDK_INT >= 29) getWindow().setNavigationBarContrastEnforced(false);
-        Native.init(getApplicationContext(), getFilesDir().getPath());
+        Native.app = getApplicationContext();
+        Native.init(Native.app, getFilesDir().getPath());
 
         surface = new GLSurfaceView(this);
         surface.setEGLContextClientVersion(3);
@@ -311,30 +311,44 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
 
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
-        Uri film = data == null ? null : data.getData();
-        if (result != RESULT_OK || film == null) return;
+        Uri picked = data == null ? null : data.getData();
+        if (result != RESULT_OK || picked == null) return;
         // It may live in the cloud: never wait for it here.
-        if (request == PICK_SUBTITLE) new Thread(() -> bringSubtitle(film)).start();
-        if (request != PICK_FILM) return;
+        if (request == PICK_SUBTITLE) new Thread(() -> bringSubtitle(picked)).start();
+        if (request == PICK_FILM) new Thread(() -> bringFilm(picked)).start();
+    }
+
+    /** A film stays where it is. Rust gets its address, with its folders and name after "#/". */
+    private void bringFilm(Uri film) {
         try {
             // Keep the right to open it again, for "Continue" another evening.
             getContentResolver().takePersistableUriPermission(film, Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            ParcelFileDescriptor file = getContentResolver().openFileDescriptor(film, "r");
-            if (file != null) Native.film(file.detachFd());
-        } catch (Exception e) {
-            Log.e("Lamma", "could not open the film", e);
+        } catch (SecurityException e) {
+            Log.w("Lamma", "this film can only be opened today");
         }
+        String name = nameOf(film, "Film");
+        // Folders name the show when the file is just "03.mkv". Only Android's own storage tells them.
+        String place = " / /" + name;
+        if ("com.android.externalstorage.documents".equals(film.getAuthority())) {
+            String id = DocumentsContract.getDocumentId(film);
+            if (id.endsWith("/" + name)) place = id.substring(id.indexOf(':') + 1);
+        }
+        Native.film(film + "#/" + place);
+    }
+
+    /** What a picked file is called, safe to use as a file name. */
+    private String nameOf(Uri file, String otherwise) {
+        try (Cursor c = getContentResolver().query(file, new String[] {OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+            if (c != null && c.moveToFirst() && c.getString(0) != null) return c.getString(0).replaceAll("^\\.+|[/\\\\\\x00]", "_");
+        } catch (Exception e) {
+            Log.w("Lamma", "a picked file has no name");
+        }
+        return otherwise;
     }
 
     /** Copies a picked subtitle file to where Rust can read it, under its own name. */
     private void bringSubtitle(Uri from) {
-        String name = "subtitles.srt";
-        try (Cursor c = getContentResolver().query(from, new String[] {OpenableColumns.DISPLAY_NAME}, null, null, null)) {
-            if (c != null && c.moveToFirst() && c.getString(0) != null) name = c.getString(0).replaceAll("^\\.+|[/\\\\\\x00]", "_");
-        } catch (Exception e) {
-            Log.w("Lamma", "the subtitle file has no name", e);
-        }
-        File folder = new File(getCacheDir(), "subtitles"), to = new File(folder, name);
+        File folder = new File(getCacheDir(), "subtitles"), to = new File(folder, nameOf(from, "subtitles.srt"));
         folder.mkdirs();
         try (InputStream in = getContentResolver().openInputStream(from); OutputStream out = new FileOutputStream(to)) {
             byte[] some = new byte[65536];

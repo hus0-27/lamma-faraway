@@ -210,14 +210,19 @@ impl App {
             self.open_over(Over::Leave);
         }
         p.galley(leave.center() - words.size() / 2.0, words, color::WOOL);
+        let mut send = false;
         if let Link::InRoom { invite } = &self.session.link {
             let code = p.layout_no_wrap(crate::join::short(invite), theme::mono_medium(text::SMALL), color::WOOL);
             let share = Rect::from_min_size(pos2(x1 - code.size().x - 57.0, top), vec2(code.size().x + 57.0, 40.0));
             if widgets::over_picture(ui, share, "Send the invite").clicked() {
-                self.asks.push(Ask::Share(invite.clone()));
+                send = true;
             }
             p.galley(pos2(share.left() + 16.0, share.center().y - code.size().y / 2.0), code, color::WOOL);
             icons::paint(&p, Rect::from_center_size(pos2(share.right() - 23.0, share.center().y), Vec2::splat(16.0)), Icon::Share, color::WOOL);
+        }
+
+        if send {
+            self.share_invite();
         }
 
         // --- Its name and facts ---
@@ -416,8 +421,8 @@ impl App {
         if toggle {
             self.session.act(Act::ToggleReady);
         }
-        if let (true, Link::InRoom { invite }) = (invite, &self.session.link) {
-            self.asks.push(Ask::Share(invite.clone()));
+        if invite {
+            self.invite_someone();
         }
     }
 
@@ -489,9 +494,7 @@ impl App {
     }
 
     fn choose_film(&mut self) {
-        // Android hands over an open file, not a place on the phone; the shared core can only
-        // open places so far.
-        self.session.toasts.info("Films on this phone come next");
+        self.asks.push(Ask::PickFilm { folder: String::new() });
     }
 
     fn settings_line(&self) -> String {

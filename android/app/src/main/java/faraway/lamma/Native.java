@@ -1,6 +1,9 @@
 package faraway.lamma;
 
 import android.content.Context;
+import android.net.Uri;
+import android.os.ParcelFileDescriptor;
+import android.util.Log;
 
 /** The Rust side (rust/src/shell.rs). */
 final class Native {
@@ -8,6 +11,8 @@ final class Native {
 
     /** The window on screen now, or none. */
     static volatile MainActivity window;
+    /** Outlives every window: a film is still read, and sent to friends, without one. */
+    static Context app;
 
     static native void init(Context app, String files);
 
@@ -24,7 +29,7 @@ final class Native {
     static native void back();
     static native void pasted(String text);
     static native void invite(String link);
-    static native void film(int file);
+    static native void film(String address);
     static native void phone(long free, boolean metered);
     static native void subtitle(String path);
 
@@ -32,6 +37,19 @@ final class Native {
     static void wake() {
         MainActivity w = window;
         if (w != null) w.surface.requestRender();
+    }
+
+    /** From Rust, on any thread: open a film again by its address. The caller closes it; -1 if it cannot be. */
+    static int openFilm(String address) {
+        int name = address.indexOf('#');
+        try {
+            ParcelFileDescriptor file = app.getContentResolver().openFileDescriptor(Uri.parse(name < 0 ? address : address.substring(0, name)), "r");
+            return file == null ? -1 : file.detachFd();
+        } catch (Exception e) {
+            // Only the kind of trouble: the address can hold the film's name.
+            Log.w("Lamma", "could not open a film: " + e.getClass().getSimpleName());
+            return -1;
+        }
     }
 
     /** From Rust, on the drawing thread: do something only Android can. */

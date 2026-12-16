@@ -11,7 +11,8 @@
 //! * `watch`: the film (a stand-in for now).
 //! * `veil`: the blurred screen behind a sheet.
 //! * `field`: a text box. Android does the typing, so every keyboard works.
-//! * `friends`: who this person has watched with, kept on the phone.
+//! * `friends`: the friends on Home, the sheet about one, and asking them over.
+//! * `you`: the settings.
 
 // Only Android calls in, so on a computer most of this looks unused. Until the screens that
 // type and open films are built, so do those parts in a build without the check page.
@@ -26,7 +27,10 @@ mod home;
 mod join;
 mod lobby;
 mod room;
+#[cfg(test)]
+mod shots;
 mod watch;
 #[cfg(target_os = "android")]
 mod shell;
 mod veil;
+mod you;

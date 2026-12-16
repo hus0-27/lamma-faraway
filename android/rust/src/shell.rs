@@ -64,7 +64,7 @@ struct Input {
     back: bool,
     pasted: Option<String>,
     invite: Option<String>,
-    film: Option<i32>,
+    film: Option<String>,
     phone: Option<Phone>,
     subtitle: Option<String>,
 }
@@ -196,6 +196,7 @@ pub extern "system" fn Java_faraway_lamma_Native_init(mut env: JNIEnv, class: JC
         Ok(fonts) => unsafe { std::env::set_var("LAMMA_MPV", format!("sub-font-provider=none,sub-fonts-dir={},sub-font=IBM Plex Sans Arabic", fonts.display())) },
         Err(error) => log(&format!("could not write the fonts: {error}")),
     }
+    lamma_core::media::open_addresses_with(open_film);
     let _ = SETUP.set(Setup { vm, native, _context: context, files });
 }
 
@@ -309,10 +310,32 @@ pub extern "system" fn Java_faraway_lamma_Native_invite(mut env: JNIEnv, _: JCla
     input(|i| i.invite = Some(link));
 }
 
-/// A film was picked; the open file is ours from here on.
+/// A film was picked: its address, ending in "#/" and its name.
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_faraway_lamma_Native_film(_: JNIEnv, _: JClass, file: jint) {
-    input(|i| i.film = Some(file));
+pub extern "system" fn Java_faraway_lamma_Native_film(mut env: JNIEnv, _: JClass, address: JString) {
+    let address: String = env.get_string(&address).map(Into::into).unwrap_or_default();
+    input(|i| i.film = Some(address));
+}
+
+/// Android opens a film by its address, anew each time. Any thread may ask.
+fn open_film(address: &str) -> std::io::Result<std::fs::File> {
+    let gone = || std::io::Error::from(std::io::ErrorKind::NotFound);
+    let setup = SETUP.get().ok_or_else(gone)?;
+    let mut env = setup.vm.attach_current_thread_permanently().map_err(|_| gone())?;
+    // A thread that never returns to Java keeps what it was handed unless told to let go.
+    let file = env.with_local_frame(4, |env| -> jni::errors::Result<i32> {
+        let class: &JClass = setup.native.as_obj().into();
+        let address = env.new_string(address)?;
+        env.call_static_method(class, "openFilm", "(Ljava/lang/String;)I", &[JValue::Object(&address)])?.i()
+    });
+    match file {
+        Ok(file) if file >= 0 => Ok(unsafe { std::os::fd::FromRawFd::from_raw_fd(file) }),
+        Ok(_) => Err(gone()),
+        Err(_) => {
+            let _ = env.exception_clear();
+            Err(gone())
+        }
+    }
 }
 
 /// The answer to `Ask::Phone`.

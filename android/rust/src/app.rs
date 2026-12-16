@@ -1,13 +1,12 @@
 //! Everything the phone app keeps between frames, and which screen shows.
 
 use crate::field::{Typed, Typing, Writing};
-use crate::friends::Friends;
 use crate::home::{self, Home};
 use crate::join::Join;
 use crate::room::{Over, Overs, Phone};
 use egui::{CentralPanel, Context, Frame as Ground, Rect, TextureHandle, Ui, pos2, vec2};
 use lamma_core::player::Player;
-use lamma_core::session::{Link, Session};
+use lamma_core::session::{Act, Link, Session, Stage};
 use lamma_design::avatar::AvatarKit;
 use lamma_design::logo::Logo;
 use lamma_design::mobile::insets::Insets;
@@ -57,8 +56,8 @@ pub struct News {
     pub phone: Option<Phone>,
     /// A subtitle file that was picked, copied to where we can read it.
     pub subtitle: Option<String>,
-    /// The open file of a film that was just picked.
-    pub film: Option<i32>,
+    /// The address of a film that was just picked.
+    pub film: Option<String>,
 }
 
 pub struct App {
@@ -69,7 +68,6 @@ pub struct App {
     pub avatars: AvatarKit,
     pub logo: Logo,
     pub home: Home,
-    pub friends: Friends,
     /// Saved posters, by TMDB path; `None` when the file is missing or broken.
     pub posters: HashMap<String, Option<TextureHandle>>,
     pub typing: Typing,
@@ -103,6 +101,7 @@ impl App {
             Ok(player) => (Some(player), None),
             Err(error) => (None, Some(error)),
         };
+        crate::friends::bring_over(&folder);
         let mut session = Session::new(ctx.clone(), player, Some(folder.clone()));
         if session.name.is_empty() {
             session.name = "Me".into();
@@ -112,7 +111,6 @@ impl App {
         }
         Self {
             session,
-            friends: Friends::load(&folder),
             folder,
             tab: Tab::Home,
             motion: Motion::default(),
@@ -163,7 +161,6 @@ impl App {
         if !self.session.in_room() && !self.session.troubled.is_empty() {
             self.session.watch_connections();
         }
-        self.meet_friends();
 
         // Putting the keyboard away (its own back gesture) ends typing.
         let keyboard_up = news.keyboard > 0.0;
@@ -195,8 +192,17 @@ impl App {
             }
         }
         self.toasts_above = None;
-        #[cfg(feature = "check")]
-        self.check.take_in(&mut self.session, news.film);
+        if let Some(address) = news.film {
+            let checking = cfg!(feature = "check") && self.tab == Tab::You && !self.session.in_room();
+            #[cfg(feature = "check")]
+            if checking {
+                self.check_film(&address);
+            }
+            if !checking {
+                // Opens a room too, when there is none: nobody watches alone.
+                self.session.open_path(&address);
+            }
+        }
 
         let screen = ctx.screen_rect();
         let insets = news.insets;
@@ -210,6 +216,8 @@ impl App {
                 Tab::Home => self.home_tab(ui, page),
                 #[cfg(feature = "check")]
                 Tab::You => self.check_tab(ui, page, screen.bottom() - news.keyboard),
+                #[cfg(not(feature = "check"))]
+                Tab::You => self.settings_screen(ui, page),
                 tab => coming(ui, page, tab),
             }
             if let Some(tab) = navbar::navbar(ui, screen, insets.bottom, self.tab) {
@@ -225,7 +233,19 @@ impl App {
         let toasts = pos2(screen.center().x, toasts);
         self.session.toasts.show(ctx, toasts, Backdrop::None, &self.motion, &mut self.avatars);
 
-        let holds = self.typing.is_open() || self.join.open || self.in_or_entering() || self.tab != Tab::Home;
+        // A notice was pressed: a friend's invitation goes to their room; one about someone we
+        // lost touch with waits for them, as Sync does.
+        match self.session.toasts.take_pressed() {
+            Some(key) if key.starts_with("invite-") => {
+                self.overs.open = None;
+                self.join.open = false;
+                self.session.join_friend(key.trim_start_matches("invite-"));
+            }
+            Some(_) if self.session.stage == Stage::Watching => self.session.act(Act::SyncNow),
+            _ => {}
+        }
+
+        let holds = self.typing.is_open() || self.overs.open.is_some() || self.join.open || self.in_or_entering() || self.tab != Tab::Home;
         if holds != self.holds_back {
             self.holds_back = holds;
             self.asks.push(Ask::Back(holds));
@@ -240,6 +260,9 @@ impl App {
         // Friends' status keeps moving in a room; at rest the phone draws nothing at all.
         if self.in_or_entering() {
             ctx.request_repaint_after(Duration::from_millis(500));
+        } else if self.session.prefs.show_online && !self.session.friends.list.is_empty() {
+            // Often enough to ask friends again, and for someone who left to fade.
+            ctx.request_repaint_after(Duration::from_secs(10));
         }
     }
 
@@ -265,32 +288,22 @@ impl App {
 
     fn home_tab(&mut self, ui: &mut Ui, page: Rect) {
         use home::Tapped;
-        let soon = match self.home_screen(ui, page) {
-            None => return,
-            Some(Tapped::Me) => return self.tab = Tab::You,
-            Some(Tapped::SeeAll) => return self.tab = Tab::History,
+        match self.home_screen(ui, page) {
+            None => {}
+            Some(Tapped::Me) => self.tab = Tab::You,
+            Some(Tapped::SeeAll) => self.tab = Tab::History,
             // One room at a time: let the one being found answer first.
-            Some(Tapped::Join | Tapped::Rejoin | Tapped::Start) if self.in_or_entering() => return,
-            Some(Tapped::Start) => return self.session.create_room(),
-            Some(Tapped::Join) => {
-                self.open_join("");
-                return;
-            }
-            Some(Tapped::Rejoin) => return self.session.rejoin_room(),
-            Some(Tapped::Resume) => "Films on this phone come next",
-        };
-        self.session.toasts.info(soon);
-    }
-
-    /// Remember the faces of whoever is in the room with us.
-    fn meet_friends(&mut self) {
-        if !self.session.in_room() {
-            return;
-        }
-        let now = chrono::Utc::now().timestamp();
-        for (id, member) in &self.session.members {
-            if member.fresh() {
-                self.friends.met(&self.folder, id, &member.name, self.session.identity_of(id), now);
+            Some(Tapped::Join | Tapped::Rejoin | Tapped::Start | Tapped::Resume { .. }) if self.in_or_entering() => {}
+            Some(Tapped::Start) => self.session.create_room(),
+            Some(Tapped::Join) => self.open_join(""),
+            Some(Tapped::Rejoin) => self.session.rejoin_room(),
+            Some(Tapped::Friend(id)) => self.open_friend(&id),
+            Some(Tapped::Resume { path, at }) => {
+                if lamma_core::media::open_film(&path).is_ok() {
+                    self.session.resume_together(&path, at);
+                } else {
+                    self.session.toasts.info("That film was moved or deleted. Start a room and choose it again.");
+                }
             }
         }
     }

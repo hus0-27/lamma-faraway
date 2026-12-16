@@ -1,7 +1,8 @@
 //! Home: start or join a room, the last room, what was being watched, and who with.
 
 use crate::app::App;
-use crate::friends::{self, Friend};
+use crate::friends::{self, Now};
+use lamma_core::friends::Friend;
 use egui::epaint::RectShape;
 use egui::text::{LayoutJob, TextFormat, TextWrapping};
 use egui::{Align, Color32, ColorImage, FontId, Galley, Painter, Pos2, Rect, ScrollArea, Sense, Stroke, StrokeKind, TextureHandle, Ui, UiBuilder, Vec2, WidgetInfo, WidgetType, pos2, vec2};
@@ -36,7 +37,10 @@ pub enum Tapped {
     Start,
     Join,
     Rejoin,
-    Resume,
+    /// This film, from these seconds.
+    Resume { path: String, at: f64 },
+    /// The friend with this id.
+    Friend(String),
     SeeAll,
     Me,
 }
@@ -49,6 +53,8 @@ struct Unfinished {
     /// How far, 0 to 1.
     share: f32,
     note: String,
+    path: String,
+    at: f64,
 }
 
 /// Films and episodes stopped partway, latest first. A show is one card: its latest episode.
@@ -71,13 +77,13 @@ fn unfinished(history: &History) -> Vec<Unfinished> {
             Some(e) => (e.show_title.clone(), format!("S{} · E{} · {left} min left", e.season, e.episode)),
             None => (movie.title.clone(), format!("{} of {}", clock(latest.position), clock(movie.duration))),
         };
-        out.push(Unfinished { title, poster: movie.poster.clone(), share: (latest.position / movie.duration).clamp(0.0, 1.0) as f32, note });
+        out.push(Unfinished { title, poster: movie.poster.clone(), share: (latest.position / movie.duration).clamp(0.0, 1.0) as f32, note, path: movie.path.clone(), at: (latest.position - 5.0).max(0.0) });
     }
     out
 }
 
 /// "Yacine", "Yacine and Rania", "Yacine, Rania and 2 others".
-fn names(with: &[String]) -> String {
+pub fn names(with: &[String]) -> String {
     match with {
         [] => String::new(),
         [a] => a.clone(),
@@ -207,7 +213,7 @@ impl App {
             let press = ui.ctx().animate_bool_with_time(response.id.with("p"), response.is_pointer_button_down_on(), 0.08);
             p.rect_filled(row, radius::L, color::NIGHT_2.lerp_to_gamma(color::SMOKE, press));
             p.rect_stroke(row, radius::L, Stroke::new(1.0_f32, CARD_EDGE), StrokeKind::Inside);
-            let mut faces: Vec<_> = last.with.iter().filter_map(|name| self.friends.face(name)).collect();
+            let mut faces: Vec<_> = last.with.iter().filter_map(|name| self.face(name)).collect();
             faces.truncate(3);
             let x = if faces.is_empty() {
                 icons::paint(&p, Rect::from_center_size(pos2(row.left() + 29.0, row.center().y), Vec2::splat(22.0)), Icon::Sync, color::TEAL);
@@ -233,7 +239,10 @@ impl App {
 
         // --- Continue ---
         let films = unfinished(&self.session.history);
-        let people: Vec<Friend> = self.friends.latest().into_iter().take(12).cloned().collect();
+        let mut people: Vec<(Friend, Now)> = self.session.friends.iter().map(|f| (f.clone(), self.now(&f.id))).collect();
+        // Whoever is there right now first, then the most recently together.
+        people.sort_by_key(|(_, now)| !matches!(now, Now::Asks(_) | Now::Here | Now::InRoom(_) | Now::Online));
+        people.truncate(12);
         if films.is_empty() && people.is_empty() {
             let words = "Nothing yet. What you watch with friends gathers here, and so do they.";
             let words = p.layout(words.into(), theme::body(text::SMALL), color::TEXT_3, card.width());
@@ -268,7 +277,7 @@ impl App {
                     }
                     theme::focus_ring(ui.painter(), picture, radius::L, &response);
                     if response.clicked() {
-                        *tapped = Some(Tapped::Resume);
+                        *tapped = Some(Tapped::Resume { path: film.path.clone(), at: film.at });
                     }
                 }
             });
@@ -286,11 +295,28 @@ impl App {
             let mut shelf = std::mem::take(&mut self.home.people);
             shelf.show(ui, strip, EDGE * 2.0 + step * people.len() as f32 - 22.0, |ui, start| {
                 let p = ui.painter().clone();
-                for (i, friend) in people.iter().enumerate() {
+                for (i, (friend, doing)) in people.iter().enumerate() {
                     let x = start + EDGE + 28.0 + step * i as f32;
                     let face = Rect::from_min_size(pos2(x - FACE / 2.0, faces), Vec2::splat(FACE));
+                    let (note, tone) = match doing {
+                        Now::Asks(_) => ("Asks you over".to_string(), color::AMBER),
+                        Now::Here => ("Here".into(), color::TEXT_2),
+                        Now::InRoom(_) => ("In a room".into(), color::TEXT_2),
+                        Now::Online => ("Online".into(), color::TEXT_2),
+                        Now::Away | Now::Hidden => (friends::day(friend.last, now), color::TEXT_3),
+                    };
+                    let whole = Rect::from_min_max(pos2(x - step / 2.0, strip.top()), pos2(x + step / 2.0, strip.bottom()));
+                    let response = tap(ui, whole, &format!("friend-{}", friend.id), &format!("{}, {note}", friend.name));
+                    let press = ui.ctx().animate_bool_with_time(response.id.with("p"), response.is_pointer_button_down_on(), 0.08);
+                    let face = face.shrink(press * 2.0);
                     self.avatars.paint_identity(&p, face, &friend.identity);
-                    for (words, font, tone, at) in [(friend.name.clone(), theme::medium(13.0), color::WOOL, 16.0), (friends::day(friend.last, now), theme::body(text::CAPTION), color::TEXT_3, 38.0)] {
+                    if let Some(tone) = doing.dot() {
+                        friends::dot(&p, face, tone, color::NIGHT);
+                    }
+                    if response.clicked() {
+                        *tapped = Some(Tapped::Friend(friend.id.clone()));
+                    }
+                    for (words, font, tone, at) in [(friend.name.clone(), theme::medium(13.0), color::WOOL, 16.0), (note, theme::body(text::CAPTION), tone, 38.0)] {
                         let words = line(&p, &words, font, tone, step - 6.0);
                         p.galley(pos2(x - words.size().x / 2.0, face.bottom() + at - words.size().y / 2.0), words, tone);
                     }
