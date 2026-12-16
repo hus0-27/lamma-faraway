@@ -10,6 +10,13 @@ it is impossible to miss. The film's title and who's already in sit under them, 
 Join and Not now. Works the same on desktop and Android (on the phone also as a
 full-screen notification when Lamma is in the background).
 
+### Website: the cinema ending becomes a vote
+In the last scene, everyone in the seats (the visitor too, once they've picked a face) sits
+facing the cinema screen, seen from behind, the way you'd sit in a real cinema. The screen
+shows a live vote titled "so what we watching": a few film posters to choose from. The
+friends' votes come in one by one, the visitor can cast their own, and the winner lights up
+before the Download button appears.
+
 ## Still open
 - Android (Claude Code on the Mac): pull main, then friends' real online status, Cover,
   skip files, watch lists (Share target + reading text from screenshots), relay setting,
