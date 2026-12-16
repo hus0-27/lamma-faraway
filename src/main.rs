@@ -11,6 +11,7 @@ mod art;
 mod emoji;
 mod ui_common;
 mod ui_friends;
+mod ui_lists;
 mod ui_home;
 mod ui_lobby;
 mod ui_player;
@@ -93,7 +94,11 @@ struct App {
     confirm_clear: bool,
     /// Settings → Sharing: a fetched film (or all of them, `None`) waiting for "Yes, delete".
     confirm_fetched: Option<Option<std::path::PathBuf>>,
+    /// Settings → Sharing: the relay address being typed, and the last check's answer.
+    relay_draft: Option<String>,
+    relay_check: Option<(bool, String)>,
     history_posters: HashMap<String, Option<egui::TextureHandle>>,
+    lists_ui: ui_lists::ListsUi,
     /// How many moments each film in the history has.
     moment_counts: HashMap<String, usize>,
     /// For automated tests: files to open at set times after launch, from
@@ -233,7 +238,10 @@ impl App {
             film_return: None,
             confirm_clear: false,
             confirm_fetched: None,
+            relay_draft: None,
+            relay_check: None,
             history_posters: HashMap::new(),
+            lists_ui: ui_lists::ListsUi::default(),
             moment_counts: HashMap::new(),
             auto_open: std::env::var("LAMMA_AUTO_OPEN")
                 .map(|list| list.split(';').filter_map(|item| item.split_once('=')).filter_map(|(at, path)| Some((at.trim().parse().ok()?, path.to_string()))).collect())
@@ -475,6 +483,9 @@ impl eframe::App for App {
                 self.share_subtitle(&path);
             } else if path.to_ascii_lowercase().ends_with(".mcf") || path.to_ascii_lowercase().ends_with(".skp") {
                 self.share_skips(&path);
+            } else if [".png", ".jpg", ".jpeg", ".webp", ".heic", ".gif"].iter().any(|e| path.to_ascii_lowercase().ends_with(e)) {
+                // A screenshot of a suggestion: computers can't read the title out of it yet.
+                self.toast("Lamma can't read pictures on computers yet. Type the film's name into a watch list (the phone app reads screenshots).".into());
             } else {
                 // Dropping a film anywhere outside a room starts a room with it.
                 self.open_path(&path);

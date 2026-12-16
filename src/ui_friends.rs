@@ -99,7 +99,8 @@ impl App {
                     let line = common::elided(painter, &line, theme::medium(text::SMALL), tint, narrow);
                     painter.galley(pos2(x, rect.top() + 40.0), line, tint);
                     let count = format!("{films} film{} · {} evening{}", if films == 1 { "" } else { "s" }, friend.evenings(), if friend.evenings() == 1 { "" } else { "s" });
-                    painter.text(pos2(x, rect.top() + 60.0), egui::Align2::LEFT_TOP, count, theme::mono(11.5), color::TEXT_3);
+                    let count = common::elided(painter, &count, theme::mono(11.5), color::TEXT_3, narrow);
+                    painter.galley(pos2(x, rect.top() + 62.0), count, color::TEXT_3);
                     if room_code {
                         let spot = Rect::from_min_size(pos2(rect.right() - 82.0, rect.center().y - 22.0), vec2(70.0, 44.0));
                         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(spot));

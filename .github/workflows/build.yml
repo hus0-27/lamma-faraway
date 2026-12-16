@@ -35,6 +35,7 @@ jobs:
       - name: Build
         env:
           TMDB_KEY: ${{ secrets.TMDB_KEY }}
+          LAMMA_RELAY_URL: ${{ vars.LAMMA_RELAY_URL }}
         run: cargo build --release
       - name: Test
         env:
@@ -68,6 +69,7 @@ jobs:
       - name: Build the app and the .dmg
         env:
           TMDB_KEY: ${{ secrets.TMDB_KEY }}
+          LAMMA_RELAY_URL: ${{ vars.LAMMA_RELAY_URL }}
         run: scripts/make-mac-app.sh
       - name: Check it starts
         run: |

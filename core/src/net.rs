@@ -192,6 +192,8 @@ pub enum NetEvent {
     Invited { from: String, film: String, invite: String },
     /// A friend knocked on our door: their Lamma is open, worth knocking back.
     Knocked { from: String },
+    /// A friend's copies of the watch lists we share with them.
+    Lists { from: String, lists: Vec<crate::lists::WatchList> },
     /// Whether an invitation reached the friend.
     InviteSent { friend: String, reached: bool },
 }
@@ -243,6 +245,56 @@ impl Out {
     }
 }
 
+/// The relay this build came with (set when building: LAMMA_RELAY_URL), used before the
+/// public ones.
+pub const BUILT_IN_RELAY: Option<&str> = option_env!("LAMMA_RELAY_URL");
+
+static RELAY: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+/// Use our own relay (an https address) before the free public ones; empty: the built-in
+/// one, if this build has one. Takes effect when the network starts.
+pub fn use_relay(url: &str) {
+    let url = url.trim();
+    *RELAY.lock().unwrap() = (!url.is_empty()).then(|| url.to_string());
+}
+
+/// The relay in use: the person's own choice, then the built-in one.
+pub fn chosen_relay() -> Option<String> {
+    std::env::var("LAMMA_RELAY").ok().filter(|v| !v.is_empty()).or_else(|| RELAY.lock().unwrap().clone()).or_else(|| BUILT_IN_RELAY.filter(|v| !v.is_empty()).map(str::to_string))
+}
+
+/// Our relay first, then n0's public relays as a fallback (iroh picks whichever answers
+/// best, and keeps the other in reserve).
+fn relay_mode() -> Result<Option<RelayMode>, String> {
+    let Some(url) = chosen_relay() else { return Ok(None) };
+    // A relay that only lets Lamma in takes a token: https://relay.example.com/?token=…
+    let (address, token) = match url.split_once("?token=") {
+        Some((address, token)) => (address.to_string(), Some(token.to_string())),
+        None => (url.clone(), None),
+    };
+    let ours: iroh::RelayUrl = address.parse().map_err(|_| format!("The relay address {address} isn't valid. It looks like https://relay.example.com"))?;
+    let mut config = iroh::RelayConfig::new(ours.clone(), None);
+    if let Some(token) = token.filter(|t| !t.is_empty()) {
+        config = config.with_auth_token(token);
+    }
+    let map = iroh::defaults::prod::default_relay_map();
+    map.insert(ours, std::sync::Arc::new(config));
+    Ok(Some(RelayMode::Custom(map)))
+}
+
+/// Ask a relay whether it's up (its health page), for the Settings check.
+pub fn check_relay(url: &str) -> Result<(), String> {
+    let base = url.trim().split("?token=").next().unwrap_or("").trim_end_matches('/');
+    if !base.starts_with("https://") {
+        return Err("A relay address starts with https://".into());
+    }
+    let agent = ureq::AgentBuilder::new().timeout(Duration::from_secs(8)).build();
+    match agent.get(&format!("{base}/ping")).call() {
+        Ok(_) => Ok(()),
+        Err(error) => Err(format!("No answer from {base}: {error}")),
+    }
+}
+
 /// The app's one endpoint, for its whole life: rooms come and go on it, and friends can
 /// knock on it at any time.
 struct Station {
@@ -251,6 +303,7 @@ struct Station {
     known: MemoryLookup,
     router: Router,
     share: Arc<FileShare>,
+    door: Arc<FriendShare>,
 }
 
 async fn station(share: &Arc<FileShare>, door: &Arc<FriendShare>, out: &Arc<Out>, key: Option<[u8; 32]>) -> Result<Station, String> {
@@ -263,6 +316,12 @@ async fn station(share: &Arc<FileShare>, door: &Arc<FriendShare>, out: &Arc<Out>
     }
     if no_relay {
         builder = builder.relay_mode(RelayMode::Disabled);
+    } else {
+        match relay_mode() {
+            Ok(Some(mode)) => builder = builder.relay_mode(mode),
+            Ok(None) => {}
+            Err(error) => out.emit(NetEvent::Error(error)),
+        }
     }
     let endpoint = builder.bind().await.map_err(text("Could not start networking"))?;
     let gossip = Gossip::builder().spawn(endpoint.clone());
@@ -271,7 +330,7 @@ async fn station(share: &Arc<FileShare>, door: &Arc<FriendShare>, out: &Arc<Out>
         .accept(fetch::ALPN, FileServer(share.clone()))
         .accept(knock::ALPN, Door { share: door.clone(), out: out.clone() })
         .spawn();
-    Ok(Station { endpoint, gossip, known, router, share: share.clone() })
+    Ok(Station { endpoint, gossip, known, router, share: share.clone(), door: door.clone() })
 }
 
 /// Knocks and invitations run beside everything else, in a room or not.
@@ -287,8 +346,16 @@ fn friends_cmd(cmd: Cmd, station: &Station, out: &Arc<Out>) {
                 let Ok(friend) = id.parse::<EndpointId>() else { continue };
                 hint(&code);
                 let (endpoint, out) = (station.endpoint.clone(), out.clone());
+                let lists = station.door.lists_for(&id);
                 tokio::spawn(async move {
-                    let status = knock::knock(&endpoint, friend, None).await;
+                    let answer = knock::knock(&endpoint, friend, None, lists).await;
+                    let (status, lists) = match answer {
+                        Some((status, lists)) => (Some(status), lists),
+                        None => (None, Vec::new()),
+                    };
+                    if !lists.is_empty() {
+                        out.emit(NetEvent::Lists { from: id.clone(), lists });
+                    }
                     out.emit(NetEvent::FriendStatus { id, status });
                 });
             }
@@ -298,7 +365,7 @@ fn friends_cmd(cmd: Cmd, station: &Station, out: &Arc<Out>) {
             hint(&code);
             let (endpoint, out) = (station.endpoint.clone(), out.clone());
             tokio::spawn(async move {
-                let status = knock::knock(&endpoint, friend, Some((film, invite))).await;
+                let status = knock::knock(&endpoint, friend, Some((film, invite)), Vec::new()).await.map(|(s, _)| s);
                 let reached = status.is_some();
                 out.emit(NetEvent::FriendStatus { id: id.clone(), status });
                 out.emit(NetEvent::InviteSent { friend: id, reached });

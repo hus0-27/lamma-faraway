@@ -32,6 +32,7 @@ impl App {
             ui.multiply_opacity(fade);
             common::page(ui, 1160.0, |ui| self.home(ui));
         });
+        self.lists_sheets(ctx);
     }
 
     fn home(&mut self, ui: &mut Ui) {
@@ -209,6 +210,7 @@ impl App {
         });
         ui.add_space(30.0);
         self.friends_section(ui);
+        self.lists_section(ui);
 
         // --- Watch history ---
         // For "Next: S1 E5" on a show's card: look once for the file after the last one finished.

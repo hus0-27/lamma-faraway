@@ -7,6 +7,7 @@ pub mod fetch;
 pub mod friends;
 pub mod history;
 pub mod knock;
+pub mod lists;
 pub mod media;
 pub mod net;
 pub mod player;

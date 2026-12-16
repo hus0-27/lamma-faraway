@@ -210,6 +210,50 @@ impl App {
                 self.knock_now();
             }
         });
+        // Our own relay: films pass through it when two computers can't connect directly.
+        let built_in = lamma_core::net::BUILT_IN_RELAY.filter(|r| !r.is_empty());
+        let note = match (self.prefs.relay.is_empty(), built_in) {
+            (false, _) => "Your own relay is used first, then the free public ones. Changes apply the next time Lamma opens.".to_string(),
+            (true, Some(url)) => format!("This copy of Lamma uses {url} first, then the free public ones. Type another address to use your own."),
+            (true, None) => "When two computers can't connect directly, films go through a free public relay, which is slow. A relay of your own is much faster: see the setup guide in the project.".to_string(),
+        };
+        common::setting_row(ui, "Relay server", &note, false, |_| {});
+        let draft = self.relay_draft.get_or_insert_with(|| self.session.prefs.relay.clone());
+        let mut save = false;
+        let mut check = false;
+        ui.horizontal(|ui| {
+            let field = ui.add(egui::TextEdit::singleline(draft).hint_text("https://relay.example.com").font(theme::mono(text::SMALL)).margin(vec2(12.0, 10.0)).desired_width((ui.available_width() - 190.0).max(160.0)).char_limit(200));
+            if field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                save = true;
+            }
+            if common::button(ui, "Check", None, Look::Plain, !draft.trim().is_empty()).on_hover_text("Ask the relay whether it's up").clicked() {
+                check = true;
+            }
+            if common::button(ui, "Save", None, Look::Amber, true).clicked() {
+                save = true;
+            }
+        });
+        if let Some((ok, words)) = &self.relay_check {
+            common::label(ui, words, theme::body(text::SMALL), if *ok { color::GOOD } else { color::WARN });
+        }
+        ui.add_space(14.0);
+        if check {
+            let url = self.relay_draft.clone().unwrap_or_default();
+            self.relay_check = Some(match lamma_core::net::check_relay(&url) {
+                Ok(()) => (true, format!("{} answered. Save it to use it.", url.trim())),
+                Err(error) => (false, error),
+            });
+        }
+        if save {
+            let url = self.relay_draft.clone().unwrap_or_default().trim().trim_end_matches('/').to_string();
+            if url.is_empty() || url.starts_with("https://") {
+                self.session.prefs.relay = url;
+                self.save_prefs();
+                self.relay_check = Some((true, "Saved. It's used the next time Lamma opens.".into()));
+            } else {
+                self.relay_check = Some((false, "A relay address starts with https://".into()));
+            }
+        }
         let folder = self.fetch_folder().display().to_string();
         let films = self.fetched_films();
         let total: u64 = films.iter().map(|f| f.1).sum();

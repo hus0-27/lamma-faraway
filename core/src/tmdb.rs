@@ -314,3 +314,94 @@ fn picture(path: &str, size: &str) -> Result<Vec<u8>, String> {
     response.into_reader().take(4_000_000).read_to_end(&mut bytes).map_err(|_| "The poster download was cut off".to_string())?;
     Ok(bytes)
 }
+
+/// A film or series found by a search, for choosing what someone meant.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Found {
+    /// true: a series; false: a film.
+    pub series: bool,
+    pub id: u64,
+    pub title: String,
+    pub year: String,
+    pub poster: Option<String>,
+    pub overview: String,
+    pub rating: f32,
+}
+
+fn found_from(item: &serde_json::Value, series: bool) -> Option<Found> {
+    let text = |v: &serde_json::Value| v.as_str().unwrap_or_default().to_string();
+    let title = text(if series { &item["name"] } else { &item["title"] });
+    let date = text(if series { &item["first_air_date"] } else { &item["release_date"] });
+    let mut overview = text(&item["overview"]);
+    if overview.chars().count() > 400 {
+        overview = overview.chars().take(397).collect::<String>() + "...";
+    }
+    (!title.is_empty()).then(|| Found {
+        series,
+        id: item["id"].as_u64().unwrap_or(0),
+        title,
+        year: date.chars().take(4).collect(),
+        poster: item["poster_path"].as_str().map(str::to_string),
+        overview,
+        rating: item["vote_average"].as_f64().unwrap_or(0.0) as f32,
+    })
+}
+
+/// Films and series whose name matches, best first (at most 6).
+pub fn search_any(key: &str, text: &str) -> Result<Vec<Found>, String> {
+    let found = get(key, "/search/multi", &[("query", text), ("include_adult", "false")])?;
+    Ok(found["results"]
+        .as_array()
+        .map(|all| {
+            all.iter()
+                .filter_map(|item| match item["media_type"].as_str() {
+                    Some("movie") => found_from(item, false),
+                    Some("tv") => found_from(item, true),
+                    _ => None,
+                })
+                .take(6)
+                .collect()
+        })
+        .unwrap_or_default())
+}
+
+/// The film or series an IMDb id (tt1234567) points to.
+pub fn find_imdb(key: &str, imdb: &str) -> Result<Option<Found>, String> {
+    let found = get(key, &format!("/find/{imdb}"), &[("external_source", "imdb_id")])?;
+    Ok(found["movie_results"].as_array().and_then(|r| r.first()).and_then(|m| found_from(m, false)).or_else(|| found["tv_results"].as_array().and_then(|r| r.first()).and_then(|m| found_from(m, true))))
+}
+
+/// The rest of what a watch list shows: length, genres, a trailer, a wide still.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct More {
+    /// Minutes for a film; 0 if unknown.
+    pub runtime: u32,
+    /// Seasons for a series.
+    pub seasons: u32,
+    pub genres: Vec<String>,
+    /// A YouTube video id for the trailer.
+    pub trailer: Option<String>,
+    pub backdrop: Option<String>,
+}
+
+pub fn more(key: &str, series: bool, id: u64) -> Result<More, String> {
+    let path = if series { format!("/tv/{id}") } else { format!("/movie/{id}") };
+    let details = get(key, &path, &[("append_to_response", "videos")])?;
+    let text = |v: &serde_json::Value| v.as_str().unwrap_or_default().to_string();
+    // The official trailer first, then any trailer, then a teaser.
+    let videos: Vec<&serde_json::Value> = details["videos"]["results"].as_array().map(|v| v.iter().filter(|x| x["site"].as_str() == Some("YouTube")).collect()).unwrap_or_default();
+    let pick = |kind: &str, official: bool| videos.iter().find(|v| v["type"].as_str() == Some(kind) && (!official || v["official"].as_bool() == Some(true))).map(|v| text(&v["key"]));
+    Ok(More {
+        runtime: details["runtime"].as_u64().unwrap_or(0) as u32,
+        seasons: details["number_of_seasons"].as_u64().unwrap_or(0) as u32,
+        genres: details["genres"].as_array().map(|g| g.iter().map(|x| text(&x["name"])).filter(|n| !n.is_empty()).take(3).collect()).unwrap_or_default(),
+        trailer: pick("Trailer", true).or_else(|| pick("Trailer", false)).or_else(|| pick("Teaser", false)).filter(|k| !k.is_empty()),
+        backdrop: details["backdrop_path"].as_str().map(str::to_string),
+    })
+}
+
+/// A film or series by its TMDB id.
+pub fn by_id(key: &str, series: bool, id: u64) -> Result<Option<Found>, String> {
+    let path = if series { format!("/tv/{id}") } else { format!("/movie/{id}") };
+    Ok(found_from(&get(key, &path, &[])?, series))
+}

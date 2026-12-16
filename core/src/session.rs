@@ -124,6 +124,21 @@ pub enum Fetched {
     Poster { path: String, bytes: Result<Vec<u8>, String> },
     /// The lobby's wide still, already decoded (it is large).
     Backdrop { path: String, image: Option<egui::ColorImage> },
+    /// What a pasted title or link could be, for a watch list.
+    Matches { list: String, asked: String, source: Option<String>, found: Result<Vec<tmdb::Found>, String> },
+    /// The rest of an entry's details (trailer, length, genres).
+    More { list: String, entry: String, more: tmdb::More },
+    /// A watch list poster, saved to disk.
+    ListPoster { path: String },
+}
+
+/// Looking for what someone pasted into a watch list, and what was found.
+pub struct Matching {
+    pub list: String,
+    pub asked: String,
+    pub source: Option<String>,
+    /// `None` while still looking.
+    pub found: Option<Result<Vec<tmdb::Found>, String>>,
 }
 
 /// One reaction on its way up the film.
@@ -231,11 +246,18 @@ pub struct Session {
     pub friend_status: HashMap<String, (Option<crate::knock::Status>, Instant)>,
     last_knock: Option<Instant>,
     last_tend: Option<Instant>,
+    /// When we last knocked on each friend's door, so a knock back isn't answered forever.
+    knocked_at: HashMap<String, Instant>,
     /// The room and film friends were last told about: a change knocks on their doors at
     /// once, so they see it (they knock back and read the news).
     told: Option<(bool, String)>,
     /// Where room members can be reached outside the room, as they told us.
     addr_hints: HashMap<String, String>,
+    /// Watch lists shared with friends.
+    pub lists: crate::lists::Lists,
+    /// A paste being looked up for a watch list.
+    pub matching: Option<Matching>,
+    posters_asked: std::collections::HashSet<String>,
     /// Invitations from friends still open: friend id -> (film, invite code).
     pub invitations: HashMap<String, (String, String)>,
     /// A friend's room to go to once the current room has closed.
@@ -341,6 +363,8 @@ impl Session {
             Some(rand::random())
         };
         let wake = ctx.clone();
+        // Our own relay, if one is set, goes before the public ones.
+        net::use_relay(&prefs.relay);
         let net = Net::start(move || wake.request_repaint(), key);
         if prefs.user_id.is_empty() {
             prefs.user_id = format!("{:016x}", rand::random::<u64>());
@@ -412,9 +436,13 @@ impl Session {
             friend_status: HashMap::new(),
             last_knock: None,
             last_tend: None,
+            knocked_at: HashMap::new(),
             told: None,
             addr_hints: HashMap::new(),
             invitations: HashMap::new(),
+            lists: data_folder.as_deref().map(crate::lists::Lists::load).unwrap_or_default(),
+            matching: None,
+            posters_asked: Default::default(),
             join_after_leave: None,
             covered: None,
             skips: None,
@@ -821,7 +849,232 @@ impl Session {
             if let Err(error) = self.friends.save(folder) {
                 eprintln!("could not save friends: {error}");
             }
+            // A film on a watch list shared with these friends is now watched.
+            let norm = |s: &str| s.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect::<String>();
+            let mut marked = false;
+            for list in &mut self.lists.all {
+                if !together.iter().any(|(id, _, _)| list.includes(id)) {
+                    continue;
+                }
+                for e in list.entries.iter_mut().filter(|e| e.watched_at == 0 && e.removed_at == 0 && norm(&e.title) == norm(&title)) {
+                    e.watched_at = now;
+                    marked = true;
+                }
+            }
+            if marked {
+                self.lists_changed(true);
+            }
         }
+    }
+
+    /// The watch lists changed here (or arrived from a friend): save them, hand them to the
+    /// door for friends who knock, and knock on theirs soon when the change is ours.
+    pub fn lists_changed(&mut self, ours: bool) {
+        self.update_holdings();
+        if let Some(folder) = &self.data_folder {
+            if let Err(error) = self.lists.save(folder) {
+                eprintln!("could not save watch lists: {error}");
+            }
+        }
+        self.net.friends.set_lists(self.lists.all.clone());
+        if ours {
+            self.knock_now();
+        }
+    }
+
+    /// Which entries of each list we have a copy of (by title and year in the watch history).
+    fn update_holdings(&mut self) {
+        let norm = |s: &str| s.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect::<String>();
+        let mine: Vec<(String, String)> = self.history.movies.iter().filter(|m| std::path::Path::new(&m.path).exists()).map(|m| (norm(&m.title), m.year.clone())).collect();
+        let me = self.me.clone();
+        let now = chrono::Utc::now().timestamp();
+        for list in &mut self.lists.all {
+            let have: Vec<String> = list.entries.iter().filter(|e| mine.iter().any(|(t, y)| *t == norm(&e.title) && (y.is_empty() || e.year.is_empty() || *y == e.year))).map(|e| e.id.clone()).collect();
+            if list.has.get(&me).is_none_or(|(old, _)| *old != have) {
+                list.has.insert(me.clone(), (have, now));
+            }
+        }
+    }
+
+    /// Make a watch list with these friends.
+    pub fn new_list(&mut self, name: &str, friends: &[String]) -> String {
+        let id = format!("{:016x}", rand::random::<u64>());
+        let mut people = vec![crate::lists::Person { id: self.me.clone(), name: self.name.clone(), identity: self.my_identity() }];
+        for f in friends {
+            if let Some(friend) = self.friends.get(f) {
+                people.push(crate::lists::Person { id: friend.id.clone(), name: friend.name.clone(), identity: friend.identity });
+            }
+        }
+        let name = if name.trim().is_empty() { people.iter().skip(1).map(|p| p.name.clone()).collect::<Vec<_>>().join(", ") } else { name.trim().to_string() };
+        self.lists.all.push(crate::lists::WatchList::new(id.clone(), &name, people, chrono::Utc::now().timestamp()));
+        self.lists_changed(true);
+        id
+    }
+
+    /// Leave a list: friends learn it, and it disappears here.
+    pub fn leave_list(&mut self, id: &str) {
+        let me = self.me.clone();
+        if let Some(list) = self.lists.get_mut(id) {
+            if !list.left.contains(&me) {
+                list.left.push(me);
+            }
+        }
+        self.lists_changed(true);
+    }
+
+    pub fn rename_list(&mut self, id: &str, name: &str) {
+        if let Some(list) = self.lists.get_mut(id) {
+            list.name = name.trim().chars().take(40).collect();
+            list.name_at = chrono::Utc::now().timestamp();
+        }
+        self.lists_changed(true);
+    }
+
+    /// Look up what was pasted or shared (a title, a reel's link, an IMDb page).
+    pub fn find_for_list(&mut self, list: &str, text: &str) {
+        let asked = text.trim().to_string();
+        if asked.is_empty() {
+            return;
+        }
+        let Some(key) = self.tmdb_key.clone() else {
+            self.toast("This copy of Lamma has no TMDB key, so it can't look films up".to_string());
+            return;
+        };
+        self.matching = Some(Matching { list: list.to_string(), asked: asked.clone(), source: None, found: None });
+        let (tx, ctx, list) = (self.fetch_tx.clone(), self.ctx.clone(), list.to_string());
+        std::thread::spawn(move || {
+            use crate::lists::Clue;
+            let mut source = None;
+            let found = match crate::lists::clue(&asked) {
+                Clue::Imdb(id) => tmdb::find_imdb(&key, &id).map(|f| f.into_iter().collect()),
+                Clue::Tmdb { series, id } => tmdb::by_id(&key, series, id).map(|f| f.into_iter().collect()),
+                Clue::Link(url) => {
+                    source = Some(url.clone());
+                    crate::lists::read_link(&url).and_then(|words| search_guesses(&key, &crate::lists::guesses(&words)))
+                }
+                Clue::Words(words) => search_guesses(&key, &words),
+            };
+            let _ = tx.send(Fetched::Matches { list, asked, source, found });
+            ctx.request_repaint();
+        });
+    }
+
+    /// Put the chosen film or series on the list (with your "I'm in"), then fetch the rest
+    /// of its details.
+    pub fn add_to_list(&mut self, list: &str, found: &tmdb::Found, source: Option<String>) {
+        let now = chrono::Utc::now().timestamp();
+        let me = self.me.clone();
+        let Some(l) = self.lists.get_mut(list) else { return };
+        if let Some(existing) = l.entries.iter_mut().find(|e| e.tmdb == found.id && e.series == found.series && found.id != 0) {
+            existing.removed_at = 0;
+            self.toast(format!("{} is already on the list", found.title));
+            self.lists_changed(true);
+            return;
+        }
+        let id = format!("{:016x}", rand::random::<u64>());
+        let mut votes = std::collections::BTreeMap::new();
+        votes.insert(me.clone(), (crate::lists::Vote::In, now));
+        l.entries.push(crate::lists::Entry {
+            id: id.clone(),
+            series: found.series,
+            tmdb: found.id,
+            title: found.title.clone(),
+            year: found.year.clone(),
+            poster: found.poster.clone(),
+            backdrop: None,
+            overview: found.overview.clone(),
+            rating: found.rating,
+            genres: Vec::new(),
+            length: 0,
+            trailer: None,
+            source,
+            added_by: me,
+            added_at: now,
+            votes,
+            removed_at: 0,
+            watched_at: 0,
+        });
+        let name = l.name.clone();
+        self.toast(format!("{} added to {name}", found.title));
+        self.lists_changed(true);
+        if let (Some(key), true) = (self.tmdb_key.clone(), found.id != 0) {
+            let (tx, ctx, list, series, tmdb_id) = (self.fetch_tx.clone(), self.ctx.clone(), list.to_string(), found.series, found.id);
+            std::thread::spawn(move || {
+                if let Ok(more) = tmdb::more(&key, series, tmdb_id) {
+                    let _ = tx.send(Fetched::More { list, entry: id, more });
+                    ctx.request_repaint();
+                }
+            });
+        }
+    }
+
+    /// Your vote on an entry ("I'm in" or "Drop"); pressing the same again takes it back.
+    pub fn vote(&mut self, list: &str, entry: &str, vote: crate::lists::Vote) {
+        let me = self.me.clone();
+        let now = chrono::Utc::now().timestamp();
+        if let Some(e) = self.lists.get_mut(list).and_then(|l| l.entries.iter_mut().find(|e| e.id == entry)) {
+            if e.vote_of(&me) == Some(vote) {
+                e.votes.remove(&me);
+            } else {
+                e.votes.insert(me, (vote, now));
+            }
+        }
+        self.lists_changed(true);
+    }
+
+    pub fn remove_from_list(&mut self, list: &str, entry: &str) {
+        if let Some(e) = self.lists.get_mut(list).and_then(|l| l.entries.iter_mut().find(|e| e.id == entry)) {
+            e.removed_at = chrono::Utc::now().timestamp();
+        }
+        self.lists_changed(true);
+    }
+
+    pub fn mark_watched(&mut self, list: &str, entry: &str) {
+        if let Some(e) = self.lists.get_mut(list).and_then(|l| l.entries.iter_mut().find(|e| e.id == entry)) {
+            e.watched_at = if e.watched_at == 0 { chrono::Utc::now().timestamp() } else { 0 };
+        }
+        self.lists_changed(true);
+    }
+
+    /// Move (or copy) an entry to another list.
+    pub fn move_entry(&mut self, from: &str, entry: &str, to: &str, keep: bool) {
+        let Some(e) = self.lists.all.iter().find(|l| l.id == from).and_then(|l| l.entries.iter().find(|e| e.id == entry)).cloned() else { return };
+        let now = chrono::Utc::now().timestamp();
+        if let Some(target) = self.lists.get_mut(to) {
+            if !target.entries.iter().any(|x| x.tmdb == e.tmdb && x.series == e.series && x.removed_at == 0 && e.tmdb != 0) {
+                let mut copy = e.clone();
+                copy.id = format!("{:016x}", rand::random::<u64>());
+                copy.added_at = now;
+                copy.votes.retain(|who, _| target.members.iter().any(|p| p.id == *who));
+                target.entries.push(copy);
+            }
+        }
+        if !keep {
+            if let Some(e) = self.lists.get_mut(from).and_then(|l| l.entries.iter_mut().find(|x| x.id == entry)) {
+                e.removed_at = now;
+            }
+        }
+        self.lists_changed(true);
+    }
+
+    /// Fetch a list's poster to disk once; the screens pick it up from there.
+    pub fn want_list_poster(&mut self, path: &str) {
+        let Some(folder) = self.data_folder.clone() else { return };
+        if !self.posters_asked.insert(path.to_string()) || history::poster_file(&folder, path).exists() {
+            return;
+        }
+        let (tx, ctx, path) = (self.fetch_tx.clone(), self.ctx.clone(), path.to_string());
+        std::thread::spawn(move || {
+            if let Ok(bytes) = tmdb::poster(&path) {
+                let file = history::poster_file(&folder, &path);
+                if let Some(parent) = file.parent() {
+                    let _ = std::fs::create_dir_all(parent);
+                }
+                let _ = std::fs::write(file, bytes);
+                let _ = tx.send(Fetched::ListPoster { path });
+                ctx.request_repaint();
+            }
+        });
     }
 
     /// Forget a friend (they come back if you watch together again).
@@ -943,6 +1196,36 @@ impl Session {
                 Fetched::Show { asked, found: Ok(None) } => self.toast(format!("TMDB has no series called \"{asked}\"")),
                 Fetched::Show { found: Err(error), .. } => self.toast(error),
                 Fetched::Movie { found: Err(error), .. } => self.toast(error),
+                Fetched::Matches { list, asked, source, found } => {
+                    if self.matching.as_ref().is_some_and(|m| m.list == list && m.asked == asked) {
+                        // Exactly one sure answer (an IMDb or TMDB link): add it at once.
+                        let sure = matches!(crate::lists::clue(&asked), crate::lists::Clue::Imdb(_) | crate::lists::Clue::Tmdb { .. });
+                        match (&found, sure) {
+                            (Ok(all), true) if all.len() == 1 => {
+                                let pick = all[0].clone();
+                                self.matching = None;
+                                self.add_to_list(&list, &pick, source);
+                            }
+                            _ => {
+                                if let Some(m) = &mut self.matching {
+                                    m.found = Some(found);
+                                }
+                            }
+                        }
+                    }
+                }
+                Fetched::More { list, entry, more } => {
+                    if let Some(e) = self.lists.get_mut(&list).and_then(|l| l.entries.iter_mut().find(|e| e.id == entry)) {
+                        e.length = if e.series { more.seasons } else { more.runtime };
+                        e.genres = more.genres;
+                        e.trailer = more.trailer;
+                        if e.backdrop.is_none() {
+                            e.backdrop = more.backdrop;
+                        }
+                        self.lists_changed(true);
+                    }
+                }
+                Fetched::ListPoster { .. } => {}
                 Fetched::Poster { path, bytes: Ok(bytes) } => {
                     // Only keep it if it is still the poster we want.
                     let wanted = self.movie.as_ref().and_then(|m| m.poster.as_ref()) == Some(&path);
@@ -1306,12 +1589,20 @@ impl Session {
                     self.toasts.error("net", error.clone());
                     self.net_error = Some(error);
                 }
+                NetEvent::Lists { from, lists } => {
+                    if self.friends.get(&from).is_some() && self.lists.receive(&from, &self.me.clone(), lists) {
+                        self.lists_changed(false);
+                    }
+                }
                 NetEvent::Knocked { from } => {
                     // They just opened Lamma (or knocked on their round): knock back, so they
                     // show as online here too without waiting for our next round.
-                    let fresh = self.friend_status.get(&from).is_some_and(|(s, at)| s.is_some() && at.elapsed() < Duration::from_secs(20));
-                    if let (false, true, Some(friend)) = (fresh, self.prefs.show_online, self.friends.get(&from)) {
+                    // Their news may have changed (they opened or left a room): knock back,
+                    // unless we just did, so two apps don't answer each other forever.
+                    let recent = self.knocked_at.get(&from).is_some_and(|at| at.elapsed() < Duration::from_secs(3));
+                    if let (false, true, Some(friend)) = (recent, self.prefs.show_online, self.friends.get(&from)) {
                         let hint = friend.hint.clone();
+                        self.knocked_at.insert(from.clone(), Instant::now());
                         self.net.send(Cmd::Knock { friends: vec![(from, hint)] });
                     }
                 }
@@ -1505,6 +1796,9 @@ impl Session {
         if self.last_tend.is_some_and(|t| t.elapsed() < Duration::from_secs(2)) {
             return;
         }
+        if self.last_tend.is_none() {
+            self.net.friends.set_lists(self.lists.all.clone());
+        }
         self.last_tend = Some(Instant::now());
         let ids: Vec<String> = self.friends.iter().map(|f| f.id.clone()).collect();
         self.net.friends.set_friends(&ids);
@@ -1540,6 +1834,9 @@ impl Session {
         // Friends in this very room don't need a knock.
         let knocks: Vec<(String, Option<String>)> = self.friends.iter().filter(|f| self.members.get(&f.id).is_none_or(|m| !m.fresh())).map(|f| (f.id.clone(), f.hint.clone())).collect();
         if !knocks.is_empty() {
+            for (id, _) in &knocks {
+                self.knocked_at.insert(id.clone(), Instant::now());
+            }
             self.net.send(Cmd::Knock { friends: knocks });
         }
     }
@@ -2608,4 +2905,29 @@ pub fn wall_clock() -> String {
 /// A date on this computer's calendar, e.g. "14 Dec 2026".
 pub fn stamp(unix_seconds: i64) -> String {
     chrono::DateTime::from_timestamp(unix_seconds, 0).map(|t| t.with_timezone(&chrono::Local).format("%-d %b, %-I:%M %p").to_string()).unwrap_or_default()
+}
+
+/// Search for each guess at a title in turn, keeping every different result, best first.
+fn search_guesses(key: &str, guesses: &[String]) -> Result<Vec<tmdb::Found>, String> {
+    let mut all: Vec<tmdb::Found> = Vec::new();
+    let mut last_error = None;
+    for guess in guesses.iter().take(4) {
+        match tmdb::search_any(key, guess) {
+            Ok(found) => {
+                for f in found {
+                    if !all.iter().any(|a| a.id == f.id && a.series == f.series) {
+                        all.push(f);
+                    }
+                }
+            }
+            Err(error) => last_error = Some(error),
+        }
+        if all.len() >= 6 {
+            break;
+        }
+    }
+    match (all.is_empty(), last_error) {
+        (true, Some(error)) => Err(error),
+        _ => Ok(all.into_iter().take(8).collect()),
+    }
 }
