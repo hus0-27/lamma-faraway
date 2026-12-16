@@ -114,7 +114,7 @@ async fn serve(share: Arc<FileShare>, remote: EndpointId, mut send: iroh::endpoi
         tokio::time::sleep(Duration::from_millis(ms)).await;
     }
     let data = tokio::task::spawn_blocking(move || -> std::io::Result<Vec<u8>> {
-        let mut file = File::open(path)?;
+        let mut file = crate::media::open_film(&path.to_string_lossy())?;
         file.seek(SeekFrom::Start(request.offset))?;
         let mut data = vec![0u8; request.len as usize];
         file.read_exact(&mut data)?;

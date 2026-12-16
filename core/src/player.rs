@@ -303,6 +303,15 @@ impl Player {
         let _ = self.mpv.set_property("cache", "auto");
         let _ = self.mpv.set_property("force-media-title", "");
         let _ = self.mpv.set_property("pause", !play);
+        // mpv cannot open an address itself: it gets the open file, and closes it when done.
+        #[cfg(unix)]
+        if crate::media::is_address(path) {
+            use std::os::fd::IntoRawFd;
+            if let Ok(film) = crate::media::open_film(path) {
+                let _ = self.mpv.command("loadfile", &[&format!("fdclose://{}", film.into_raw_fd()), "replace"]);
+                return;
+            }
+        }
         let _ = self.mpv.command("loadfile", &[path, "replace"]);
     }
 

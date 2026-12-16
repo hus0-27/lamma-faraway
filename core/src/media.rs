@@ -4,8 +4,35 @@
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
+use std::sync::OnceLock;
 
 const CHUNK: u64 = 1024 * 1024;
+
+/// How to open a film that has an address instead of a path. Android lends films out as
+/// "content://…" addresses that only Android can open, so the phone app brings its own way.
+/// Mac and Windows never set this, and open every film by its path.
+static OPEN_ADDRESS: OnceLock<fn(&str) -> std::io::Result<File>> = OnceLock::new();
+
+/// Say, once as the app starts, how addresses are opened. Each call has to give a newly opened
+/// file: the player and several friends read the same film at different places.
+///
+/// An address ends in "#/" and the film's own name ("content://…/82#/Show S01E02.mkv"), so
+/// whatever reads a film's name off its path reads it off an address too.
+pub fn open_addresses_with(open: fn(&str) -> std::io::Result<File>) {
+    let _ = OPEN_ADDRESS.set(open);
+}
+
+pub fn is_address(path: &str) -> bool {
+    path.starts_with("content://")
+}
+
+/// Open a film for reading, wherever it is kept.
+pub fn open_film(path: &str) -> std::io::Result<File> {
+    match OPEN_ADDRESS.get() {
+        Some(open) if is_address(path) => open(path),
+        _ => File::open(path),
+    }
+}
 
 /// The video file open on this computer.
 pub struct LocalFile {
@@ -27,7 +54,7 @@ impl LocalFile {
 /// called. Reading a whole movie would take too long, so this mixes the file
 /// size with three one-megabyte samples: the start, the middle and the end.
 pub fn fingerprint(path: &str) -> std::io::Result<(u64, String)> {
-    let mut file = File::open(path)?;
+    let mut file = open_film(path)?;
     let size = file.metadata()?.len();
     let mut hasher = blake3::Hasher::new();
     hasher.update(&size.to_le_bytes());
@@ -126,5 +153,23 @@ mod tests {
         assert_eq!(fp(&a), fp(&b));
         assert_ne!(fp(&a), fp(&c));
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_film_with_an_address_opens_and_keeps_its_name() {
+        // Stands in for Android: the address leads to a file this test wrote.
+        fn kept() -> std::path::PathBuf {
+            std::env::temp_dir().join(format!("lamma-address-{}", std::process::id()))
+        }
+        std::fs::write(kept(), vec![7u8; 3_000_000]).unwrap();
+        open_addresses_with(|address| if address.starts_with("content://films/82#") { File::open(kept()) } else { Err(std::io::ErrorKind::NotFound.into()) });
+        let address = "content://films/82#/The Long Ridge S01E02.mkv";
+        let film = LocalFile::open(address).unwrap();
+        assert_eq!((film.path.as_str(), film.name.as_str(), film.size), (address, "The Long Ridge S01E02.mkv", 3_000_000));
+        assert_eq!(film.fingerprint, fingerprint(kept().to_str().unwrap()).unwrap().1, "a path still opens as a path");
+        let episode = crate::shows::parse(Path::new(address)).unwrap();
+        assert_eq!((episode.show.as_str(), episode.season, episode.episode), ("The Long Ridge", Some(1), 2));
+        assert!(LocalFile::open("content://films/gone#/Film.mkv").is_err());
+        std::fs::remove_file(kept()).ok();
     }
 }
