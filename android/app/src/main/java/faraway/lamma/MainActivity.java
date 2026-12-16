@@ -446,7 +446,9 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
             // Rust turns away anything over 2 MB; no need to bring a whole film first.
             for (int n, all = 0; all < 3_000_000 && (n = in.read(some)) > 0; all += n) out.write(some, 0, n);
         } catch (Exception e) {
-            Log.e("Lamma", "could not bring the file", e);
+            Log.w("Lamma", "could not bring the file: " + e.getClass().getSimpleName());
+            Native.file("");
+            return;
         }
         Native.file(to.getPath());
     }

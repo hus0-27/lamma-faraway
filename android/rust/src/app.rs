@@ -67,7 +67,7 @@ pub struct News {
     /// An invite link that was tapped somewhere on the phone.
     pub invite: Option<String>,
     pub phone: Option<Phone>,
-    /// A small file that was picked or shared, copied to where we can read it.
+    /// A small file that was picked or shared, copied to where we can read it. Empty: it couldn't be.
     pub file: Option<String>,
     /// Words another app shared, or the words on a shared picture.
     pub shared: Option<String>,
@@ -99,6 +99,10 @@ pub struct App {
     pub ridge: Option<TextureHandle>,
     /// Where notices sit on this screen, when not above the bottom bar.
     pub toasts_above: Option<f32>,
+    /// Over the film they hang from this line instead, with the newest one lowest.
+    pub toasts_below: Option<f32>,
+    /// Where they were put in the last frame.
+    toasts_at: f32,
     pub watch: Watch,
     pub behind: Behind,
     awake: bool,
@@ -114,6 +118,23 @@ pub struct App {
     pub check: crate::check::Check,
 }
 
+/// Who we are to friends, worked out from this phone's network key. The core learns it only on
+/// entering a room; until then the watch lists, which are kept by member, would stay hidden.
+fn my_id(folder: &std::path::Path) -> Option<String> {
+    let key = <[u8; 32]>::try_from(std::fs::read(folder.join("network-key")).ok()?).ok()?;
+    Some(iroh::SecretKey::from_bytes(&key).public().to_string())
+}
+
+/// How far the notices reached above where they were put in the last frame, at least one notice.
+/// With no sheet open nothing else lies that far forward. Their layers only tell their tops.
+fn notices_tall(ctx: &Context, put_at: f32) -> f32 {
+    let top = ctx.memory(|m| {
+        let shown = m.layer_ids().filter(|l| l.order == egui::Order::Foreground && m.areas().visible_last_frame(l));
+        shown.filter_map(|l| m.area_rect(l.id)).map(|r| r.top()).reduce(f32::min)
+    });
+    top.map_or(0.0, |top| put_at - top).clamp(44.0, 200.0)
+}
+
 impl App {
     pub fn new(ctx: &Context, player: Result<Player, String>, folder: PathBuf) -> Self {
         theme::install(ctx);
@@ -127,6 +148,9 @@ impl App {
         let mut session = Session::new(ctx.clone(), player, Some(folder.clone()));
         if session.name.is_empty() {
             session.name = "Me".into();
+        }
+        if let Some(me) = my_id(&folder) {
+            session.me = me;
         }
         if let Some(error) = error {
             session.toasts.error("player", format!("Films can't play here: {error}"));
@@ -149,6 +173,8 @@ impl App {
             phone: None,
             ridge: None,
             toasts_above: None,
+            toasts_below: None,
+            toasts_at: 0.0,
             watch: Watch::default(),
             behind: Behind::default(),
             awake: false,
@@ -223,7 +249,9 @@ impl App {
         if let Some(path) = news.file {
             // Android's picker shows every kind of file.
             let ending = path.rsplit('.').next().unwrap_or_default().to_lowercase();
-            if matches!(ending.as_str(), "mcf" | "skp") {
+            if path.is_empty() {
+                self.session.toasts.info("That file couldn't be opened");
+            } else if matches!(ending.as_str(), "mcf" | "skp") {
                 self.session.share_skips(&path);
             } else if lamma_core::subs::is_subtitle(&path) {
                 self.session.share_subtitle(&path);
@@ -232,6 +260,7 @@ impl App {
             }
         }
         self.toasts_above = None;
+        self.toasts_below = None;
         if let Some(address) = news.film {
             let checking = cfg!(feature = "check") && self.tab == Tab::You && !self.session.in_room();
             #[cfg(feature = "check")]
@@ -276,8 +305,19 @@ impl App {
         let floor = Floor { screen, top_inset: insets.top, bottom_inset: insets.bottom, keyboard: news.keyboard, behind: self.veil.as_ref().map(|v| v.id()) };
         self.join_sheet(ctx, &floor, join);
         self.over_sheets(ctx, &floor, over);
+        // One sheet followed another: the picture behind the first is behind the second too.
+        if join || over.is_some() {
+            self.veil_wanted = false;
+        }
         // Clear of the bottom bar, or of a sheet.
+        // They stack upwards from where they are put, so to hang they are put as far down as
+        // they were tall a moment ago. A second one pushes that line down smoothly.
+        let tall = ctx.animate_value_with_time(egui::Id::new("notices"), notices_tall(ctx, self.toasts_at), self.motion.fading(Duration::from_millis(160)).as_secs_f32());
+        if let Some(line) = self.toasts_below {
+            self.toasts_above = Some(line + tall);
+        }
         let toasts = if join || over.is_some() { insets.top + 84.0 } else { self.toasts_above.unwrap_or(screen.bottom() - insets.bottom - NAVBAR_H - 12.0) };
+        self.toasts_at = toasts;
         let toasts = pos2(screen.center().x, toasts);
         self.session.toasts.show(ctx, toasts, Backdrop::None, &self.motion, &mut self.avatars);
 

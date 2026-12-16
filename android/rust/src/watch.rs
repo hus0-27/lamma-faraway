@@ -448,7 +448,11 @@ impl App {
         // solved (a friend we lost touch with, say) can be long: it goes over the chat.
         let s = &self.session;
         let lasting = !s.troubled.is_empty() || s.cut_off.is_some() || s.desync_since.is_some() || !s.invitations.is_empty();
-        self.toasts_above = Some(if lasting { composer.top() - 12.0 } else { c.toast_anchor.y + 44.0 });
+        if lasting {
+            self.toasts_above = Some(composer.top() - 12.0);
+        } else {
+            self.toasts_below = Some(l.film.top() + 8.0);
+        }
     }
 
     fn sideways(&mut self, ui: &mut Ui, screen: Rect, insets: Insets, keyboard: f32, backdrop: Backdrop) {
@@ -475,8 +479,8 @@ impl App {
         }
         self.held_tray(ui, backdrop);
         self.lock(ui, l.lock, backdrop);
-        let clear = if self.watch.alpha > 0.5 { l.seek_row.top() - 10.0 } else { l.dock.bottom() };
-        self.toasts_above = Some(if keyboard > 0.0 { screen.bottom() - keyboard - 10.0 } else { clear });
+        // At the top: at the bottom one that stays would lie on the subtitles.
+        self.toasts_below = Some(if self.watch.alpha > 0.5 { l.top_bar.bottom() + 8.0 } else { l.top_bar.top() });
     }
 
     /// Locked, the film takes no touches. A tap shows how to unlock it, for a moment.
@@ -580,9 +584,11 @@ impl App {
             let slide = if self.motion.reduced { 0.0 } else { (1.0 - ease_out_cubic(arrive)) * 24.0 };
             let pill = Rect::from_min_size(pos2(l.top_bar.right() - size.x + slide, y), size);
             glass::paint_with_alpha(p, pill, egui::CornerRadius::same((size.y / 2.0).min(18.0) as u8), GlassKind::Text, backdrop, a);
-            self.avatars.paint(p, Rect::from_min_size(pill.min + vec2(8.0, 5.0), Vec2::splat(24.0)), m.identity.character, m.identity.face, None, Source::Auto, Color32::WHITE.gamma_multiply(a));
+            self.avatars.paint(p, Rect::from_min_size(pill.min + vec2(8.0, (words.galley.rows.first().map_or(17.0, |r| r.rect.center().y) - 5.0).max(5.0)), Vec2::splat(24.0)), m.identity.character, m.identity.face, None, Source::Auto, Color32::WHITE.gamma_multiply(a));
             let x = pill.left() + 40.0;
-            p.galley(pos2(x, pill.top() + 8.0), name.clone(), color::WOOL);
+            // Level with the first line, which an emoji makes taller.
+            let first = words.galley.rows.first().map_or(0.0, |r| r.rect.center().y);
+            p.galley(pos2(x, pill.top() + 7.0 + first - name.size().y / 2.0), name.clone(), color::WOOL);
             emoji::paint(&words, p, pos2(x + name.size().x + 8.0, pill.top() + 7.0), &mut self.watch.emoji, &mut self.avatars, &m.identity, a);
             y = pill.bottom() + 6.0;
             ui.ctx().request_repaint_after(Duration::from_millis(if arrive < 1.0 { 16 } else { 100 }));

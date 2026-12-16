@@ -341,7 +341,15 @@ impl App {
         let x_of = |s: f64| x0 + (if long > 0.0 { (s / long).clamp(0.0, 1.0) } else { 0.0 }) as f32 * (x1 - x0);
         let under = resp.interact_pointer_pos().map(|at| f64::from(((at.x - x0) / (x1 - x0)).clamp(0.0, 1.0)) * long);
         let mut go = None;
-        if resp.dragged() {
+        // A finger that goes up through the timeline is on its way to the chat, not along the film.
+        let path = ui.input(|i| i.pointer.press_origin().zip(i.pointer.latest_pos())).map_or(Vec2::ZERO, |(from, to)| to - from);
+        let passing = path.y.abs() > 48.0 && path.x.abs() < path.y.abs() * 0.5;
+        if passing && resp.dragged() {
+            self.watch.seeking = None;
+            if self.watch.sideways && path.y < 0.0 {
+                self.watch.chat = true;
+            }
+        } else if resp.dragged() {
             self.watch.seeking = under.or(self.watch.seeking);
         } else if resp.drag_stopped() {
             go = self.watch.seeking.take();

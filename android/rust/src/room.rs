@@ -251,6 +251,12 @@ impl App {
             if widgets::pill(ui, add, "Add", None).clicked() {
                 pick = true;
             }
+            let shared = self.session.skips.as_ref().map(|s| s.name.clone());
+            let (rect, _) = row(ui, "Scenes to skip", Some(shared.as_deref().unwrap_or("A .mcf or .skp file, for everyone")));
+            let add = Rect::from_center_size(pos2(right - 38.0, rect.center().y), vec2(76.0, 40.0));
+            if ui.push_id("skips", |ui| widgets::pill(ui, add, "Add", None).clicked()).inner {
+                pick = true;
+            }
 
             let tracks = self.session.player.as_ref().filter(|_| self.session.file.is_some()).map(|p| (p.audio_tracks(), p.sub_tracks())).unwrap_or_default();
             if tracks.0.len() > 1 || !tracks.1.is_empty() {
@@ -275,12 +281,6 @@ impl App {
                 if !tracks.1.is_empty() {
                     choice(ui, "Subtitles", tracks.1.iter().find(|t| t.2).map_or("Off".into(), |t| t.1.clone()), Tracks::Subtitles);
                 }
-            }
-            let shared = self.session.skips.as_ref().map(|s| s.name.clone());
-            let (rect, _) = row(ui, "Scenes to skip", Some(shared.as_deref().unwrap_or("A .mcf or .skp file, for everyone")));
-            let add = Rect::from_center_size(pos2(right - 38.0, rect.center().y), vec2(76.0, 40.0));
-            if ui.push_id("skips", |ui| widgets::pill(ui, add, "Add", None).clicked()).inner {
-                pick = true;
             }
             if pick {
                 self.asks.push(Ask::PickFile);

@@ -299,7 +299,7 @@ impl App {
                     let x = start + EDGE + 28.0 + step * i as f32;
                     let face = Rect::from_min_size(pos2(x - FACE / 2.0, faces), Vec2::splat(FACE));
                     let (note, tone) = match doing {
-                        Now::Asks(_) => ("Asks you over".to_string(), color::AMBER),
+                        Now::Asks(_) => ("Invites you".to_string(), color::AMBER),
                         Now::Here => ("Here".into(), color::TEXT_2),
                         Now::InRoom(_) => ("In a room".into(), color::TEXT_2),
                         Now::Online => ("Online".into(), color::TEXT_2),

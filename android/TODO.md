@@ -5,17 +5,26 @@ What is left for the Android app, with what Hussam has already decided about it.
 
 ## To try on the Galaxy A36
 
-Built and tested on the computer only. None of this has run on a phone yet.
+Tried on 2026-12-17 with a test friend on the Mac, and working: a stored film and "Continue"; friends'
+status, invitations both ways, hiding yourself; the cover; skip files picked, and a skipped scene;
+watch lists (an IMDb link, a screenshot, posters, votes); the relay's check; an invite link opening
+Join; the You page; the film upright and sideways (controls, double tap, the timeline, hold and slide,
+side chat, lock, subtitles); sound in the background, the notification, swiping Lamma away; "Lost touch".
 
-- [ ] Choosing a film stored on the phone, and "Continue" opening it again another evening.
-- [ ] Friends' status on Home, an invitation's notice, and pressing it.
-- [ ] Covering the picture; skip files picked and shared; a skipped scene.
-- [ ] Watch lists: sharing a TikTok, a link and a screenshot to Lamma; look-ups and posters.
-- [ ] A relay's check; an invite link opening Join.
-- [ ] The You page's grain.
-- [ ] The film upright and sideways, beside guides 2b, 2c, 3a and 3b: every gesture, turning, the lock, subtitles above the timeline, frosted glass.
-- [ ] The background: sound goes on, the notification's buttons, the lock screen, a call, another app's music, coming back to the picture, ten minutes with the screen off, swiping Lamma away.
-- [ ] "Lost touch": cut the network of one side, press the notice, let them come back.
+Still to try:
+
+- [ ] Getting a film from a friend, start to end.
+- [ ] Holding a reaction to pin it, the catch-up button, turning the phone by hand, the 4K film.
+- [ ] The film screens laid beside guides 2b, 2c, 3a and 3b.
+- [ ] The lock screen, a call, another app's music, ten minutes with the screen off.
+- [ ] A skip file shared from another app; real shares from TikTok, YouTube and Letterboxd.
+
+## For the shared core (the desktop app has these too; ask Hussam first)
+
+- [ ] Our own id is known only after entering a room, so watch lists hide after a restart. The phone works it out itself (`my_id` in `app.rs`).
+- [ ] "Yacine jumped to 00:03:24" can name the old place: it reads the player before the jump lands, not the message.
+- [ ] A caption like "you HAVE to watch Interstellar (2014)" finds the hashtags instead of the film.
+- [ ] After a friend's app is killed and opened again, linking up in a new room took 40 seconds once.
 
 ## Not decided
 

@@ -700,6 +700,19 @@ mod tests {
     }
 
     #[test]
+    fn lists_show_again_after_a_restart_before_any_room() {
+        let folder = std::env::temp_dir().join(format!("lamma-lists-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let start = || App::new(&egui::Context::default(), Err("no player here".into()), folder.clone());
+        let mut app = start();
+        app.session.new_list("Friday nights", &[]);
+        assert_eq!(app.my_lists().len(), 1);
+        drop(app);
+        assert_eq!(start().my_lists().iter().map(|l| l.name.clone()).collect::<Vec<_>>(), ["Friday nights"]);
+        std::fs::remove_dir_all(&folder).ok();
+    }
+
+    #[test]
     fn only_web_addresses_count_as_a_source_to_open() {
         assert_eq!(site("https://www.tiktok.com/@a/video/1"), Some("tiktok.com"));
         assert_eq!(site("http://youtu.be?x"), Some("youtu.be"));
