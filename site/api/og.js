@@ -2,7 +2,6 @@ import { ImageResponse } from '@vercel/og';
 
 // GET /api/og?h=<host>&f=<film>&n=<people>&c=<code start>  → the invite card as a 1200×630 PNG.
 // GET /api/og?home=1 → the site's own card.
-export const config = { runtime: 'edge' };
 
 const INK = '#16131C', CREAM = '#F2EBDD', DARK = '#0E0D12', AMBER = '#FFB547', GREY = '#4A4553';
 
@@ -19,7 +18,7 @@ async function plex(weight) {
 
 const el = (type, style, children) => ({ type, props: { style, children } });
 
-export default async function handler(req) {
+export async function GET(req) {
   const u = new URL(req.url);
   const q = (k, n) => (u.searchParams.get(k) || '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, n);
   const [w500, w600] = await Promise.all([plex(500), plex(600)]);
