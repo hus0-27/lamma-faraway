@@ -3,6 +3,7 @@
 use crate::field::{Typed, Typing, Writing};
 use crate::home::{self, Home};
 use crate::join::Join;
+use crate::lists::Lists;
 use crate::room::{Over, Overs, Phone};
 use egui::{CentralPanel, Context, Frame as Ground, Rect, TextureHandle, Ui, pos2, vec2};
 use lamma_core::player::Player;
@@ -38,6 +39,8 @@ pub enum Ask {
     Phone,
     /// Choose a small file for the room: subtitles, or scenes to skip.
     PickFile,
+    /// Open a web address in whatever app takes it.
+    Open(String),
     /// Keep the screen on, or let it sleep again.
     Awake(bool),
 }
@@ -57,6 +60,8 @@ pub struct News {
     pub phone: Option<Phone>,
     /// A small file that was picked or shared, copied to where we can read it.
     pub file: Option<String>,
+    /// Words another app shared, or the words on a shared picture.
+    pub shared: Option<String>,
     /// The address of a film that was just picked.
     pub film: Option<String>,
 }
@@ -73,6 +78,7 @@ pub struct App {
     pub posters: HashMap<String, Option<TextureHandle>>,
     pub typing: Typing,
     pub join: Join,
+    pub lists: Lists,
     /// What is open over the room.
     pub overs: Overs,
     /// What Android last said about its storage and connection.
@@ -121,6 +127,7 @@ impl App {
             posters: HashMap::new(),
             typing: Typing::default(),
             join: Join::default(),
+            lists: Lists::default(),
             overs: Overs::default(),
             phone: None,
             ridge: None,
@@ -177,6 +184,9 @@ impl App {
         }
         if let Some(link) = news.invite {
             self.invited(&link);
+        }
+        if let Some(words) = news.shared {
+            self.shared(&words);
         }
         if let Some(words) = news.pasted {
             self.join.pasted(&words);

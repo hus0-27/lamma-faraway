@@ -34,7 +34,7 @@ enum Next {
 }
 
 /// "2 h 11", as on the guide; "48 min" for something short.
-fn runtime(minutes: u32) -> String {
+pub fn runtime(minutes: u32) -> String {
     if minutes >= 60 { format!("{} h {:02}", minutes / 60, minutes % 60) } else { format!("{minutes} min") }
 }
 

@@ -13,6 +13,10 @@ pub enum Writing {
     /// A room's code: evenly spaced letters, no corrections.
     Code,
     Name,
+    /// A film's title or a link to look up.
+    Search,
+    /// A web address.
+    Address,
 }
 
 impl Writing {
@@ -72,9 +76,20 @@ impl Typing {
 
     /// A message box in `rect`, kept in `text`. True when the send key is pressed.
     pub fn field(&mut self, ui: &mut Ui, asks: &mut Vec<Ask>, rect: Rect, name: &str, text: &mut String, hint: &str) -> bool {
+        let (sent, open) = self.boxed(ui, asks, rect, name, text, hint, Writing::Message);
+        if sent && open {
+            self.start_over(asks, hint);
+        }
+        sent
+    }
+
+    /// A round text box in `rect` for any kind of writing. As `words`, it returns whether the
+    /// keyboard's main key was pressed, and whether the box is open.
+    #[allow(clippy::too_many_arguments)]
+    pub fn boxed(&mut self, ui: &mut Ui, asks: &mut Vec<Ask>, rect: Rect, name: &str, text: &mut String, hint: &str, writing: Writing) -> (bool, bool) {
         ui.painter().rect_filled(rect, rect.height() / 2.0, color::SMOKE);
         let inner = rect.shrink2(vec2(18.0, 0.0));
-        let (sent, open) = self.words(ui, asks, rect, inner, name, text, hint, Writing::Message);
+        let (sent, open) = self.words(ui, asks, rect, inner, name, text, hint, writing);
         if !open {
             let (words, tone) = if text.is_empty() { (hint, color::TEXT_3) } else { (text.as_str(), color::WOOL) };
             let clip = ui.painter().with_clip_rect(inner.intersect(ui.clip_rect()));
@@ -82,10 +97,7 @@ impl Typing {
             let x = if bidi::starts_rtl(words) { inner.right() - galley.size().x } else { inner.left() };
             clip.galley(pos2(x, rect.center().y - galley.size().y / 2.0), galley, tone);
         }
-        if sent && open {
-            self.start_over(asks, hint);
-        }
-        sent
+        (sent, open)
     }
 
     /// The typing alone, with nothing drawn: tapping `hit` puts Android's box over `inner`.

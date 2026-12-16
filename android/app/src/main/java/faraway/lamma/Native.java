@@ -30,6 +30,7 @@ final class Native {
     static native void pasted(String text);
     static native void invite(String link);
     static native void film(String address);
+    static native void shared(String words);
     static native void phone(long free, boolean metered);
     static native void file(String path);
 

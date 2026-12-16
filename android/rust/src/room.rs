@@ -25,14 +25,20 @@ pub enum Over {
     Friend,
     /// How long chat stays over the film.
     Overlay,
+    /// Finding a film for a watch list.
+    Find,
+    /// One film on a watch list.
+    Entry,
+    NewList,
+    EditList,
 }
 
 impl Over {
-    const ALL: [Over; 7] = [Over::Leave, Over::Settings, Over::Fetch, Over::Chat, Over::Invite, Over::Friend, Over::Overlay];
+    const ALL: [Over; 11] = [Over::Leave, Over::Settings, Over::Fetch, Over::Chat, Over::Invite, Over::Friend, Over::Overlay, Over::Find, Over::Entry, Over::NewList, Over::EditList];
 
     /// Makes no sense without a room around it.
     fn needs_room(self) -> bool {
-        !matches!(self, Over::Friend | Over::Overlay)
+        !matches!(self, Over::Friend | Over::Overlay | Over::Find | Over::Entry | Over::NewList | Over::EditList)
     }
 }
 
@@ -75,6 +81,9 @@ impl App {
     }
 
     pub fn close_over(&mut self) {
+        if self.overs.open == Some(Over::Entry) && self.back_from_moving() {
+            return;
+        }
         // The list of tracks goes back to the settings first.
         if self.overs.open == Some(Over::Settings) && self.overs.tracks.take().is_some() {
             return;
@@ -105,10 +114,15 @@ impl App {
                 Over::Invite => self.invite_inside(ui),
                 Over::Friend => self.friend_inside(ui),
                 Over::Overlay => self.overlay_inside(ui),
+                Over::Find => self.find_inside(ui, floor),
+                Over::Entry => self.entry_inside(ui, floor),
+                Over::NewList => self.new_list_inside(ui, floor),
+                Over::EditList => self.edit_list_inside(ui),
             });
             self.overs.sheets[i].1 = sheet;
             if event == SheetEvent::Dismissed {
                 self.overs.tracks = None;
+                self.back_from_moving();
                 self.close_over();
             }
         }
@@ -375,7 +389,7 @@ impl App {
 }
 
 /// A list to choose one thing from. Returns what was chosen.
-fn choices<T: Clone>(ui: &mut Ui, row: Rect, tallest: f32, list: &[(T, String, bool)]) -> Option<T> {
+pub fn choices<T: Clone>(ui: &mut Ui, row: Rect, tallest: f32, list: &[(T, String, bool)]) -> Option<T> {
     let height = (TOUCH * list.len() as f32).min(tallest);
     let area = Rect::from_min_size(row.min - vec2(0.0, 8.0), vec2(row.width(), height));
     let mut chosen = None;

@@ -6,6 +6,7 @@
 //! * `app`: everything the phone app keeps between frames, and which screen shows.
 //! * `home`: the home screen.
 //! * `join`: the sheet a friend's code goes into.
+//! * `lists`: the watch lists with friends, and what other apps share with Lamma.
 //! * `lobby`: the room before the film.
 //! * `room`: what opens over a room: leaving, settings, getting the film, chat.
 //! * `watch`: the film (a stand-in for now).
@@ -26,6 +27,7 @@ mod field;
 mod friends;
 mod home;
 mod join;
+mod lists;
 mod lobby;
 mod room;
 #[cfg(test)]

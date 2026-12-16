@@ -15,3 +15,8 @@ android {
     }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
 }
+
+dependencies {
+    // Reads the words on a shared screenshot. The model is inside the app: no picture leaves the phone.
+    implementation("com.google.mlkit:text-recognition:16.0.1")
+}

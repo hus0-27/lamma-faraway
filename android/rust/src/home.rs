@@ -159,7 +159,7 @@ impl App {
         let mut tapped = None;
         let mut inside = ui.new_child(UiBuilder::new().max_rect(page));
         inside.set_clip_rect(Rect::from_min_max(pos2(page.left(), ui.max_rect().top()), page.max));
-        let still = self.home.films.dragging() || self.home.people.dragging();
+        let still = [&self.home.films, &self.home.people, &self.lists.tabs, &self.lists.films].iter().any(|s| s.dragging());
         ScrollArea::vertical().auto_shrink(false).drag_to_scroll(!still).scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).show(&mut inside, |ui| {
             let top = ui.cursor().top();
             let bottom = self.home_content(ui, Rect::from_min_size(pos2(page.left(), top), page.size()), &mut tapped);
@@ -243,7 +243,7 @@ impl App {
         // Whoever is there right now first, then the most recently together.
         people.sort_by_key(|(_, now)| !matches!(now, Now::Asks(_) | Now::Here | Now::InRoom(_) | Now::Online));
         people.truncate(12);
-        if films.is_empty() && people.is_empty() {
+        if films.is_empty() && people.is_empty() && self.session.lists.all.is_empty() {
             let words = "Nothing yet. What you watch with friends gathers here, and so do they.";
             let words = p.layout(words.into(), theme::body(text::SMALL), color::TEXT_3, card.width());
             p.galley(pos2(left, y + 24.0), words.clone(), color::TEXT_3);
@@ -325,7 +325,7 @@ impl App {
             self.home.people = shelf;
             y = strip.bottom();
         }
-        y + EDGE
+        self.lists_section(ui, page, y) + EDGE
     }
 
     fn film_card(&mut self, ui: &Ui, picture: Rect, film: &Unfinished) {

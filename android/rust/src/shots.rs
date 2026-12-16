@@ -13,7 +13,9 @@ use image::{Rgba, RgbaImage};
 use lamma_core::friends::{Film, Friends};
 use lamma_core::knock::{RoomPeek, Status};
 use lamma_core::net::FileInfo;
-use lamma_core::session::{Link, Member, Stage};
+use lamma_core::lists::Vote;
+use lamma_core::session::{Link, Matching, Member, Stage};
+use lamma_core::tmdb::Found;
 use lamma_design::identity::{Badge, Character, Face, Identity};
 use lamma_design::mobile::insets::Insets;
 use lamma_design::mobile::navbar::Tab;
@@ -234,4 +236,42 @@ fn shots() {
     camera.shoot("watch-covered", watching);
     camera.app.session.covered = None;
     camera.row("row-watch");
+    camera.app.session.link = Link::Solo;
+    camera.app.session.stage = Stage::Lobby;
+    camera.app.session.members.clear();
+    let me = camera.app.session.me.clone();
+    let id = camera.app.session.new_list("Friday nights", &["yacine".into(), "sara".into()]);
+    camera.app.session.new_list("With Rania", &["rania".into()]);
+    let film = |id: u64, title: &str, year: &str, series: bool| Found { series, id, title: title.into(), year: year.into(), poster: None, overview: "A lighthouse keeper finds a boat with nobody on it, and a list of names that ends with hers.".into(), rating: 7.9 };
+    camera.app.session.tmdb_key = None;
+    for (n, f) in [film(1, "Harbour Lights", "2023", true), film(2, "The Long Ridge", "2024", false), film(3, "موعد في بيروت", "2019", false)].iter().enumerate() {
+        camera.app.session.add_to_list(&id, f, Some("https://www.tiktok.com/@films/video/1".into()));
+        let list = camera.app.session.lists.get_mut(&id).unwrap();
+        let entry = list.entries.last_mut().unwrap();
+        entry.votes.insert("sara".into(), (Vote::In, 1));
+        match n {
+            0 => drop(entry.votes.insert("yacine".into(), (Vote::In, 1))),
+            1 => drop(entry.votes.remove(&me)),
+            _ => {}
+        }
+        entry.trailer = Some("abc".into());
+        entry.length = if n == 0 { 2 } else { 118 };
+        entry.genres = vec!["Drama".into(), "Mystery".into()];
+    }
+    camera.app.session.toasts = Default::default();
+    camera.size = egui::vec2(360.0, 1000.0);
+    camera.shoot("home-lists", online);
+    camera.size = SIZE;
+    camera.app.shared("");
+    camera.app.session.toasts = Default::default();
+    let look = film(2, "The Long Ridge", "2024", false);
+    camera.shoot("list-find", move |app| app.session.matching = Some(Matching { list: String::new(), asked: "long ridge".into(), source: None, found: Some(Ok(vec![look.clone(), look.clone()])) }));
+    camera.app.session.matching = None;
+    let entry = camera.app.session.lists.get_mut(&id).unwrap().entries[0].clone();
+    camera.app.show_entry(&id, &entry);
+    camera.shoot("list-entry", |_| {});
+    camera.app.overs.open = None;
+    camera.app.start_list();
+    camera.shoot("list-new", |_| {});
+    camera.row("row-lists");
 }

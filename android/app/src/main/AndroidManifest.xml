@@ -20,6 +20,13 @@
         <category android:name="android.intent.category.BROWSABLE"/>
         <data android:scheme="lamma" android:host="join"/>
       </intent-filter>
+      <!-- A reel, a link, a title or a screenshot goes to a watch list. -->
+      <intent-filter>
+        <action android:name="android.intent.action.SEND"/>
+        <category android:name="android.intent.category.DEFAULT"/>
+        <data android:mimeType="text/plain"/>
+        <data android:mimeType="image/*"/>
+      </intent-filter>
       <!-- Skip files (.mcf, .skp) and subtitles shared from another app. Android takes both
            skip endings for something else, and some apps send them as plain data. -->
       <intent-filter>

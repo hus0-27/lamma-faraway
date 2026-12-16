@@ -1,6 +1,7 @@
 package faraway.lamma;
 
 import android.app.Activity;
+import android.content.ActivityNotFoundException;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Intent;
@@ -35,10 +36,18 @@ import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.window.OnBackInvokedCallback;
 import android.window.OnBackInvokedDispatcher;
+import com.google.mlkit.vision.common.InputImage;
+import com.google.mlkit.vision.text.Text;
+import com.google.mlkit.vision.text.TextRecognition;
+import com.google.mlkit.vision.text.TextRecognizer;
+import com.google.mlkit.vision.text.latin.TextRecognizerOptions;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
 import javax.microedition.khronos.egl.EGLConfig;
 import javax.microedition.khronos.opengles.GL10;
 
@@ -105,7 +114,10 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
         if (Intent.ACTION_VIEW.equals(intent.getAction()) && intent.getData() != null) Native.invite(intent.getDataString());
         if (Intent.ACTION_SEND.equals(intent.getAction())) {
             Uri shared = intent.getParcelableExtra(Intent.EXTRA_STREAM);
-            if (shared != null) new Thread(() -> bringFile(shared)).start();
+            String words = intent.getStringExtra(Intent.EXTRA_TEXT), kind = intent.getType();
+            if (shared != null && kind != null && kind.startsWith("image/")) readPicture(shared);
+            else if (shared != null) new Thread(() -> bringFile(shared)).start();
+            else if (words != null) Native.shared(words);
         }
     }
 
@@ -195,7 +207,17 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
                 if (how != 0) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
                 else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
             }
+            case 12 -> open(text);
             default -> Log.w("Lamma", "unknown request " + what);
+        }
+    }
+
+    /** A trailer, or the page a film was found on. */
+    private void open(String link) {
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(link)).addCategory(Intent.CATEGORY_BROWSABLE));
+        } catch (ActivityNotFoundException e) {
+            Log.w("Lamma", "nothing here opens web pages");
         }
     }
 
@@ -246,12 +268,23 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
         }
     }
 
-    /** What each kind of box offers: a message, a room's code, a name (rust/src/field.rs, `Writing`). */
+    /** What each kind of box offers: a message, a room's code, a name, a search, an address (rust/src/field.rs, `Writing`). */
     private void dress(int how) {
         boolean code = how == 1;
-        int words = how == 2 ? InputType.TYPE_TEXT_FLAG_CAP_WORDS : InputType.TYPE_TEXT_FLAG_CAP_SENTENCES | InputType.TYPE_TEXT_FLAG_AUTO_CORRECT;
-        box.setInputType(InputType.TYPE_CLASS_TEXT | (code ? InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS : words));
-        box.setImeOptions(EditorInfo.IME_FLAG_NO_EXTRACT_UI | (code ? EditorInfo.IME_ACTION_GO : how == 2 ? EditorInfo.IME_ACTION_DONE : EditorInfo.IME_ACTION_SEND));
+        int words = switch (how) {
+            case 1 -> InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
+            case 2, 3 -> InputType.TYPE_TEXT_FLAG_CAP_WORDS;
+            case 4 -> InputType.TYPE_TEXT_VARIATION_URI;
+            default -> InputType.TYPE_TEXT_FLAG_CAP_SENTENCES | InputType.TYPE_TEXT_FLAG_AUTO_CORRECT;
+        };
+        int key = switch (how) {
+            case 1 -> EditorInfo.IME_ACTION_GO;
+            case 2, 4 -> EditorInfo.IME_ACTION_DONE;
+            case 3 -> EditorInfo.IME_ACTION_SEARCH;
+            default -> EditorInfo.IME_ACTION_SEND;
+        };
+        box.setInputType(InputType.TYPE_CLASS_TEXT | words);
+        box.setImeOptions(EditorInfo.IME_FLAG_NO_EXTRACT_UI | key);
         File mono = new File(getFilesDir(), "fonts/IBMPlexMono-Medium.ttf");
         box.setTypeface(code && mono.exists() ? Typeface.createFromFile(mono) : letters);
         box.setTextSize(TypedValue.COMPLEX_UNIT_DIP, code ? 22 : 16);
@@ -362,6 +395,42 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
             Log.e("Lamma", "could not bring the file", e);
         }
         Native.file(to.getPath());
+    }
+
+    /** Reads the words on a shared picture, here on the phone, and looks the film up by them. */
+    private void readPicture(Uri picture) {
+        TextRecognizer reader = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS);
+        new Thread(() -> {
+            try {
+                reader.process(InputImage.fromFilePath(this, picture))
+                    .addOnSuccessListener(text -> Native.shared(biggestFirst(text)))
+                    .addOnFailureListener(e -> { Log.w("Lamma", "could not read a picture: " + e.getClass().getSimpleName()); Native.shared(""); })
+                    .addOnCompleteListener(done -> reader.close());
+            } catch (Exception e) {
+                Log.w("Lamma", "could not open a shared picture: " + e.getClass().getSimpleName());
+                reader.close();
+                Native.shared("");
+            }
+        }).start();
+    }
+
+    /** A title is usually the biggest thing on a picture: those words come first, one piece a line. */
+    private static String biggestFirst(Text text) {
+        List<Text.TextBlock> blocks = new ArrayList<>(text.getTextBlocks());
+        blocks.sort(Comparator.comparingInt((Text.TextBlock b) -> -height(b)));
+        StringBuilder out = new StringBuilder();
+        for (Text.TextBlock block : blocks) {
+            String words = block.getText().replace('\n', ' ');
+            // The clock, a battery level, a count of likes: no film is called that.
+            if (words.chars().filter(Character::isLetter).count() >= 3) out.append(words).append('\n');
+        }
+        return out.toString();
+    }
+
+    private static int height(Text.TextBlock block) {
+        int tallest = 0;
+        for (Text.Line line : block.getLines()) if (line.getBoundingBox() != null) tallest = Math.max(tallest, line.getBoundingBox().height());
+        return tallest;
     }
 
     private void paste() {

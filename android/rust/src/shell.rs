@@ -65,10 +65,11 @@ struct Input {
     pasted: Option<String>,
     invite: Option<String>,
     film: Option<String>,
+    shared: Option<String>,
     phone: Option<Phone>,
     file: Option<String>,
 }
-static INPUT: Mutex<Input> = Mutex::new(Input { size: [1, 1], density: 1.0, edges: [0.0; 5], reduced_motion: false, events: Vec::new(), typed: Vec::new(), back: false, pasted: None, invite: None, film: None, phone: None, file: None });
+static INPUT: Mutex<Input> = Mutex::new(Input { size: [1, 1], density: 1.0, edges: [0.0; 5], reduced_motion: false, events: Vec::new(), typed: Vec::new(), back: false, pasted: None, invite: None, film: None, shared: None, phone: None, file: None });
 
 /// Change what the next frame will see, and have it drawn.
 fn input(change: impl FnOnce(&mut Input)) {
@@ -139,6 +140,10 @@ fn ask(env: &mut JNIEnv, density: f32, ask: Ask) {
         }
         Ask::Phone => 9,
         Ask::PickFile => 10,
+        Ask::Open(link) => {
+            words = link;
+            12
+        }
         Ask::Awake(on) => {
             how = on.into();
             11
@@ -310,6 +315,13 @@ pub extern "system" fn Java_faraway_lamma_Native_invite(mut env: JNIEnv, _: JCla
     input(|i| i.invite = Some(link));
 }
 
+/// Another app shared words with us, or a picture with words on it. Empty: none could be read.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_faraway_lamma_Native_shared(mut env: JNIEnv, _: JClass, words: JString) {
+    let words: String = env.get_string(&words).map(Into::into).unwrap_or_default();
+    input(|i| i.shared = Some(words));
+}
+
 /// A film was picked: its address, ending in "#/" and its name.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_faraway_lamma_Native_film(mut env: JNIEnv, _: JClass, address: JString) {
@@ -414,6 +426,7 @@ pub extern "system" fn Java_faraway_lamma_Native_draw(mut env: JNIEnv, _: JClass
             pasted: i.pasted.take(),
             invite: i.invite.take(),
             film: i.film.take(),
+            shared: i.shared.take(),
             phone: i.phone.take(),
             file: i.file.take(),
         };

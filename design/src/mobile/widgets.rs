@@ -186,16 +186,17 @@ pub fn filter_chips(ui: &mut Ui, labels: &[&str], selected: Option<usize>) -> Op
         for (i, l) in labels.iter().enumerate() {
             let on = selected == Some(i);
             let font = theme::medium(text::SMALL);
-            let galley = ui.fonts(|f| f.layout_no_wrap((*l).to_owned(), font, color::WOOL));
-            let (rect, resp) =
-                ui.allocate_exact_size(vec2(galley.size().x + 32.0, TOUCH), Sense::click());
-            resp.widget_info(|| WidgetInfo::selected(WidgetType::Button, true, on, *l));
-            let chip = Rect::from_center_size(rect.center(), vec2(rect.width(), 40.0));
             let (fill, fg) = if on {
                 (color::WOOL, color::INK)
             } else {
                 (color::SMOKE, color::TEXT_2)
             };
+            let words = crate::bidi::visual(l).into_owned();
+            let galley = ui.fonts(|f| f.layout_no_wrap(words, font, fg));
+            let (rect, resp) =
+                ui.allocate_exact_size(vec2(galley.size().x + 32.0, TOUCH), Sense::click());
+            resp.widget_info(|| WidgetInfo::selected(WidgetType::Button, true, on, *l));
+            let chip = Rect::from_center_size(rect.center(), vec2(rect.width(), 40.0));
             ui.painter().rect_filled(chip, radius::PILL, fill);
             ui.painter()
                 .galley(chip.center() - galley.size() / 2.0, galley, fg);
