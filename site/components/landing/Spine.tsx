@@ -15,7 +15,7 @@ export function Spine() {
     const head = el.querySelector<HTMLElement>('[data-playhead]')!;
     const time = el.querySelector<HTMLElement>('[data-time]')!;
     const setY = gsap.quickSetter(head, 'y', 'px');
-    const held = document.querySelector<HTMLElement>('#evening [data-pin]');
+    const holds = Array.from(document.querySelectorAll<HTMLElement>('#how [data-shelf], #evening [data-pin], [data-hold]'));
     let last = '';
     // Measured from the page itself on every scroll, so pinned scenes can't throw it off:
     // the head rides between 40% and 60% of the window as the story goes by.
@@ -27,8 +27,8 @@ export function Spine() {
       setY(y);
       const text = hms(through * FILM.length);
       if (text !== last) { last = text; time.textContent = text; }
-      // The head shows "pause" while the evening scene holds the page.
-      head.dataset.held = held && held.style.position === 'fixed' ? '1' : '0';
+      // The head shows "pause" while a scene holds the page.
+      head.dataset.held = holds.some((h) => h.style.position === 'fixed') ? '1' : '0';
     };
     ScrollTrigger.create({ start: 0, end: 'max', onUpdate: update, onRefresh: update });
     update();

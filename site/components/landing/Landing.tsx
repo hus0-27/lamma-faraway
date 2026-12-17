@@ -21,7 +21,7 @@ export function Landing({ release }: { release: PublicRelease | null }) {
       <Nav href={dl.href} label="Download" />
       <main>
         <Hero href={dl.href} label={dl.label} meta={dl.meta} />
-        <div className="relative">
+        <div className="story-sheet">
           <Spine />
           <Pick />
           <Send />

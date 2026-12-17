@@ -110,3 +110,8 @@ body { font-family: var(--font-sans); -webkit-font-smoothing: antialiased; text-
   .hero-words h1 { font-size: clamp(38px, min(18.2cqw, 9.5svh), 96px); }
   @container (max-width: 340px) { .hero-ghost { display: none; } }
 }
+
+/* The story is a sheet of night that rises over the film at the end of the hero.
+   It only overlaps the hero when the hero is held on screen (motion allowed). */
+.story-sheet { position: relative; z-index: 10; background: var(--color-night); border-radius: clamp(26px, 4vw, 56px) clamp(26px, 4vw, 56px) 0 0; box-shadow: 0 -1px 0 rgba(242,235,221,.09), 0 -50px 110px rgba(0,0,0,.6); }
+@media (prefers-reduced-motion: no-preference) { .story-sheet { margin-top: -100svh; } }

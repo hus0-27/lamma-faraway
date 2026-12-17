@@ -72,6 +72,7 @@ export function Hero({ href, label, meta }: { href: string; label: string; meta:
       return { vw, vh, s, x, y };
     };
     let fit = place();
+    let reframe = () => {};
 
     const mm = gsap.matchMedia();
     mm.add(MQ.motion, () => {
@@ -87,22 +88,40 @@ export function Hero({ href, label, meta }: { href: string; label: string; meta:
 
       // Scrolling turns the little world, then walks you into the television.
       const cx = SCREEN.x + SCREEN.w / 2, cy = SCREEN.y + SCREEN.h / 2;
-      const zoomScale = () => Math.max(fit.vw / SCREEN.w, fit.vh / SCREEN.h) * 1.08;
+      const zoomScale = () => Math.max(fit.vw / SCREEN.w, fit.vh / SCREEN.h) * 1.16;
+      // The camera: z is how far into the TV we are (0 outside, 1 inside the picture), d is the
+      // drift once the story starts rising. Zoom is exponential, so it feels like one steady
+      // push that eases to a stop inside the picture instead of slamming into it.
+      const cam = { z: 0, d: 0 };
+      const frame = () => {
+        const s = fit.s * Math.pow(zoomScale() / fit.s, cam.z);
+        const px = gsap.utils.interpolate(fit.x + cx * fit.s, fit.vw / 2, cam.z);
+        const py = gsap.utils.interpolate(fit.y + cy * fit.s, fit.vh / 2, cam.z) - cam.d * fit.vh * 0.07;
+        gsap.set(world, { x: px - cx * s, y: py - cy * s, scale: s });
+      };
+      reframe = frame;
       const zoom = gsap.timeline({
-        scrollTrigger: { trigger: root.current, start: 'top top', end: '+=150%', scrub: 0.8, pin: stage, anticipatePin: 1, invalidateOnRefresh: true },
+        scrollTrigger: { trigger: root.current, start: 'top top', end: '+=250%', scrub: 0.8, pin: stage, anticipatePin: 1, invalidateOnRefresh: true },
       });
       zoom.to('[data-lede]', { autoAlpha: 0, y: -40, duration: 0.22, ease: 'none' }, 0)
         .to('[data-hint]', { autoAlpha: 0, duration: 0.08, ease: 'none' }, 0)
         .to('[data-planet]', { rotation: -23, duration: 0.6, ease: 'none' }, 0)
         // The surfing stops on tonight's film.
         .to('[data-tonight]', { autoAlpha: 1, duration: 0.1, ease: 'none' }, 0.3)
-        .to(world, { duration: 0.65, ease: 'power2.in', x: () => fit.vw / 2 - cx * zoomScale(), y: () => fit.vh / 2 - cy * zoomScale(), scale: () => zoomScale() }, 0.35)
-        .to('[data-ground]', { autoAlpha: 0, duration: 0.3, ease: 'none' }, 0.5)
-        .to('[data-scan]', { autoAlpha: 0, duration: 0.25, ease: 'none' }, 0.6)
-        .fromTo('[data-room]', { autoAlpha: 0, y: 24 }, { autoAlpha: 1, y: 0, duration: 0.08, ease: 'power2.out' }, 0.92);
+        .to(cam, { z: 1, duration: 0.65, ease: 'power2.inOut', onUpdate: frame }, 0.35)
+        // The set stays solid all the way: you pass through its glass, and the glass clears.
+        .set('[data-planet]', { autoAlpha: 0 }, 0.78)
+        .to('[data-scan]', { autoAlpha: 0, duration: 0.3, ease: 'none' }, 0.55)
+        .to('[data-vig]', { autoAlpha: 0, duration: 0.3, ease: 'none' }, 0.68)
+        .fromTo('[data-room]', { autoAlpha: 0, y: 24 }, { autoAlpha: 1, y: 0, duration: 0.08, ease: 'power2.out' }, 0.92)
+        // The last window-height of scroll: the story rises over the film like a sheet, while the
+        // picture dims and drifts up behind it. (2/3 of a beat is exactly that last 100% of 250%.)
+        .to('[data-dim]', { autoAlpha: 1, duration: 2 / 3, ease: 'none' }, 1)
+        .to(cam, { d: 1, duration: 2 / 3, ease: 'none', onUpdate: frame }, 1)
+        .to('[data-room]', { y: () => -fit.vh * 0.12, duration: 2 / 3, ease: 'none' }, 1);
     });
 
-    const onResize = () => { fit = place(); };
+    const onResize = () => { fit = place(); reframe(); };
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);
   }, { scope: root });
@@ -118,6 +137,7 @@ export function Hero({ href, label, meta }: { href: string; label: string; meta:
             ))}
             <span className="tv-static absolute -inset-5" style={{ opacity: snow ? 0.95 : 0 }} />
             <img data-tonight src="/art/still.webp" alt="" className="kb invisible absolute inset-0 h-full w-full object-cover opacity-0" />
+            <span data-vig className="absolute inset-0" style={{ boxShadow: 'inset 0 0 26px 8px rgba(8,6,12,.75)' }} />
             <span data-scan className="absolute inset-0" style={{ background: 'radial-gradient(ellipse at 40% 20%, rgba(255,255,255,.16), transparent 60%), linear-gradient(transparent 50%, rgba(0,0,0,.08) 50%) 0 0 / 100% 4px' }} />
           </div>
           <div data-ground className="absolute inset-0">
@@ -148,6 +168,7 @@ export function Hero({ href, label, meta }: { href: string; label: string; meta:
           </div>
         </div>
 
+        <div data-dim className="pointer-events-none invisible absolute inset-0 bg-[#0C0A11]/75 opacity-0" />
         <div data-lede className="absolute inset-x-0 bottom-0 mx-auto max-w-[1200px] px-[clamp(20px,4vw,48px)] max-lg:bg-gradient-to-t max-lg:from-[#0C0B10] max-lg:via-[#0C0B10]/80 max-lg:to-transparent max-lg:pb-[7svh] max-lg:pt-28 lg:bottom-auto lg:top-[12svh]">
           {/* On wide screens the words live in the strip of sky left of the TV, and size themselves to it. */}
           <div className="hero-words">

@@ -48,6 +48,13 @@ The whole site was rebuilt from the Design session's update pack.
 - Pictures now come from the full-size originals (film still, cinema, coasts, posters,
   homes). The night sky behind the hero is still 1412 px wide.
 
+### Website: the shelf vote plays with the scroll, and the TV hands over to the story
+- The shelf now holds on screen and the scroll plays the vote, forwards and back: each friend
+  throws a vote at a different film, the room talks it over beside the heading, the votes
+  come round to The Long Ridge, and it lifts with a glow. Posters lift on hover.
+- The TV stays solid as you push through its glass, and the push eases to a stop. Then the
+  story rises over the film as a rounded sheet while the picture dims behind it.
+
 ## Still open
 - "Open in Lamma" on the invite page: the desktop app has to register a link type
   (lamma://join/<code>) on Mac and Windows first. Until then the page says "Copy the invite".
