@@ -31,6 +31,9 @@ pub struct Toast {
     /// Who it is about (shows their face).
     pub who: Option<Identity>,
     born: Instant,
+    /// When it was last raised: saying the same thing again keeps a notice up longer, without
+    /// starting its arrival over.
+    raised: Instant,
     dismissed: Option<Instant>,
     /// Pressing it does something (see [`Toasts::take_pressed`]); the face is shown greyed
     /// with a bad-network sign.
@@ -48,7 +51,7 @@ impl Toast {
         }
     }
     fn expired(&self) -> bool {
-        self.life().is_some_and(|l| self.born.elapsed() >= l)
+        self.life().is_some_and(|l| self.raised.elapsed() >= l)
     }
 }
 
@@ -72,7 +75,7 @@ impl Toasts {
             .iter_mut()
             .find(|x| x.text == text && x.dismissed.is_none())
         {
-            old.born = Instant::now();
+            old.raised = Instant::now();
             return;
         }
         if let Some(k) = &key {
@@ -86,6 +89,7 @@ impl Toasts {
             key,
             who,
             born: Instant::now(),
+            raised: Instant::now(),
             dismissed: None,
             action: false,
             trouble: false,
@@ -302,7 +306,7 @@ impl Toasts {
                 }
             });
             if let Some(life) = toast.life() {
-                let left = life.saturating_sub(toast.born.elapsed());
+                let left = life.saturating_sub(toast.raised.elapsed());
                 next_wake = Some(next_wake.map_or(left, |w| w.min(left)));
             }
             if appear < 1.0 || leave < 1.0 {

@@ -311,6 +311,30 @@ const FILLER: &[&str] = &[
     "hd", "4k", "the end", "fyp", "foryou", "foryoupage", "viral", "edit", "movieclips", "explained", "review", "reaction", "شاهد", "فيلم", "مسلسل",
 ];
 
+/// Small words a title may hold between its capitalised ones ("The Lord of the Rings").
+const JOINING: &[&str] = &["of", "the", "a", "an", "and", "in", "on", "to", "for", "with", "at", "from", "de", "la", "le", "du", "des", "et", "el", "&", "vs"];
+
+/// The capitalised words at the end of `before`, read backwards until an ordinary word, a
+/// filler word or a comma: "you HAVE to watch Interstellar" gives "Interstellar".
+fn title_run(before: &str) -> Option<String> {
+    let mut run: Vec<&str> = Vec::new();
+    for word in before.split_whitespace().rev() {
+        let bare = word.trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase();
+        let capital = word.chars().find(|c| c.is_alphanumeric()).is_some_and(|c| c.is_uppercase() || c.is_numeric());
+        let joining = JOINING.contains(&bare.as_str());
+        if (!run.is_empty() && word.ends_with(',')) || FILLER.contains(&bare.as_str()) || !(capital || joining) {
+            break;
+        }
+        run.push(word);
+    }
+    // A title doesn't start with a small joining word left over from the sentence.
+    while run.last().is_some_and(|w| w.chars().next().is_some_and(char::is_lowercase)) {
+        run.pop();
+    }
+    run.reverse();
+    (!run.is_empty() && run.len() < before.split_whitespace().count()).then(|| run.join(" "))
+}
+
 /// Guesses at the title inside a caption or a message, best first: quoted words,
 /// "Title (2019)", then the caption with tags, emoji and filler words taken out.
 pub fn guesses(text: &str) -> Vec<String> {
@@ -337,6 +361,11 @@ pub fn guesses(text: &str) -> Vec<String> {
         if year.len() == 4 && year.chars().all(|c| c.is_ascii_digit()) && text[i + 1..].chars().nth(4) == Some(')') {
             let before = &text[..i];
             let start = before.rfind(['\n', '.', '!', '?', ':', '|', '-', '#']).map_or(0, |p| p + 1);
+            // "you HAVE to watch Interstellar (2014)": the title is the run of capitalised
+            // words that ends at the year, so that goes first.
+            if let Some(run) = title_run(&before[start..]) {
+                add(&run);
+            }
             add(&before[start..]);
         }
     }
@@ -416,6 +445,14 @@ fn html_text(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_title_before_its_year_comes_first() {
+        assert_eq!(guesses("you HAVE to watch Interstellar (2014) #movies #scifi")[0], "Interstellar");
+        assert_eq!(guesses("ok i finally saw The Lord of the Rings (2001)")[0], "The Lord of the Rings");
+        assert_eq!(guesses("MUST WATCH: Past Lives (2023)")[0], "Past Lives");
+        assert_eq!(guesses("interstellar (2014)")[0], "interstellar");
+    }
 
     fn person(id: &str) -> Person {
         Person { id: id.into(), name: id.into(), identity: Identity::default() }

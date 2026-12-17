@@ -450,7 +450,9 @@ impl Session {
             _key_lock: key_lock,
             hold_until: None,
             toasts: ld::toast::Toasts::new(),
-            me: String::new(),
+            // Who we are to friends is our key's public half, so it is known from the start:
+            // watch lists are kept by member, and would otherwise stay hidden until a room.
+            me: key.map(|k| iroh::SecretKey::from_bytes(&k).public().to_string()).unwrap_or_default(),
             file: None,
             stage: Stage::Watching,
             ready: false,
@@ -920,7 +922,7 @@ impl Session {
     /// Which entries of each list we have a copy of (by title and year in the watch history).
     fn update_holdings(&mut self) {
         let norm = |s: &str| s.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect::<String>();
-        let mine: Vec<(String, String)> = self.history.movies.iter().filter(|m| std::path::Path::new(&m.path).exists()).map(|m| (norm(&m.title), m.year.clone())).collect();
+        let mine: Vec<(String, String)> = self.history.movies.iter().filter(|m| at_hand(&m.path)).map(|m| (norm(&m.title), m.year.clone())).collect();
         let me = self.me.clone();
         let now = chrono::Utc::now().timestamp();
         for list in &mut self.lists.all {
@@ -1823,10 +1825,13 @@ impl Session {
             return;
         }
         self.followed_file = Some(theirs.fingerprint.clone());
-        let mine = self.history.movies.iter().find(|m| m.fingerprint == theirs.fingerprint && std::path::Path::new(&m.path).exists()).map(|m| m.path.clone());
+        let mine = self.history.movies.iter().find(|m| m.fingerprint == theirs.fingerprint && at_hand(&m.path)).map(|m| m.path.clone());
         if let Some(path) = mine {
             self.open_path(&path);
-            self.toast("Opened your copy of the film this room is watching".into());
+            // Only say so if it really opened (a film lent by the phone may have been taken back).
+            if self.file.as_ref().is_some_and(|f| f.fingerprint == theirs.fingerprint) {
+                self.toast("Opened your copy of the film this room is watching".into());
+            }
         }
     }
 
@@ -2127,6 +2132,9 @@ impl Session {
     /// Play, pause, seek or sync pressed by someone else in the room.
     pub fn remote_control(&mut self, who: &str, identity: Identity, body: Body) {
         use ld::who_pressed::Control;
+        // The place they jumped to comes from their message: our own player takes a moment
+        // to land there, and would still give the old place.
+        let sought = if let Body::Seek { position } = &body { Some(*position) } else { None };
         let control = match body {
             Body::Play => {
                 self.hold_until = None;
@@ -2163,11 +2171,11 @@ impl Session {
         };
         // Moving to the place the room chose to continue from was already announced.
         let chosen = |p: f64| self.start_at.is_some_and(|at| (at - p).abs() < 0.6) && self.stage == Stage::Lobby;
-        let control = control.filter(|c| !(*c == ld::who_pressed::Control::Seek && self.my_position().is_some_and(chosen)));
+        let control = control.filter(|c| !(*c == ld::who_pressed::Control::Seek && sought.or(self.my_position()).is_some_and(chosen)));
         if let Some(control) = control {
             self.wear_colour_of(Some(identity));
             let mut line = self.who.record(control, who, Some(identity));
-            if let (Control::Seek, Some(position)) = (control, self.my_position()) {
+            if let (Control::Seek, Some(position)) = (control, sought.or(self.my_position())) {
                 line = format!("{who} jumped to {}", clock(position));
             }
             if std::env::var_os("LAMMA_DEBUG").is_some() {
@@ -3069,6 +3077,12 @@ impl Session {
         // Lamma is for watching together: the film is only ever on screen inside a room.
         self.in_room() && self.stage != Stage::Lobby
     }
+}
+
+/// Whether a film we have watched is still here to open. On a phone a film is an address
+/// ("content://…") that Android lends out, not a path that can be looked for on disk.
+fn at_hand(path: &str) -> bool {
+    path.starts_with("content://") || std::path::Path::new(path).exists()
 }
 
 pub fn now_ms() -> u64 {

@@ -55,6 +55,17 @@ The whole site was rebuilt from the Design session's update pack.
 - The TV stays solid as you push through its glass, and the push eases to a stop. Then the
   story rises over the film as a rounded sheet while the picture dims behind it.
 
+### Shared code: fixes from the Android tests (17 December)
+Found by Claude Code on the phone, fixed on main for both apps:
+- A notice raised again with the same words no longer starts its arrival over, so the
+  "fallen behind" notice is fully visible on the desktop (`design/src/toast.rs`).
+- "Yacine jumped to 00:03:24" now names the place from the message, not the old place.
+- Our own id is known from the start (from the network key), so watch lists show after a restart.
+- Films picked on the phone ("content://…") count as at hand: "Opened your copy of the film"
+  and "has it" in watch lists work for them (`at_hand` in `core/src/session.rs`).
+- "you HAVE to watch Interstellar (2014)" now reads as Interstellar (`title_run` in `lists.rs`).
+Left for the phone side: the two shared icons that differ from guide 2b.
+
 ## Still open
 - "Open in Lamma" on the invite page: the desktop app has to register a link type
   (lamma://join/<code>) on Mac and Windows first. Until then the page says "Copy the invite".
