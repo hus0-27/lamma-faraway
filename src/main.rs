@@ -13,6 +13,7 @@ mod ui_common;
 mod ui_friends;
 mod ui_lists;
 mod ui_home;
+mod ui_invite;
 mod ui_lobby;
 mod ui_player;
 mod ui_settings;
@@ -53,6 +54,8 @@ struct App {
     session: Session,
     /// Closing the window in a room asks first; then we leave, say goodbye and close.
     quit_ask: Option<Instant>,
+    /// The invitation the window has already asked attention for.
+    calling_shown: Option<Instant>,
     quit_at: Option<Instant>,
     pending_texture: Option<eframe::glow::Texture>,
     error: Option<String>,
@@ -212,6 +215,7 @@ impl App {
         Self {
             session,
             quit_ask: None,
+            calling_shown: None,
             quit_at: None,
             pending_texture: pending,
             error,
@@ -505,6 +509,9 @@ impl eframe::App for App {
         self.tick(ctx);
         // Before anything else reads the keys: Enter and Esc belong to the question.
         self.quit_window(ctx);
+        if self.quit_ask.is_none() && self.quit_at.is_none() {
+            self.invite_screen(ctx);
+        }
         self.handle_keys(ctx);
         self.watch_drift();
 

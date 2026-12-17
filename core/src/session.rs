@@ -87,6 +87,20 @@ impl Member {
     }
 }
 
+/// A friend asking you over, as the full-screen invitation shows it.
+#[derive(Clone, Debug)]
+pub struct Calling {
+    /// The friend's id (as `join_friend` takes it).
+    pub from: String,
+    pub name: String,
+    pub identity: Identity,
+    /// The film's title; empty when their room has no film yet.
+    pub film: String,
+    /// Names of the others already in the room.
+    pub people: Vec<String>,
+    pub since: Instant,
+}
+
 /// Where we are in a room's evening.
 #[derive(Clone, Copy, PartialEq)]
 pub enum Stage {
@@ -260,6 +274,9 @@ pub struct Session {
     posters_asked: std::collections::HashSet<String>,
     /// Invitations from friends still open: friend id -> (film, invite code).
     pub invitations: HashMap<String, (String, String)>,
+    /// The invitation on show right now, full screen: who asked, and since when.
+    /// See `calling()` and `answer_calling()`.
+    pub calling_from: Option<(String, Instant)>,
     /// A friend's room to go to once the current room has closed.
     join_after_leave: Option<String>,
     /// The room owner has covered the picture: who, and since when.
@@ -440,6 +457,7 @@ impl Session {
             told: None,
             addr_hints: HashMap::new(),
             invitations: HashMap::new(),
+            calling_from: None,
             lists: data_folder.as_deref().map(crate::lists::Lists::load).unwrap_or_default(),
             matching: None,
             posters_asked: Default::default(),
@@ -1612,8 +1630,17 @@ impl Session {
                 NetEvent::Invited { from, film, invite } => {
                     // Only friends get through the door; still, check they are ours.
                     if let Some(friend) = self.friends.get(&from) {
-                        let words = if film.is_empty() { format!("{} asks you over. Press to join", friend.name) } else { format!("{} asks you over to watch {film}. Press to join", friend.name) };
-                        self.toasts.offer(format!("invite-{from}"), words, friend.identity);
+                        // In the middle of a film the invitation is a notice, so the picture stays
+                        // clear; anywhere else it takes the whole screen.
+                        let quiet = self.player_showing() || self.calling_from.as_ref().is_some_and(|(who, _)| *who != from);
+                        if quiet {
+                            let words = if film.is_empty() { format!("{} asks you over. Press to join", friend.name) } else { format!("{} asks you over to watch {film}. Press to join", friend.name) };
+                            self.toasts.offer(format!("invite-{from}"), words, friend.identity);
+                        } else {
+                            self.calling_from = Some((from.clone(), Instant::now()));
+                            // Ask their Lamma who is in the room, for the invitation to show.
+                            self.knock_now();
+                        }
                         self.invitations.insert(from, (film, invite));
                         self.ctx.request_repaint();
                     }
@@ -1866,10 +1893,45 @@ impl Session {
         self.toast(format!("Asking {} over…", friend.name));
     }
 
+    /// The invitation to show full screen, if a friend is asking you over right now.
+    /// Left unanswered for a minute and a half, it steps aside into a notice.
+    pub fn calling(&mut self) -> Option<Calling> {
+        let (from, since) = self.calling_from.clone()?;
+        if since.elapsed() > Duration::from_secs(90) || self.player_showing() {
+            self.answer_calling(false);
+            return None;
+        }
+        let Some(friend) = self.friends.get(&from) else {
+            self.calling_from = None;
+            return None;
+        };
+        let (name, identity) = (friend.name.clone(), friend.identity);
+        let film = self.invitations.get(&from).map(|(film, _)| film.clone()).unwrap_or_default();
+        // Who is already there, besides the friend who asked (their name comes first).
+        let people = self.friend_now(&from).and_then(|s| s.room.as_ref()).map(|r| r.people.iter().skip(1).cloned().collect()).unwrap_or_default();
+        Some(Calling { from, name, identity, film, people, since })
+    }
+
+    /// Answer the invitation on show: join the friend's room, or not now. "Not now" keeps the
+    /// invitation as a notice that can still be pressed.
+    pub fn answer_calling(&mut self, join: bool) {
+        let Some((from, _)) = self.calling_from.take() else { return };
+        if join {
+            self.join_friend(&from);
+        } else if let (Some(friend), Some((film, _))) = (self.friends.get(&from), self.invitations.get(&from)) {
+            let words = if film.is_empty() { format!("{}'s room is open. Press to join", friend.name) } else { format!("{} is watching {film}. Press to join", friend.name) };
+            self.toasts.offer(format!("invite-{from}"), words, friend.identity);
+        }
+        self.ctx.request_repaint();
+    }
+
     /// Go to a friend's room: theirs from an invitation, or the one they are in.
     pub fn join_friend(&mut self, id: &str) {
         let code = self.invitations.remove(id).map(|(_, code)| code).or_else(|| self.friend_now(id).and_then(|s| s.room.as_ref()).map(|r| r.invite.clone()));
         let Some(code) = code else { return };
+        if self.calling_from.as_ref().is_some_and(|(who, _)| who == id) {
+            self.calling_from = None;
+        }
         self.toasts.resolve(&format!("invite-{id}"));
         if self.in_room() {
             // The friend's room opens once this one has closed (one room at a time).
