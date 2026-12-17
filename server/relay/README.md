@@ -37,10 +37,22 @@ chat or who watches what. It costs nothing on Oracle Cloud's free plan.
 
 4. **Run the setup on the server.** Connect with SSH (`ssh -i the-key ubuntu@IP`), then:
 
+   While the repository is private, copy the script up from your own computer first
+   (run this on your computer, in the project folder):
+
    ```sh
-   curl -fsSL https://raw.githubusercontent.com/hus0-27/lamma-faraway/main/server/relay/setup.sh -o setup.sh
+   scp -i the-key server/relay/setup.sh ubuntu@IP:
+   ```
+
+   Then, on the server:
+
+   ```sh
    bash setup.sh lamma-relay.duckdns.org you@example.com
    ```
+
+   (With a public repository, `curl -fsSL
+   https://raw.githubusercontent.com/hus0-27/lamma-faraway/main/server/relay/setup.sh -o setup.sh`
+   on the server does the same as the copy.)
 
    It builds and installs the relay, gets an HTTPS certificate, makes a token so only Lamma
    can use your relay, and starts it (also after every restart). At the end it prints an
