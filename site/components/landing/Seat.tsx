@@ -165,10 +165,10 @@ export function Seat({ href, label, meta }: { href: string; label: string; meta:
     'Counting…';
 
   const token = (v: Voter) => (
-    <span key={v} data-token={v} className="relative -ml-[5px] inline-flex first:ml-0">
+    <span key={v} data-token={v} className="relative -ml-[10px] inline-flex first:ml-0">
       {v === 'you'
-        ? mine ? <Face kind={mine} mood="happy" size={18} className="rounded-full ring-2 ring-amber" /> : <span className="h-[18px] w-[18px] rounded-full bg-amber ring-2 ring-ink" />
-        : <Face kind={v} mood="happy" size={18} />}
+        ? mine ? <Face kind={mine} mood="happy" size={22} className="rounded-full ring-2 ring-amber" /> : <span className="h-[22px] w-[22px] rounded-full bg-amber ring-2 ring-ink" />
+        : <Face kind={v} mood="happy" size={22} />}
     </span>
   );
 
@@ -180,7 +180,7 @@ export function Seat({ href, label, meta }: { href: string; label: string; meta:
     </div>
   ) : (
     <div key="you" className="relative flex flex-col items-center">
-      {!mine && !open && <span className="absolute bottom-[calc(100%+14px)] left-1/2 z-30 -translate-x-1/2 max-md:hidden"><span className="bubble border-0 bg-cream text-[13px] font-medium text-ink"><Face kind="llama" mood="love" size={22} />we saved you a seat</span></span>}
+      {!mine && !open && <span className="absolute bottom-[calc(100%+14px)] left-1/2 z-30 -translate-x-1/2 max-md:hidden"><span className="bubble bubble-cream font-medium"><Face kind="llama" mood="love" size={36} />we saved you a seat</span></span>}
       <button
         ref={seatRef} type="button" data-seat="you" onClick={() => setOpen((o) => !o)} aria-expanded={open} aria-haspopup="dialog"
         aria-label={mine ? 'Change your face' : 'Take the empty seat: pick your face'}
@@ -213,7 +213,7 @@ export function Seat({ href, label, meta }: { href: string; label: string; meta:
     <section ref={root} id="seat" className="relative overflow-x-clip">
       <div data-hall-wrap className="relative">
         <div className="relative mx-auto aspect-[4/5] w-full md:aspect-[16/11] lg:aspect-[1527/647]">
-          <img data-hall src="/b/8d10cc9870edd8a7ab1608da4f9c6242.webp" alt="A small cinema with a glowing screen and string lights" className="absolute inset-0 h-full w-full object-cover" loading="lazy" />
+          <img data-hall src="/art/cinema.webp" alt="A small cinema with a glowing screen and string lights" className="absolute inset-0 h-full w-full object-cover" loading="lazy" />
           <div className="pointer-events-none absolute inset-x-0 top-0 h-24 bg-gradient-to-b from-night to-transparent" />
 
           {/* The cinema screen. On wide windows it is the painted screen itself; on small ones, a lit panel. */}
@@ -243,7 +243,7 @@ export function Seat({ href, label, meta }: { href: string; label: string; meta:
                         <img src={`/b/${o.src}.webp`} alt="" className="aspect-[255/363] w-full object-cover" loading="lazy" />
                         <span className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 to-transparent px-1.5 pb-1 pt-5 text-[11px] font-semibold text-cream lg:text-[clamp(8px,.72vw,12px)]">{o.title}</span>
                       </button>
-                      <div className="flex h-[20px] max-w-full items-center justify-center pl-[5px]">{votes[i].map(token)}</div>
+                      <div className="flex h-[24px] max-w-full items-center justify-center pl-[10px]">{votes[i].map(token)}</div>
                     </div>
                   ))}
                 </div>
@@ -265,11 +265,18 @@ export function Seat({ href, label, meta }: { href: string; label: string; meta:
         </div>
       </div>
 
-      <footer className="mx-auto mt-24 max-w-[1240px] border-t border-white/8 px-6 pb-14 pt-10 md:px-10">
+    </section>
+  );
+}
+
+export function Footer() {
+  return (
+    <footer className="mx-auto mt-24 max-w-[1240px] border-t border-white/8 px-6 pb-14 pt-10 md:px-10">
         <div className="flex flex-wrap items-center justify-between gap-6">
-          <Link href="/" className="flex items-center gap-2.5 font-semibold"><LogoMark size={26} color="#FFB547" /> Lamma Faraway</Link>
+          <Link href="/" className="flex items-center gap-2.5 font-semibold"><LogoMark size={28} color="#FFB547" /> Lamma Faraway</Link>
           <nav className="flex flex-wrap gap-6 text-[14px] text-mist">
             <Link href="/download" className="hover:text-cream">Download</Link>
+            <Link href="/party" className="hover:text-cream">Party guide</Link>
             <a href={REPO_URL} className="hover:text-cream">Source code</a>
             <Link href="/terms" className="hover:text-cream">Terms</Link>
             <Link href="/terms#privacy" className="hover:text-cream">Privacy</Link>
@@ -278,7 +285,6 @@ export function Seat({ href, label, meta }: { href: string; label: string; meta:
         <p className="mt-8 max-w-[80ch] text-[12px] leading-relaxed text-dim">
           Film details come from TMDB. This product uses the TMDB API but is not endorsed or certified by TMDB. Lamma doesn’t host or sell films: you watch your own files, and only share them with people you have the right to share them with.
         </p>
-      </footer>
-    </section>
+    </footer>
   );
 }

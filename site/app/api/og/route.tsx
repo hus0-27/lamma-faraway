@@ -49,22 +49,29 @@ export async function GET(req: Request) {
 
   const host = q('h', 40), film = q('f', 90) || 'a film, together';
   const n = Math.max(0, Math.min(99, parseInt(q('n', 3), 10) || 0));
-  const code = q('c', 8).replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+  const code = q('c', 24).replace(/[^A-Za-z0-9]/g, '').slice(0, 8).toUpperCase();
+  const p = u.searchParams.get('p') || '';
+  // The film's own poster when the link carries a TMDB poster path; otherwise Lamma's art.
+  const art = /^\/[A-Za-z0-9]{6,40}\.(jpg|png)$/.test(p) ? `https://image.tmdb.org/t/p/w500${p}` : poster;
   const size = film.length > 40 ? 46 : film.length > 22 ? 58 : 72;
+  // The same ticket as on the site: a cream card, the poster tilted on its stub, a dashed cut line.
   return new ImageResponse(
-    <div style={{ width: 1200, height: 630, display: 'flex', background: NIGHT, padding: 40, fontFamily: family }}>
-      <div style={{ display: 'flex', width: 380, height: 550, borderRadius: '30px 10px 10px 30px', overflow: 'hidden' }}>
-        <img src={poster} width={380} height={570} style={{ width: 380, height: 570, objectFit: 'cover' }} />
-      </div>
-      <div style={{ display: 'flex', flexDirection: 'column', flex: 1, height: 550, background: CREAM, borderRadius: '10px 30px 30px 10px', borderLeft: '3px dashed #CFC8D8', padding: '44px 48px 40px 52px', color: INK }}>
-        <div style={{ display: 'flex', alignItems: 'center', fontSize: 24, fontWeight: 600 }}>
-          <img src={ink} width={34} height={34} style={{ marginRight: 12 }} />Lamma · you’re invited
+    <div style={{ width: 1200, height: 630, display: 'flex', background: NIGHT, padding: 44, fontFamily: family }}>
+      <div style={{ display: 'flex', width: 1112, height: 542, background: CREAM, borderRadius: 36, color: INK }}>
+        <div style={{ display: 'flex', width: 360, height: 542, alignItems: 'center', justifyContent: 'center' }}>
+          <img src={art} width={270} height={405} style={{ width: 270, height: 405, objectFit: 'cover', borderRadius: 18, transform: 'rotate(-4deg)', boxShadow: '0 24px 48px rgba(0,0,0,.45)' }} />
         </div>
-        <div style={{ display: 'flex', marginTop: 34, fontSize: 28, color: GREY, fontWeight: 500 }}>{host ? `${host} invites you to watch` : 'You are invited to watch'}</div>
-        <div style={{ display: 'flex', marginTop: 8, fontSize: size, lineHeight: 1.04, fontWeight: 600, letterSpacing: '-0.03em' }}>{film}</div>
-        <div style={{ display: 'flex', marginTop: 'auto', alignItems: 'center', justifyContent: 'space-between' }}>
-          <div style={{ display: 'flex', fontSize: 26, color: GREY, fontWeight: 500 }}>{n > 0 ? `${n} already in` : 'Room open'}</div>
-          <div style={{ display: 'flex', height: 60, padding: '0 24px', borderRadius: 30, background: INK, color: CREAM, fontSize: 26, fontWeight: 500, alignItems: 'center', letterSpacing: '0.06em' }}>{code ? `${code.slice(0, 4)}-${code.slice(4, 8)}` : 'JOIN'}</div>
+        <div style={{ display: 'flex', width: 0, height: 470, marginTop: 36, borderLeft: '3px dashed #B9B0A2' }} />
+        <div style={{ display: 'flex', flexDirection: 'column', flex: 1, padding: '48px 52px 44px 52px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', fontSize: 24, fontWeight: 600 }}>
+            <img src={ink} width={34} height={34} style={{ marginRight: 12 }} />Lamma · invite
+          </div>
+          <div style={{ display: 'flex', marginTop: 36, fontSize: 28, color: GREY, fontWeight: 500 }}>{host ? `${host} invites you to watch` : 'You are invited to watch'}</div>
+          <div style={{ display: 'flex', marginTop: 8, fontSize: size, lineHeight: 1.04, fontWeight: 600, letterSpacing: '-0.03em' }}>{film}</div>
+          <div style={{ display: 'flex', marginTop: 'auto', alignItems: 'center', justifyContent: 'space-between' }}>
+            <div style={{ display: 'flex', fontSize: 26, color: GREY, fontWeight: 500 }}>{n > 0 ? `${n} already in` : 'Room open'}</div>
+            <div style={{ display: 'flex', height: 60, padding: '0 24px', borderRadius: 30, background: INK, color: CREAM, fontSize: 26, fontWeight: 500, alignItems: 'center', letterSpacing: '0.06em' }}>{code ? `${code.slice(0, 4)}-${code.slice(4, 8)}` : 'JOIN'}</div>
+          </div>
         </div>
       </div>
     </div>,

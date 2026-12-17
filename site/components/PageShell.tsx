@@ -3,18 +3,23 @@ import { REPO_URL } from '@/lib/site';
 import { LogoMark } from './Logo';
 
 /** Header and footer for the quieter pages (download, terms, invite). */
-export function PageShell({ children, back = true }: { children: React.ReactNode; back?: boolean }) {
+export function PageShell({ children, cta = true }: { children: React.ReactNode; cta?: boolean }) {
   return (
     <div className="min-h-screen">
-      <header className="mx-auto flex h-20 max-w-[1200px] items-center justify-between px-6 md:px-10">
-        <Link href="/" className="flex items-center gap-2.5 text-[17px] font-semibold tracking-tight"><LogoMark size={28} color="#FFB547" /> Lamma</Link>
-        {back && <Link href="/" className="press rounded-full px-3 py-2 text-[14px] font-medium text-mist hover:text-cream">Back to the film</Link>}
+      <header className="relative z-20 mx-auto flex h-20 max-w-[1200px] items-center justify-between px-[clamp(20px,4vw,48px)]">
+        <Link href="/" className="flex items-center gap-2.5 text-[18px] font-semibold tracking-tight"><LogoMark size={30} color="#FFB547" /> Lamma</Link>
+        <nav className="flex items-center gap-1 text-[14px] font-medium text-mist">
+          <Link href="/party" className="press rounded-full px-3.5 py-2.5 hover:text-cream">Party guide</Link>
+          <Link href="/terms" className="press hidden rounded-full px-3.5 py-2.5 hover:text-cream sm:block">Terms</Link>
+          {cta && <Link href="/download" className="press btn-amber ml-1 rounded-full px-4 py-2.5 text-[14px] font-semibold">Download</Link>}
+        </nav>
       </header>
       {children}
-      <footer className="mx-auto mt-24 max-w-[1200px] border-t border-white/8 px-6 pb-12 pt-8 md:px-10">
+      <footer className="mx-auto mt-24 max-w-[1200px] border-t border-white/8 px-[clamp(20px,4vw,48px)] pb-12 pt-8">
         <nav className="flex flex-wrap gap-6 text-[14px] text-mist">
           <Link href="/" className="hover:text-cream">Home</Link>
           <Link href="/download" className="hover:text-cream">Download</Link>
+          <Link href="/party" className="hover:text-cream">Party guide</Link>
           <a href={REPO_URL} className="hover:text-cream">Source code</a>
           <Link href="/terms" className="hover:text-cream">Terms and privacy</Link>
         </nav>

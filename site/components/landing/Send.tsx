@@ -28,6 +28,7 @@ export function Send() {
         .to('[data-packet]', { motionPath: { path: '[data-arc-path]', align: '[data-arc-path]', alignOrigin: [0.5, 0.5], autoRotate: false }, duration: 0.62 }, 0.22)
         .to(progress, { p: 1, duration: 0.62, onUpdate: () => { pct.textContent = `${(progress.p * SIZE).toFixed(1)} of ${SIZE} GB · ${Math.round(progress.p * 100)}%`; } }, 0.22)
         .fromTo('[data-meter]', { scaleX: 0 }, { scaleX: 1, duration: 0.62 }, 0.22)
+        .fromTo('[data-ring]', { drawSVG: '0%' }, { drawSVG: '100%', duration: 0.62 }, 0.22)
         .to('[data-packet]', { autoAlpha: 0, scale: 0.4, duration: 0.04 }, 0.84)
         .fromTo('[data-glow]', { autoAlpha: 0 }, { autoAlpha: 1, duration: 0.08 }, 0.82)
         .fromTo('[data-done]', { autoAlpha: 0, y: 12, scale: 0.96 }, { autoAlpha: 1, y: 0, scale: 1, duration: 0.08, ease: 'back.out(1.6)' }, 0.88)
@@ -36,6 +37,7 @@ export function Send() {
     mm.add(MQ.still, () => {
       gsap.set('[data-say], [data-done], [data-glow]', { autoAlpha: 1 });
       gsap.set('[data-meter]', { scaleX: 1 });
+      gsap.set('[data-arc]', { drawSVG: '100%' });
       pct.textContent = `${SIZE} of ${SIZE} GB · 100%`;
     });
   }, { scope: root });
@@ -43,14 +45,14 @@ export function Send() {
   return (
     <section ref={root} className="relative">
       <div data-pin className="relative flex min-h-[100svh] flex-col justify-center overflow-hidden md:h-[100svh]">
-        <div className="relative z-10 mx-auto w-full max-w-[1240px] px-6 pt-24 md:absolute md:inset-x-0 md:top-0 md:px-10 md:pt-[14svh]">
+        <div className="col relative z-10 pt-24 md:absolute md:inset-x-0 md:top-0 md:pt-[14svh]">
           <p className="eyebrow"><span className="text-dim">02</span>&ensp;no copy? no problem</p>
           <h2 className="mt-4 max-w-[13ch] text-[clamp(34px,4.2vw,58px)] font-semibold leading-[1.02] tracking-[-0.035em]">A friend sends it straight to you.</h2>
           <p className="mt-5 max-w-[42ch] text-[clamp(16px,1.35vw,19px)] leading-[1.55] text-mist">The film goes from their computer to yours, in its original quality. No uploading it anywhere, no waiting for a link.</p>
         </div>
 
         <div className="relative mt-10 aspect-[1527/647] w-full md:absolute md:inset-x-0 md:bottom-0 md:mt-0">
-          <img src="/b/edb91ec29578a4b9b021e355276bfef4.webp" alt="Two cabins on far shores of a sea at night, a full moon between them" className="absolute inset-0 h-full w-full object-cover" loading="lazy" />
+          <img src="/art/coasts.webp" alt="Two cabins on far shores of a sea at night, a full moon between them" className="absolute inset-0 h-full w-full object-cover" loading="lazy" />
           <div className="pointer-events-none absolute inset-x-0 top-0 h-[45%] bg-gradient-to-b from-night to-transparent" />
           <svg viewBox="0 0 1527 647" preserveAspectRatio="xMidYMid slice" className="absolute inset-0 h-full w-full" aria-hidden="true">
             <defs>
@@ -62,21 +64,22 @@ export function Send() {
             <path data-arc d={ARC} fill="none" stroke="url(#beam)" strokeWidth="3.5" strokeLinecap="round" style={{ filter: 'drop-shadow(0 0 8px rgba(255,181,71,.8))' }} />
             <circle data-glow cx="1416" cy="494" r="46" fill="#FFC56A" filter="url(#soft)" opacity="0" />
             <g data-packet opacity="0">
-              <circle r="30" fill="#FFB547" opacity=".35" filter="url(#soft)" />
-              <rect x="-17" y="-24" width="34" height="48" rx="5" fill="#16131C" stroke="#FFB547" strokeWidth="2" />
-              <image href="/b/4bb9c386e3b158fd9f58b8a9b8a9d8f1.webp" x="-15" y="-22" width="30" height="44" preserveAspectRatio="xMidYMid slice" />
+              <circle r="34" fill="#FFB547" opacity=".3" filter="url(#soft)" />
+              <circle r="27" fill="rgba(14,13,18,.72)" stroke="rgba(255,255,255,.18)" strokeWidth="3" />
+              <circle data-ring r="27" fill="none" stroke="#FFB547" strokeWidth="3.5" strokeLinecap="round" transform="rotate(-90)" />
+              <path d="M-13 -1.5 14 -11 5 13 0.5 3.5Z" fill="#F2EBDD" /><path d="M0.5 3.5 14 -11" stroke="#16131C" strokeWidth="1.6" fill="none" />
             </g>
           </svg>
 
           <div className="pointer-events-none absolute right-[3%] top-[-6%] flex flex-col items-end gap-2 md:top-[36%]">
-            <p data-say="rania" className="bubble invisible opacity-0"><Face kind="cloud" mood="sad" size={24} /><b style={{ color: CAST.rania.ink }}>Rania</b> wait, I don’t have it</p>
+            <p data-say="rania" className="bubble invisible opacity-0"><Face kind="cloud" mood="sad" size={36} /><b style={{ color: CAST.rania.ink }}>Rania</b> wait, I don’t have it</p>
           </div>
           <div className="pointer-events-none absolute left-[3%] top-[20%] md:top-[46%]">
-            <p data-say="hussam" className="bubble invisible opacity-0"><Face kind="llama" size={24} /><b style={{ color: CAST.hussam.ink }}>Hussam</b> sending it. same quality as mine</p>
+            <p data-say="hussam" className="bubble invisible opacity-0"><Face kind="llama" size={36} /><b style={{ color: CAST.hussam.ink }}>Hussam</b> sending it. same quality as mine</p>
           </div>
         </div>
 
-        <div className="relative z-10 mx-auto mb-16 mt-8 w-full max-w-[460px] px-6 md:absolute md:inset-x-0 md:bottom-[5svh] md:mb-0">
+        <div className="col relative z-10 mb-16 mt-8 md:absolute md:inset-x-0 md:bottom-[5svh] md:mb-0"><div className="max-w-[440px]">
           <div className="rounded-2xl border border-white/10 bg-ink/80 p-4 shadow-2xl backdrop-blur-xl">
             <div className="flex items-center justify-between text-[14px]">
               <span className="font-semibold">The Long Ridge.mkv</span>
@@ -84,11 +87,11 @@ export function Send() {
             </div>
             <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-white/10"><div data-meter className="h-full origin-left scale-x-0 rounded-full bg-amber" /></div>
             <p data-done className="invisible mt-3 flex items-center gap-2 text-[14px] text-mint opacity-0">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7" /></svg>
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7" /></svg>
               Rania has it now. Same file, checked.
             </p>
           </div>
-        </div>
+        </div></div>
       </div>
     </section>
   );

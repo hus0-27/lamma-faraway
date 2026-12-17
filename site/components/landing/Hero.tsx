@@ -1,21 +1,62 @@
 'use client';
-import { useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import homes from '@/lib/homes.json';
+import type { Kind } from '@/lib/faces';
 import { Face } from '../Face';
 import { gsap, MQ, SplitText, useGSAP } from './gsap';
 
-// The painting is 1412 × 789; everything inside it is placed in those units.
+// The painting's own units: a 1412 × 789 stage, as on the design canvas.
 const W = 1412, H = 789;
-const SCREEN = { x: 610, y: 142, w: 162, h: 132 };
-const WINDOWS = [
-  { kind: 'owl', mood: 'happy', x: 236, y: 548, s: 52 },
-  { kind: 'cat', mood: 'lol', x: 448, y: 500, s: 40 },
-  { kind: 'cloud', mood: 'adore', x: 688, y: 476, s: 40 },
-  { kind: 'penguin', mood: 'hype', x: 934, y: 530, s: 38 },
-  { kind: 'ghost', mood: 'shook', x: 1164, y: 596, s: 40 },
-] as const;
+const SCREEN = { x: 616, y: 148, w: 149, h: 120 };
+// The little planet: a disc far bigger than the stage, with nine homes standing on it.
+const R = 1500, CX = 706, TOP = 600, HOME_SCALE = 1.22;
+const ORDER: [keyof typeof homes, number][] = [['oslo', -46], ['constantine', -34.5], ['montreal', -23], ['saopaulo', -11.5], ['kl', 0], ['lyon', 11.5], ['seoul', 23], ['kyoto', 34.5], ['istanbul', 46]];
+const LIFT: Record<string, number> = { lyon: 12, seoul: 14 };
+// What the TV flips through, like someone channel-surfing.
+const CHANNELS = ['lighthouse', 'robot', 'moon', 'caravan', 'ghosts', 'bike', 'poster'];
+const CHANNEL_SECONDS = 2.6;
+
+type Home = { w: number; h: number; ox: number; oy: number; tilt: number; win: number[] | null; face?: string };
+
+function HomeOnPlanet({ name, theta, i }: { name: string; theta: number; i: number }) {
+  const m = (homes as Record<string, Home>)[name];
+  const size = m.win ? Math.floor(Math.min(m.win[2], m.win[3]) * 0.98) : 0;
+  return (
+    <div data-home className="absolute" style={{ left: R - m.ox, top: -m.oy + 4, width: m.w, height: m.h, transformOrigin: `${m.ox}px ${m.oy - 4 + R}px`, transform: `rotate(${theta}deg)` }}>
+      <div className="absolute inset-0" style={{ transformOrigin: `${m.ox}px ${m.oy}px`, transform: `rotate(${-m.tilt}deg) scale(${HOME_SCALE})` }}>
+        {m.win && (
+          // The friend sits behind the glass: under the painting, turned with the house.
+          <div className="absolute" style={{ left: m.win[0] - 6, top: m.win[1] - 6, width: m.win[2] + 12, height: m.win[3] + 12, transform: `rotate(${m.tilt}deg)` }}>
+            <div className="window-glow absolute inset-0 overflow-hidden" style={{ animationDelay: `${-i * 1.7}s` }}>
+              <span className="window-face absolute left-1/2 flex" style={{ bottom: LIFT[name] ?? -3, marginLeft: -size / 2, animationDelay: `${-i * 1.1}s` }}>
+                <Face kind={m.face as Kind} mood="happy" size={size} />
+              </span>
+            </div>
+          </div>
+        )}
+        <img src={`/art/homes/${name}.webp`} alt="" className="absolute left-0 top-0 block select-none" style={{ width: m.w, height: m.h }} draggable={false} />
+      </div>
+    </div>
+  );
+}
 
 export function Hero({ href, label, meta }: { href: string; label: string; meta: string }) {
   const root = useRef<HTMLElement>(null);
+  const [channel, setChannel] = useState(0);
+  const [snow, setSnow] = useState(false);
+
+  // Channel-surfing: a burst of static, then the next film.
+  useEffect(() => {
+    if (window.matchMedia(MQ.still).matches) return;
+    let off: ReturnType<typeof setTimeout>;
+    const id = setInterval(() => {
+      if (document.hidden) return;
+      setSnow(true);
+      setChannel((c) => (c + 1) % CHANNELS.length);
+      off = setTimeout(() => setSnow(false), 240);
+    }, CHANNEL_SECONDS * 1000);
+    return () => { clearInterval(id); clearTimeout(off); };
+  }, []);
 
   useGSAP(() => {
     const stage = root.current!.querySelector<HTMLElement>('[data-stage]')!;
@@ -34,37 +75,31 @@ export function Hero({ href, label, meta }: { href: string; label: string; meta:
 
     const mm = gsap.matchMedia();
     mm.add(MQ.motion, () => {
-      // The screen switches on like an old set: a bright line that opens into the picture.
+      // The set switches on like an old TV: a bright line that opens into the picture.
       const on = gsap.timeline({ delay: 0.25 });
       on.fromTo('[data-screen]', { scaleY: 0.015, scaleX: 0.6, filter: 'brightness(3)' }, { scaleY: 1, scaleX: 1, filter: 'brightness(1)', duration: 0.7, ease: 'expo.out' })
-        .from('[data-window]', { scale: 0.6, autoAlpha: 0, y: 10, duration: 0.6, ease: 'back.out(1.7)', stagger: { each: 0.09, from: 'center' } }, '-=0.35');
+        .from('[data-home]', { autoAlpha: 0, duration: 0.9, ease: 'power2.out', stagger: { each: 0.07, from: 'center' } }, '-=0.4')
+        .from('[data-planet]', { rotation: 9, duration: 1.8, ease: 'expo.out' }, '<');
 
       const split = SplitText.create('[data-title]', { type: 'chars, words', mask: 'chars' });
       on.from(split.chars, { yPercent: 110, duration: 0.9, ease: 'expo.out', stagger: 0.025 }, 0.35)
-        .from('[data-lede] > *', { y: 16, autoAlpha: 0, duration: 0.8, stagger: 0.07 }, 0.7);
+        .from('[data-lede] > *:not([data-title])', { y: 16, autoAlpha: 0, duration: 0.8, stagger: 0.07 }, 0.7);
 
-      // Scrolling walks you into the television until its picture is the whole window.
-      const zoom = gsap.timeline({
-        scrollTrigger: { trigger: root.current, start: 'top top', end: '+=140%', scrub: 0.8, pin: stage, anticipatePin: 1, invalidateOnRefresh: true },
-      });
+      // Scrolling turns the little world, then walks you into the television.
       const cx = SCREEN.x + SCREEN.w / 2, cy = SCREEN.y + SCREEN.h / 2;
-      zoom.to('[data-lede]', { autoAlpha: 0, y: -40, duration: 0.25, ease: 'none' }, 0)
-        .to('[data-hint]', { autoAlpha: 0, duration: 0.1, ease: 'none' }, 0)
-        .to(world, {
-          duration: 1, ease: 'power2.in',
-          // Grow around the screen's centre until the screen covers the window.
-          x: () => fit.vw / 2 - cx * zoomScale(),
-          y: () => fit.vh / 2 - cy * zoomScale(),
-          scale: () => zoomScale(),
-        }, 0)
-        .to('[data-houses]', { autoAlpha: 0, filter: 'blur(6px)', duration: 0.5, ease: 'none' }, 0.25)
-        .to('[data-film]', { filter: 'brightness(1)', duration: 0.6, ease: 'none' }, 0.4)
-        .to('[data-scan]', { autoAlpha: 0, duration: 0.3, ease: 'none' }, 0.55)
-        .fromTo('[data-room]', { autoAlpha: 0, y: 24 }, { autoAlpha: 1, y: 0, duration: 0.18, ease: 'power2.out' }, 0.86);
-
-      function zoomScale() {
-        return Math.max(fit.vw / SCREEN.w, fit.vh / SCREEN.h) * 1.08;
-      }
+      const zoomScale = () => Math.max(fit.vw / SCREEN.w, fit.vh / SCREEN.h) * 1.08;
+      const zoom = gsap.timeline({
+        scrollTrigger: { trigger: root.current, start: 'top top', end: '+=150%', scrub: 0.8, pin: stage, anticipatePin: 1, invalidateOnRefresh: true },
+      });
+      zoom.to('[data-lede]', { autoAlpha: 0, y: -40, duration: 0.22, ease: 'none' }, 0)
+        .to('[data-hint]', { autoAlpha: 0, duration: 0.08, ease: 'none' }, 0)
+        .to('[data-planet]', { rotation: -23, duration: 0.6, ease: 'none' }, 0)
+        // The surfing stops on tonight's film.
+        .to('[data-tonight]', { autoAlpha: 1, duration: 0.1, ease: 'none' }, 0.3)
+        .to(world, { duration: 0.65, ease: 'power2.in', x: () => fit.vw / 2 - cx * zoomScale(), y: () => fit.vh / 2 - cy * zoomScale(), scale: () => zoomScale() }, 0.35)
+        .to('[data-ground]', { autoAlpha: 0, duration: 0.3, ease: 'none' }, 0.5)
+        .to('[data-scan]', { autoAlpha: 0, duration: 0.25, ease: 'none' }, 0.6)
+        .fromTo('[data-room]', { autoAlpha: 0, y: 24 }, { autoAlpha: 1, y: 0, duration: 0.08, ease: 'power2.out' }, 0.92);
     });
 
     const onResize = () => { fit = place(); };
@@ -73,32 +108,37 @@ export function Hero({ href, label, meta }: { href: string; label: string; meta:
   }, { scope: root });
 
   return (
-    <section ref={root} id="top" className="relative">
-      <div data-stage className="relative h-[100svh] w-full overflow-hidden bg-night">
+    <section ref={root} id="top" className="relative" aria-label="A small planet with friends’ homes, each with a lit window, all watching the same floating TV">
+      <div data-stage className="relative h-[100svh] w-full overflow-hidden bg-[#0C0A11]">
         <div data-world className="absolute left-0 top-0 will-change-transform" style={{ width: W, height: H }}>
-          <div data-houses className="absolute inset-0">
-            <img src="/b/806b3b3e550f3ef8f48883343b63d0a6.webp" alt="" className="absolute inset-0 h-full w-full select-none" draggable={false} />
-            {WINDOWS.map((w, i) => (
-              <div key={i} data-window className="absolute" style={{ left: w.x, top: w.y }}>
-                <Face kind={w.kind} mood={w.mood} size={w.s} className="bob" style={{ animationDelay: `${i * 0.7}s` }} />
-              </div>
+          {/* The TV's picture sits behind the painting and shows through its cut-out screen. */}
+          <div data-screen className="absolute overflow-hidden bg-[#0B0A12]" style={{ left: SCREEN.x - 5, top: SCREEN.y - 5, width: SCREEN.w + 10, height: SCREEN.h + 10 }}>
+            {CHANNELS.map((c, i) => (
+              <img key={c} src={`/art/p-${c}.webp`} alt="" className="absolute inset-0 h-full w-full object-cover" style={{ opacity: i === channel ? 1 : 0 }} />
             ))}
+            <span className="tv-static absolute -inset-5" style={{ opacity: snow ? 0.95 : 0 }} />
+            <img data-tonight src="/art/still.webp" alt="" className="kb invisible absolute inset-0 h-full w-full object-cover opacity-0" />
+            <span data-scan className="absolute inset-0" style={{ background: 'radial-gradient(ellipse at 40% 20%, rgba(255,255,255,.16), transparent 60%), linear-gradient(transparent 50%, rgba(0,0,0,.08) 50%) 0 0 / 100% 4px' }} />
           </div>
-          {/* The TV's picture, laid over the painting's blank screen. */}
-          <div data-screen className="absolute overflow-hidden rounded-[18px] bg-black" style={{ left: SCREEN.x, top: SCREEN.y, width: SCREEN.w, height: SCREEN.h }}>
-            <img data-film src="/b/929ea1cba3abdd17ce61091ece450807.webp" alt="" className="kb absolute inset-0 h-full w-full object-cover" style={{ filter: 'brightness(.92)' }} />
-            <div data-scan className="absolute inset-0 bg-[repeating-linear-gradient(0deg,rgba(0,0,0,.18)_0_1px,transparent_1px_3px)] mix-blend-multiply" />
-            <div className="absolute inset-0 shadow-[inset_0_0_24px_rgba(0,0,0,.55)]" />
+          <div data-ground className="absolute inset-0">
+            <img src="/b/ba5becd5490fc5a8e689162930c8b762.webp" alt="" className="absolute inset-0 block select-none" style={{ width: W, height: H }} draggable={false} />
+            <div data-planet className="absolute" style={{ left: CX - R, top: TOP, width: 2 * R, height: 2 * R }}>
+              <div className="absolute inset-0 rounded-full" style={{ background: 'radial-gradient(circle at 50% 0%, #8A5D60 0%, #70505A 2.5%, #5E4352 6%, #48344A 11%, #2A1F33 22%)', boxShadow: '0 -1px 0 rgba(255,210,165,.6), 0 -24px 70px rgba(255,170,90,.22)' }} />
+              {ORDER.map(([name, theta], i) => <HomeOnPlanet key={name} name={name} theta={theta} i={i} />)}
+            </div>
+            <span className="pointer-events-none absolute left-1/2 -ml-[550px] h-[300px] w-[1100px] rounded-full mix-blend-screen" style={{ top: TOP - 60, background: 'radial-gradient(ellipse, rgba(255,190,110,.20), transparent 70%)' }} />
+            <i className="shooting-star absolute left-[1060px] top-[70px] h-[2px] w-[130px] rounded" />
           </div>
         </div>
 
-        <div className="pointer-events-none absolute inset-x-0 bottom-0 h-[62%] bg-gradient-to-t from-night via-night/85 to-transparent md:h-[24%] md:via-night/60" />
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 h-[58%] bg-gradient-to-t from-night via-night/80 to-transparent md:h-[120px] md:via-transparent" />
+
         {/* Once you're inside the picture, you're in the room. */}
         <div data-room className="pointer-events-none invisible absolute inset-x-0 bottom-[7svh] flex justify-center px-4 opacity-0">
           <div className="flex items-center gap-4 rounded-full border border-white/10 bg-ink/75 py-2 pl-2 pr-5 shadow-2xl backdrop-blur-xl">
             <div className="flex -space-x-2">
               {(['llama', 'cat', 'cloud', 'penguin', 'owl', 'ghost'] as const).map((k) => (
-                <Face key={k} kind={k} mood="happy" size={34} className="rounded-full ring-2 ring-ink" />
+                <Face key={k} kind={k} mood="happy" size={36} className="rounded-full ring-2 ring-ink" />
               ))}
             </div>
             <div className="leading-tight">
@@ -108,32 +148,34 @@ export function Hero({ href, label, meta }: { href: string; label: string; meta:
           </div>
         </div>
 
-        <div data-lede className="absolute inset-x-0 bottom-[9svh] mx-auto max-w-[1240px] px-6 md:bottom-auto md:top-[19svh] md:px-10">
-          <p className="eyebrow mb-5">Lamma Faraway</p>
-          <h1 data-title className="max-w-[9ch] text-[clamp(52px,8.4vw,128px)] font-semibold leading-[.9] tracking-[-0.045em] text-cream">so what we watching</h1>
-          <p className="mt-6 max-w-[34ch] text-[clamp(17px,1.5vw,20px)] leading-[1.45] text-mist">
-            Watch your own films with friends far away. Same second, same scene, everyone on their own screen.
+        <div data-lede className="absolute inset-x-0 bottom-0 mx-auto max-w-[1200px] px-[clamp(20px,4vw,48px)] max-lg:bg-gradient-to-t max-lg:from-[#0C0B10] max-lg:via-[#0C0B10]/80 max-lg:to-transparent max-lg:pb-[7svh] max-lg:pt-28 lg:bottom-auto lg:top-[12svh]">
+          {/* On wide screens the words live in the strip of sky left of the TV, and size themselves to it. */}
+          <div className="hero-words">
+          <h1 data-title className="font-semibold leading-[.92] tracking-[-0.045em] text-cream">so what<br />we watching</h1>
+          <p className="mt-5 max-w-[34ch] text-[clamp(16px,1.4vw,19px)] leading-[1.45] text-mist lg:[@media(max-height:680px)]:hidden">
+            Your own films, with friends far away. Same second, everyone on their own screen.
           </p>
-          <div className="mt-8 flex flex-wrap items-center gap-3">
+          <div className="mt-7 flex flex-wrap items-center gap-3">
             <a href={href} className="press btn-amber inline-flex h-[54px] items-center gap-2.5 rounded-full px-7 text-[16px] font-semibold">
               <DownloadGlyph /> {label}
             </a>
-            <a href="#how" className="press btn-ghost inline-flex h-[54px] items-center rounded-full px-6 text-[16px] font-medium">See an evening</a>
+            <a href="#how" className="hero-ghost press btn-ghost inline-flex h-[54px] items-center rounded-full px-6 text-[16px] font-medium">See an evening</a>
           </div>
-          <p className="tc mt-4">{meta}</p>
+          <p className="tc mt-4 [@media(max-height:820px)]:hidden">{meta}</p>
+          </div>
         </div>
 
-        <div data-hint className="absolute bottom-6 left-1/2 hidden -translate-x-1/2 md:block">
-          <span className="tc flex items-center gap-2 text-mist"><span className="h-6 w-[1.5px] animate-pulse rounded bg-amber" /> scroll into the TV</span>
-        </div>
+        <a data-hint href="#how" aria-label="Scroll to the story" className="press absolute bottom-6 left-1/2 hidden h-11 w-11 -translate-x-1/2 items-center justify-center rounded-full border border-white/15 bg-ink/50 text-cream backdrop-blur md:flex">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
+        </a>
       </div>
     </section>
   );
 }
 
-export function DownloadGlyph() {
+export function DownloadGlyph({ size = 20 }: { size?: number }) {
   return (
-    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       <path d="M12 4v11" /><path d="m7 10 5 5 5-5" /><path d="M5 20h14" />
     </svg>
   );

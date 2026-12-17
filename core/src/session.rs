@@ -2496,7 +2496,8 @@ impl Session {
     pub fn copy_invite(&mut self, from: u8) {
         if let Link::InRoom { invite } = &self.link {
             let people = self.members.len().max(1);
-            let link = net::invite_link(invite, &self.name, self.film_title().as_deref(), people);
+            let poster = self.movie.as_ref().and_then(|m| m.poster.clone());
+            let link = net::invite_link_with_poster(invite, &self.name, self.film_title().as_deref(), people, poster.as_deref());
             self.ctx.copy_text(link);
             self.copied = Some((Instant::now(), from));
             if from > 2 {

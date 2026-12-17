@@ -6,7 +6,9 @@ import { Face } from '../Face';
 import { gsap, MQ, ScrollTrigger, useGSAP } from './gsap';
 import { SectionHead } from './SectionHead';
 
-const FILM_IMG = '/b/929ea1cba3abdd17ce61091ece450807.webp';
+const FILM_IMG = '/art/still.webp';
+// The party lights: 37 bulbs hanging on a curve.
+const BULBS = Array.from({ length: 37 }, (_, i) => { const t = i / 36; return { x: 1440 * t, y: (1 - t) * (1 - t) * 24 + 2 * (1 - t) * t * 132 + t * t * 24 }; });
 const START = 41 * 60 + 12;
 
 function Screen({ className = '', portrait = false }: { className?: string; portrait?: boolean }) {
@@ -31,8 +33,8 @@ function Screen({ className = '', portrait = false }: { className?: string; port
 function Tag({ who, className = '' }: { who: Who; className?: string }) {
   const c = CAST[who];
   return (
-    <p data-tag className={`bubble absolute ${className}`}>
-      <Face kind={c.kind} size={24} /><b style={{ color: c.ink }}>{c.name}</b><span className="text-dim">{c.device} · {c.city}</span>
+    <p data-tag className={`bubble bubble-light absolute ${className}`}>
+      <Face kind={c.kind} size={36} /><b>{c.name}</b><span className="text-[#6A6375]">{c.device} · {c.city}</span>
     </p>
   );
 }
@@ -96,12 +98,15 @@ export function Devices() {
   }, { scope: root });
 
   return (
-    <section ref={root} className="relative py-[16vh]">
+    <section ref={root} className="relative pt-[16vh]">
       <SectionHead n="03" kicker="any screen" title="Everyone on their own screen, on the same second.">
         A MacBook in Kuala Lumpur, an old PC in Constantine, a phone in Montréal. Lamma keeps every picture on the same frame, and one pause pauses everyone.
       </SectionHead>
 
-      <div ref={fitRef} data-devices className="relative mx-auto mt-12 w-full max-w-[1240px] px-4 md:px-10" style={{ height: 620 * scale }}>
+      <div className="relative mt-14">
+        {/* The table the screens stand on: a cream floor that fades into dusk below. */}
+        <div aria-hidden="true" className="absolute inset-x-0 bottom-0 top-[38%] rounded-t-[clamp(28px,5vw,64px)] bg-cream" />
+      <div ref={fitRef} data-devices className="relative z-10 mx-auto w-full max-w-[1240px] px-4 md:px-10" style={{ height: 620 * scale }}>
         <div className="absolute left-1/2 top-0 h-[620px] w-[1100px] origin-top" style={{ transform: `translateX(-50%) scale(${scale})` }}>
           {/* Windows PC monitor, at the back */}
           <div data-device className="absolute left-[520px] top-[10px]">
@@ -129,13 +134,31 @@ export function Devices() {
         </div>
       </div>
 
-      <div className="mx-auto mt-14 flex max-w-[1240px] flex-wrap items-center justify-center gap-4 px-6">
-        <button type="button" onClick={toggle} className="press btn-ghost inline-flex h-12 items-center gap-2.5 rounded-full px-5 text-[15px] font-semibold" aria-pressed={!playing}>
-          {playing
-            ? <><svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1" /><rect x="14" y="5" width="4" height="14" rx="1" /></svg> Pause for everyone</>
-            : <><svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4.5v15l13-7.5z" /></svg> Play for everyone</>}
-        </button>
-        <span className="tc flex items-center gap-2"><span className={`h-2 w-2 rounded-full ${playing ? 'bg-mint shadow-[0_0_10px_#5FE0B0]' : 'bg-amber'}`} /><span data-drift>0.04 s apart</span></span>
+
+        <div className="col relative z-10 flex flex-col items-start gap-3 pb-16 pt-16 md:pt-20">
+          <p className="bubble"><Face kind="cloud" size={36} /><b style={{ color: CAST.rania.ink }}>Rania</b> wait, I’m on my phone</p>
+          <p className="bubble"><Face kind="cat" size={36} /><b style={{ color: CAST.yacine.ink }}>Yacine</b> old PC, still works</p>
+          <div className="mt-6 flex flex-wrap items-center gap-4">
+            <button type="button" onClick={toggle} className="press inline-flex h-12 items-center gap-2.5 rounded-full bg-ink px-5 text-[15px] font-semibold text-cream hover:bg-[#241F2C]" aria-pressed={!playing}>
+              {playing
+                ? <><svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1" /><rect x="14" y="5" width="4" height="14" rx="1" /></svg> Pause for everyone</>
+                : <><svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4.5v15l13-7.5z" /></svg> Play for everyone</>}
+            </button>
+            <span className="flex items-center gap-2 font-mono text-[12px] text-[#4A4553]"><span className={`h-2.5 w-2.5 rounded-full ${playing ? 'bg-[#1FA97A]' : 'bg-[#C77A12]'}`} /><span data-drift>0.04 s apart</span></span>
+          </div>
+        </div>
+      </div>
+
+      {/* Dusk, with a string of party lights. */}
+      <div aria-hidden="true" className="relative h-[clamp(220px,26vw,360px)] bg-[linear-gradient(180deg,#F2EBDD_0%,#E8C9B0_16%,#B98792_36%,#5A4060_62%,#1B1622_86%,#0E0D12_100%)]">
+        <svg viewBox="0 0 1440 170" preserveAspectRatio="none" className="absolute inset-x-0 top-[30%] h-[46%] w-full overflow-visible">
+          <path d="M0 24 Q 720 240 1440 24" fill="none" stroke="rgba(22,19,28,.55)" strokeWidth="1.5" vectorEffect="non-scaling-stroke" />
+        </svg>
+        <div className="absolute inset-x-0 top-[30%] h-[46%]">
+          {BULBS.map((b, i) => (
+            <span key={i} className="party-bulb absolute h-[7px] w-[7px] -translate-x-1/2 rounded-full" style={{ left: `${(b.x / 1440) * 100}%`, top: `${(b.y / 170) * 100}%`, animationDelay: `${(i * 0.37) % 3}s` }} />
+          ))}
+        </div>
       </div>
     </section>
   );

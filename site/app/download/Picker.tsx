@@ -1,109 +1,173 @@
 'use client';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { Face } from '@/components/Face';
 import { DownloadGlyph } from '@/components/landing/Hero';
 import { detectOs, type Os } from '@/components/landing/useDownload';
+import { OS_NAMES, OsLogo, type OsName } from '@/components/Os';
 import type { Kind, PublicRelease } from '@/lib/release';
 import { mb, REPO_URL } from '@/lib/site';
 
-type Tab = 'mac' | 'windows' | 'android';
-const NAMES: Record<Os, string> = { mac: 'macOS', windows: 'Windows', android: 'Android', ios: 'iPhone', linux: 'Linux', other: 'your computer' };
-const STEPS: Record<Tab, { title: string; steps: string[]; note: string }> = {
-  mac: { title: 'The first time you open it', steps: ['Open the .dmg and drag Lamma into Applications.', 'Open Lamma from Applications.', 'If macOS says it can’t check the app, open System Settings › Privacy & Security and press Open Anyway. You only do this once.'], note: 'macOS asks because Lamma is a small free project that isn’t signed with an Apple certificate yet, not because anything is wrong.' },
-  windows: { title: 'The first time you open it', steps: ['Run Lamma-Faraway-Setup.exe.', 'If Windows shows “Windows protected your PC”, press More info, then Run anyway.', 'Lamma opens. Allow it on private networks when Windows asks, so friends can reach your room.'], note: 'Windows warns about new apps it hasn’t seen many times. Check the SHA-256 below if you want to be sure.' },
-  android: { title: 'Android is on the way', steps: ['The phone version is being built and tested now.', 'Rooms will work between phones, Macs and Windows PCs.', 'Meanwhile, send this page to your computer and watch from there.'], note: '' },
+// The sky painting is 1412 × 789; the TV's screen sits here in it.
+const W = 1412, SCREEN = { x: 616, y: 148, w: 149, h: 120 };
+type Chip = 'arm' | 'intel';
+
+const STEPS: Record<'mac' | 'windows', string[]> = {
+  mac: ['Open the file and drag Lamma into Applications.', 'Open Lamma.', 'First time only: if macOS stops it, go to System Settings › Privacy & Security › Open Anyway.'],
+  windows: ['Run the installer.', 'First time only: if Windows shows “Windows protected your PC”, press More info, then Run anyway.', 'Open Lamma. Allow it on private networks when Windows asks, so friends can reach your room.'],
 };
 
 export function Picker({ release, soon, error }: { release: PublicRelease | null; soon?: string; error: boolean }) {
   const [found, setFound] = useState<Os>('other');
-  const [tab, setTab] = useState<Tab>('mac');
-  const [copied, setCopied] = useState(false);
+  const [chip, setChip] = useState<Chip>('arm');
+  const [tab, setTab] = useState<'mac' | 'windows'>('mac');
+  const [tuned, setTuned] = useState(false);   // the TV has landed on your system's channel
+  const [going, setGoing] = useState<string | null>(null);
+  const [scale, setScale] = useState(1);
+  const wrap = useRef<HTMLDivElement>(null);
+
   useEffect(() => {
     const os = detectOs();
     setFound(os);
-    setTab(os === 'windows' ? 'windows' : os === 'android' ? 'android' : 'mac');
+    if (os === 'windows') setTab('windows');
+    // Intel Macs say so where the browser lets them.
+    const uaData = (navigator as unknown as { userAgentData?: { getHighEntropyValues?: (k: string[]) => Promise<{ architecture?: string }> } }).userAgentData;
+    uaData?.getHighEntropyValues?.(['architecture']).then((v) => { if (os === 'mac' && v.architecture === 'x86') setChip('intel'); }).catch(() => {});
+    const t = setTimeout(() => setTuned(true), 900);
+    const fit = () => setScale(Math.max(0.62, Math.min(1.5, (wrap.current?.clientWidth || W) / W)));
+    fit();
+    window.addEventListener('resize', fit);
+    return () => { clearTimeout(t); window.removeEventListener('resize', fit); };
   }, []);
 
-  const kind: Kind | null = tab === 'mac' ? 'mac-arm' : tab === 'windows' ? 'windows' : null;
-  const file = kind ? release?.files[kind] : undefined;
-  const st = STEPS[tab];
-  const meta = tab === 'mac' ? `macOS ${release?.macMin ?? '15'} or later · Apple silicon (M1 and newer)` : tab === 'windows' ? 'Windows 10 or 11, 64-bit' : '';
-  const copy = async () => { try { await navigator.clipboard.writeText(location.origin + '/download'); setCopied(true); setTimeout(() => setCopied(false), 1800); } catch {} };
+  const mine: OsName | null = found === 'mac' || found === 'windows' || found === 'android' ? found : null;
+  const macKind: Kind = chip === 'arm' ? 'mac-arm' : 'mac-intel';
+  const file = (k: Kind) => release?.files[k];
+  const hrefFor = (k: Kind) => (file(k) ? `/get/${k}` : !release ? `${REPO_URL}/releases/latest` : undefined);
 
-  return (
-    <main className="mx-auto max-w-[1200px] px-6 pt-6 md:px-10 md:pt-12">
-      {(soon || error) && (
-        <p className="mb-8 rounded-2xl border border-amber/30 bg-amber/10 px-5 py-4 text-[15px] text-cream">
-          {error ? 'The download list is out of reach for a moment. Try again shortly, or use the releases page on GitHub.' : 'That download isn’t built yet. Here’s everything that is.'}
-        </p>
-      )}
-      <div className="grid gap-12 md:grid-cols-[1.15fr_1fr] md:gap-16">
-        <section>
-          <p className="inline-flex items-center gap-2 rounded-full bg-mint/10 px-3 py-1 text-[13px] text-mint"><span className="h-1.5 w-1.5 rounded-full bg-mint" />{found === 'other' ? 'Pick your system' : `Looks like you’re on ${NAMES[found]}`}</p>
-          <h1 className="mt-6 text-[clamp(40px,6vw,76px)] font-semibold leading-[.98] tracking-[-0.045em]">{tab === 'android' ? 'Lamma for Android' : `Lamma for ${NAMES[tab]}`}</h1>
-          <p className="mt-5 max-w-[44ch] text-[18px] leading-relaxed text-mist">Free, no account. Download it, open it, and invite whoever you want to watch with.</p>
+  // The button fills like a download bar, a friend says hi, then the file starts.
+  const start = (e: React.MouseEvent<HTMLAnchorElement>, key: string, href: string) => {
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    e.preventDefault();
+    if (going) return;
+    setGoing(key);
+    setTimeout(() => { window.location.href = href; }, 650);
+    setTimeout(() => setGoing(null), 4200);
+  };
 
-          <div role="tablist" aria-label="System" className="mt-8 inline-flex rounded-full bg-ink p-1 ring-1 ring-white/8">
-            {(['mac', 'windows', 'android'] as Tab[]).map((t) => (
-              <button key={t} role="tab" aria-selected={tab === t} onClick={() => setTab(t)} className={`press rounded-full px-4 py-2 text-[14px] font-medium ${tab === t ? 'bg-cream text-ink' : 'text-mist hover:text-cream'}`}>{t === 'mac' ? 'macOS' : t === 'windows' ? 'Windows' : 'Android'}</button>
+  const tile = (os: OsName, i: number) => {
+    const own = mine === os;
+    const kind: Kind | null = os === 'mac' ? macKind : os === 'windows' ? 'windows' : null;
+    const f = kind ? file(kind) : undefined;
+    const href = kind ? hrefFor(kind) : undefined;
+    const sub = os === 'mac' ? `${chip === 'arm' ? 'Apple chip' : 'Intel'}${f ? ` · ${mb(f.size)}` : ''}` : os === 'windows' ? `64-bit${f ? ` · ${mb(f.size)}` : ''}` : 'phones and tablets';
+    return (
+      <div key={os} className={`rise-in relative flex flex-col items-center rounded-[28px] bg-ink/85 px-6 pb-7 pt-9 text-center backdrop-blur-md ${own ? 'shadow-[0_0_0_2px_#FFB547,0_30px_80px_-30px_rgba(255,181,71,.55)]' : 'ring-1 ring-white/10'}`} style={{ ['--i' as string]: 4 + i * 2 }}>
+        {own && <span className="absolute -top-3 rounded-full bg-amber px-3 py-1 text-[12px] font-semibold text-ink">this {os === 'android' ? 'phone' : 'computer'}</span>}
+        <OsLogo os={os} size={68} className={own ? 'text-cream' : 'text-mist'} />
+        <h2 className="mt-5 text-[26px] font-semibold tracking-tight">{OS_NAMES[os]}</h2>
+        <p className="tc mt-1.5 min-h-[18px]">{sub}</p>
+        {href ? (
+          <a href={href} onClick={(e) => start(e, os, href)} className={`press relative mt-6 inline-flex h-[52px] w-full max-w-[220px] items-center justify-center gap-2.5 overflow-hidden rounded-full text-[16px] font-semibold ${own ? 'btn-amber' : 'btn-ghost'}`}>
+            <span aria-hidden="true" className={`absolute inset-y-0 left-0 bg-white/35 transition-[width] duration-[650ms] ease-out ${going === os ? 'w-full' : 'w-0'}`} />
+            <span className="relative flex items-center gap-2.5"><DownloadGlyph size={22} />{going === os ? 'Starting…' : 'Download'}</span>
+          </a>
+        ) : (
+          <span className="mt-6 inline-flex h-[52px] w-full max-w-[220px] items-center justify-center rounded-full bg-white/6 text-[16px] font-semibold text-dim">{os === 'android' ? 'Coming soon' : 'Not built yet'}</span>
+        )}
+        {os === 'mac' && (
+          <div role="radiogroup" aria-label="Which Mac" className="mt-4 inline-flex rounded-full bg-white/6 p-1">
+            {(['arm', 'intel'] as Chip[]).map((c) => (
+              <button key={c} type="button" role="radio" aria-checked={chip === c} onClick={() => setChip(c)} className={`press min-h-[36px] rounded-full px-3.5 text-[13px] font-medium ${chip === c ? 'bg-cream text-ink' : 'text-mist hover:text-cream'}`}>{c === 'arm' ? 'Apple chip' : 'Intel'}</button>
             ))}
-          </div>
-
-          <div className="mt-8">
-            {kind ? (
-              <>
-                <a href={file ? `/get/${kind}` : release ? '#all' : `${REPO_URL}/releases/latest`} aria-disabled={!!release && !file} className={`press inline-flex h-[60px] items-center gap-3 rounded-full px-8 text-[17px] font-semibold ${file || !release ? 'btn-amber' : 'cursor-default bg-ink-2 text-dim'}`}>
-                  <DownloadGlyph />{file || !release ? `Download for ${NAMES[tab]}` : 'Not built yet'}
-                </a>
-                <p className="tc mt-4">{[release?.version, file && mb(file.size), meta].filter(Boolean).join(' · ')}</p>
-              </>
-            ) : (
-              <button onClick={copy} className="press btn-ghost inline-flex h-[56px] items-center rounded-full px-7 text-[16px] font-semibold">{copied ? 'Link copied' : 'Copy this page’s link'}</button>
-            )}
-          </div>
-        </section>
-
-        <section className="self-start rounded-[26px] bg-ink p-7 ring-1 ring-white/8">
-          <h2 className="text-[18px] font-semibold">{st.title}</h2>
-          <ol className="mt-5 space-y-4">
-            {st.steps.map((s, i) => (
-              <li key={i} className="flex gap-4 text-[15px] leading-relaxed text-mist"><span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-white/6 font-mono text-[13px] text-cream">{i + 1}</span>{s}</li>
-            ))}
-          </ol>
-          {st.note && <p className="mt-6 border-t border-white/8 pt-5 text-[13px] leading-relaxed text-dim">{st.note}</p>}
-        </section>
-      </div>
-
-      <section id="all" className="mt-24">
-        <h2 className="text-[26px] font-semibold tracking-tight">Every version</h2>
-        <div className="mt-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {([
-            { k: 'mac-arm', name: 'macOS · Apple silicon', sub: `M1 and newer · macOS ${release?.macMin ?? '15'}+`, action: 'Download .dmg' },
-            { k: 'mac-intel', name: 'macOS · Intel', sub: 'Intel Macs', action: 'Download .dmg' },
-            { k: 'windows', name: 'Windows · installer', sub: 'Windows 10 and 11 · 64-bit', action: 'Download .exe' },
-            { k: 'windows-zip', name: 'Windows · no install', sub: 'Unzip and run', action: 'Download .zip' },
-            { k: 'android', name: 'Android', sub: 'Phones and tablets', action: 'On the way' },
-            { k: null, name: 'Linux', sub: 'Build from source with Rust and mpv', action: 'Source code' },
-          ] as { k: Kind | null; name: string; sub: string; action: string }[]).map((v) => {
-            const f = v.k ? release?.files[v.k] : undefined;
-            const href = v.k ? (f ? `/get/${v.k}` : !release && v.k !== 'android' ? `${REPO_URL}/releases/latest` : undefined) : REPO_URL;
-            const Tag = href ? 'a' : 'div';
-            return (
-              <Tag key={v.name} {...(href ? { href } : {})} className={`press flex min-h-[132px] flex-col gap-1.5 rounded-[22px] bg-ink p-5 ring-1 ring-white/8 ${href ? 'hover:ring-white/20' : 'opacity-70'}`}>
-                <span className="text-[16px] font-semibold">{v.name}</span>
-                <span className="text-[14px] text-dim">{v.sub}{f ? ` · ${mb(f.size)}` : ''}</span>
-                <span className={`mt-auto text-[14px] font-semibold ${href ? 'text-amber' : 'text-dim'}`}>{release && v.k && !f && v.k !== 'android' ? 'Not built yet' : v.action}</span>
-              </Tag>
-            );
-          })}
-        </div>
-        {file?.sha256 && (
-          <div className="mt-8 rounded-[22px] bg-ink p-5 ring-1 ring-white/8">
-            <p className="text-[15px] font-semibold">Check your download</p>
-            <p className="mt-2 break-all font-mono text-[12px] text-dim">SHA-256 {file.sha256}</p>
           </div>
         )}
-        <p className="mt-8 flex flex-wrap gap-6 text-[15px]"><a href={`${REPO_URL}/releases`}>All releases</a><a href={REPO_URL}>Build from source</a></p>
-      </section>
+        {going === os && (
+          <p className="bubble bubble-cream absolute -bottom-6 left-1/2 z-10 -translate-x-1/2 animate-[rise_300ms_cubic-bezier(.23,1,.32,1)]"><Face kind="llama" mood="hype" size={36} />see you inside</p>
+        )}
+      </div>
+    );
+  };
+
+  const rows: { os: OsName; name: string; kind: Kind }[] = [
+    { os: 'mac', name: 'macOS · Apple chip', kind: 'mac-arm' },
+    { os: 'mac', name: 'macOS · Intel', kind: 'mac-intel' },
+    { os: 'windows', name: 'Windows 10 and 11', kind: 'windows' },
+    { os: 'windows', name: 'Windows · no install (zip)', kind: 'windows-zip' },
+  ];
+
+  return (
+    <main className="-mt-20">
+      {/* The sky, with the TV tuned to your system. */}
+      <div ref={wrap} className="relative overflow-hidden" style={{ height: 470 * Math.max(scale, 0.8) }}>
+        <div className="absolute left-1/2 top-0 origin-top" style={{ width: W, height: 789, transform: `translateX(-50%) scale(${scale})` }}>
+          <img src="/b/7f90450dfd16a3995bf64597e056cdc0.webp" alt="" className="absolute inset-0 h-full w-full select-none" draggable={false} />
+          <div className="absolute flex items-center justify-center overflow-hidden rounded-[14px] bg-[#141a3a]" style={{ left: SCREEN.x - 2, top: SCREEN.y - 2, width: SCREEN.w + 4, height: SCREEN.h + 4 }}>
+            <span className="tv-static absolute -inset-5" style={{ opacity: tuned ? 0 : 0.95 }} />
+            <span className={`relative text-cream transition-[opacity,transform] duration-300 ease-out ${tuned ? 'scale-100 opacity-100' : 'scale-75 opacity-0'}`}>
+              {mine ? <OsLogo os={mine} size={64} /> : <DownloadGlyph size={56} />}
+            </span>
+          </div>
+        </div>
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 h-[55%] bg-gradient-to-t from-night via-night/70 to-transparent" />
+        <div className="absolute inset-x-0 bottom-6 text-center">
+          <h1 className="rise-in text-[clamp(48px,7vw,88px)] font-semibold leading-[.95] tracking-[-0.045em]" style={{ ['--i' as string]: 1 }}>Get Lamma</h1>
+          <p className="rise-in mt-3 text-[18px] text-mist" style={{ ['--i' as string]: 2 }}>Free. No account.</p>
+        </div>
+      </div>
+
+      <div className="col">
+        {(soon || error) && (
+          <p className="mb-6 mt-4 rounded-2xl border border-amber/30 bg-amber/10 px-5 py-4 text-[15px]">
+            {error ? 'The download list is out of reach for a moment. Try again shortly, or use the releases page on GitHub.' : 'That download isn’t built yet. Here’s everything that is.'}
+          </p>
+        )}
+        <div className="mx-auto mt-6 grid max-w-[980px] gap-5 sm:grid-cols-3">{(['mac', 'windows', 'android'] as OsName[]).map(tile)}</div>
+        <p className="tc mt-6 text-center">{[release?.version, `macOS ${release?.macMin ?? '15'} or later`, 'Windows 10 and 11'].filter(Boolean).join(' · ')}</p>
+
+        <section className="mx-auto mt-24 max-w-[980px]">
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <h2 className="text-[28px] font-semibold tracking-tight">Opening it the first time</h2>
+            <div role="tablist" aria-label="System" className="inline-flex rounded-full bg-ink p-1 ring-1 ring-white/8">
+              {(['mac', 'windows'] as const).map((t) => (
+                <button key={t} role="tab" aria-selected={tab === t} onClick={() => setTab(t)} className={`press inline-flex min-h-[40px] items-center gap-2 rounded-full px-4 text-[14px] font-medium ${tab === t ? 'bg-cream text-ink' : 'text-mist hover:text-cream'}`}><OsLogo os={t} size={20} />{OS_NAMES[t]}</button>
+              ))}
+            </div>
+          </div>
+          <ol key={tab} className="mt-6 grid gap-4 md:grid-cols-3">
+            {STEPS[tab].map((s, i) => (
+              <li key={i} className="rise-in rounded-[22px] bg-ink p-6 ring-1 ring-white/8" style={{ ['--i' as string]: i }}>
+                <span className="text-[40px] font-semibold leading-none text-amber">{i + 1}</span>
+                <p className="mt-4 text-[15.5px] leading-relaxed text-mist">{s}</p>
+              </li>
+            ))}
+          </ol>
+          <p className="mt-5 max-w-[80ch] text-[13.5px] leading-relaxed text-dim">The extra step is there because Lamma is a small free project that isn’t signed by Apple or Microsoft yet. Nothing is wrong with your computer.</p>
+        </section>
+
+        <section id="all" className="mx-auto mt-20 max-w-[980px]">
+          <h2 className="text-[28px] font-semibold tracking-tight">Every file</h2>
+          <ul className="mt-5 divide-y divide-white/8 border-y border-white/8">
+            {rows.map((r) => {
+              const f = file(r.kind), href = hrefFor(r.kind);
+              return (
+                <li key={r.kind} className="flex flex-wrap items-center gap-x-5 gap-y-1 py-4">
+                  <OsLogo os={r.os} size={24} className="text-mist" />
+                  <span className="min-w-[210px] text-[16px] font-semibold">{r.name}{f ? <span className="ml-2 font-normal text-dim">{mb(f.size)}</span> : null}</span>
+                  <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-dim" title={f?.sha256 || undefined}>{f?.sha256 ? `SHA-256 ${f.sha256}` : f ? '' : release ? 'not built yet' : ''}</span>
+                  {href ? <a href={href} className="inline-flex min-h-[44px] items-center text-[15px] font-semibold">Download</a> : <span className="inline-flex min-h-[44px] items-center text-[15px] text-dim">Soon</span>}
+                </li>
+              );
+            })}
+            <li className="flex flex-wrap items-center gap-x-5 gap-y-1 py-4">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className="text-mist"><path d="m8 8-4 4 4 4M16 8l4 4-4 4M13.5 5l-3 14" /></svg>
+              <span className="min-w-[210px] text-[16px] font-semibold">Linux and everything else</span>
+              <span className="min-w-0 flex-1 text-[14px] text-dim">Build it from the source code with Rust and mpv.</span>
+              <a href={REPO_URL} className="inline-flex min-h-[44px] items-center text-[15px] font-semibold">Source code</a>
+            </li>
+          </ul>
+          <p className="tc mt-5">{release?.version ? `Version ${release.version} · ` : ''}<a href={`${REPO_URL}/releases`}>all releases</a></p>
+        </section>
+      </div>
     </main>
   );
 }

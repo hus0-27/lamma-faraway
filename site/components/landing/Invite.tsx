@@ -14,7 +14,7 @@ export function Invite() {
       const tl = gsap.timeline({ scrollTrigger: { trigger: '[data-ticket-wrap]', start: 'top 75%', once: true } });
       tl.from('[data-ticket-wrap]', { y: 80, rotation: 4, autoAlpha: 0, duration: 1.2, ease: 'expo.out' })
         .from('[data-perf]', { drawSVG: '0%', duration: 0.9, ease: 'power2.inOut' }, 0.45)
-        .to('[data-stub]', { x: -14, rotation: -2.5, transformOrigin: '100% 100%', duration: 0.5, ease: 'back.out(2)' }, 1.15)
+        .fromTo('[data-stub]', { rotation: 0, y: 14, scale: 0.94 }, { rotation: -4, y: 0, scale: 1, duration: 0.6, ease: 'back.out(2)' }, 0.5)
         .fromTo('[data-youin]', { autoAlpha: 0, scale: 0.8, y: 10 }, { autoAlpha: 1, scale: 1, y: 0, duration: 0.5, ease: 'back.out(2)' }, 1.35)
         .from('[data-link]', { y: 12, autoAlpha: 0, duration: 0.6 }, 1.4);
     });
@@ -24,19 +24,19 @@ export function Invite() {
   const host = SITE.replace(/^https?:\/\//, '');
   return (
     <section ref={root} className="relative overflow-hidden py-[16vh]">
-      <SectionHead n="06" kicker="the invite" title="Copy one link. Your friends are in." center>
+      <SectionHead n="06" kicker="the invite" title="Copy one link. Your friends are in.">
         Lamma turns the room into a link with the film on it. It looks like a ticket in any chat, and opening it shows how to join.
       </SectionHead>
-      <div className="mx-auto mt-14 max-w-[920px] px-5">
+      <div className="col mt-14"><div className="max-w-[920px]">
         <div data-ticket-wrap className="relative -rotate-[1.5deg] drop-shadow-[0_40px_60px_rgba(0,0,0,.55)]">
           <div className="aspect-[1000/600] w-full sm:aspect-[1000/430] [&>[data-ticket]]:h-full"><InviteTicket /></div>
-          <span data-youin className="bubble invisible absolute -right-2 -top-5 rotate-3 border-0 bg-mint font-semibold text-ink opacity-0 md:-right-6"><Face kind="cloud" mood="hype" size={24} />you in?</span>
+          <span data-youin className="bubble bubble-mint invisible absolute -right-2 -top-6 rotate-3 opacity-0 md:-right-6"><Face kind="cloud" mood="hype" size={36} />you in?</span>
         </div>
-        <p data-link className="mx-auto mt-12 flex w-fit max-w-full items-center gap-3 overflow-hidden rounded-full border border-white/10 bg-ink px-4 py-2.5 font-mono text-[13px] text-mist">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true" className="shrink-0 text-amber"><path d="M10 14a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1" /><path d="M14 10a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1" /></svg>
+        <p data-link className="mt-12 flex w-fit max-w-full items-center gap-3 overflow-hidden rounded-full border border-white/10 bg-ink px-4 py-2.5 font-mono text-[13px] text-mist">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true" className="shrink-0 text-amber"><path d="M10 14a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1" /><path d="M14 10a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1" /></svg>
           <span className="truncate">{host}/join/7kq2lma9…?h=Hussam&amp;f=The%20Long%20Ridge</span>
         </p>
-      </div>
+      </div></div>
     </section>
   );
 }

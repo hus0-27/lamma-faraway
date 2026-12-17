@@ -82,7 +82,7 @@ export function Pick() {
 
   return (
     <section ref={root} id="how" className="relative overflow-hidden py-[16vh]">
-      <SectionHead n="01" kicker="the shelf" title="Everyone’s films, one shared shelf." center>
+      <SectionHead n="01" kicker="the shelf" title="Everyone’s films, one shared shelf.">
         The films on each friend’s computer show up in the room. Everyone votes, and the room picks together.
       </SectionHead>
 
@@ -108,8 +108,8 @@ export function Pick() {
         </div>
 
         <div className="pointer-events-none absolute inset-x-0 bottom-0 flex flex-col items-center gap-2 md:inset-x-auto md:bottom-auto md:left-6 md:top-[150px] md:items-start lg:left-10">
-          <p data-say="1" className="bubble invisible opacity-0"><Face kind="cat" size={24} /><b style={{ color: CAST.yacine.ink }}>Yacine</b> so what we watching?</p>
-          <p data-say="2" className="bubble invisible opacity-0"><Face kind="cloud" mood="adore" size={24} /><b style={{ color: CAST.rania.ink }}>Rania</b> the llama one. obviously</p>
+          <p data-say="1" className="bubble invisible opacity-0"><Face kind="cat" size={36} /><b style={{ color: CAST.yacine.ink }}>Yacine</b> so what we watching?</p>
+          <p data-say="2" className="bubble invisible opacity-0"><Face kind="cloud" mood="adore" size={36} /><b style={{ color: CAST.rania.ink }}>Rania</b> the llama one. obviously</p>
         </div>
       </div>
     </section>

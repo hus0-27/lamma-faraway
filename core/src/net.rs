@@ -171,6 +171,12 @@ fn code_part(text: &str) -> &str {
 /// Only the host's name, the film's title and how many are in go with it, so the card can
 /// show them; nothing is stored on the website.
 pub fn invite_link(code: &str, host: &str, film: Option<&str>, people: usize) -> String {
+    invite_link_with_poster(code, host, film, people, None)
+}
+
+/// The same link, also carrying the film's TMDB poster path (like "/abc123.jpg") so the invite
+/// page and its preview can show the film's own poster.
+pub fn invite_link_with_poster(code: &str, host: &str, film: Option<&str>, people: usize, poster: Option<&str>) -> String {
     let enc = |s: &str| {
         let mut out = String::new();
         for b in s.bytes() {
@@ -193,6 +199,13 @@ pub fn invite_link(code: &str, host: &str, film: Option<&str>, people: usize) ->
     }
     if people > 0 {
         parts.push(format!("n={people}"));
+    }
+    // Only a plain TMDB path goes along: a slash, letters and digits, and .jpg or .png.
+    if let Some(path) = poster.filter(|p| {
+        let name = p.strip_prefix('/').and_then(|r| r.strip_suffix(".jpg").or_else(|| r.strip_suffix(".png")));
+        name.is_some_and(|n| (6..=40).contains(&n.len()) && n.chars().all(|c| c.is_ascii_alphanumeric()))
+    }) {
+        parts.push(format!("p={}", enc(path)));
     }
     if !parts.is_empty() {
         link.push('?');
@@ -651,6 +664,9 @@ mod tests {
         // A whole invite link works as well as the bare code.
         let link = invite_link(&code, "Hussam Kechid", Some("Past Lives & more"), 2);
         assert!(link.contains("h=Hussam%20Kechid") && link.contains("f=Past%20Lives%20%26%20more") && link.ends_with("n=2"));
+        let with_poster = invite_link_with_poster(&code, "Hussam", None, 0, Some("/kqjL17yufvn9OVLy.jpg"));
+        assert!(with_poster.ends_with("p=%2FkqjL17yufvn9OVLy.jpg"));
+        assert!(!invite_link_with_poster(&code, "Hussam", None, 0, Some("https://example.com/x.jpg")).contains("p="));
         let again = Ticket::decode(&format!("watch with us: {link} see you")).unwrap();
         assert_eq!(again.topic, back.topic);
     }

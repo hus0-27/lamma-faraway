@@ -19,6 +19,7 @@ const CHAT: { who: Who; text: string; at: number; mood?: Mood }[] = [
   { who: 'hussam', text: 'same time next week?', at: 9.45, mood: 'love' },
 ];
 const MEMBERS: Who[] = ['hussam', 'yacine', 'rania', 'amine', 'lina', 'sami'];
+const REACTS: Partial<Record<Who, ['laugh' | 'sob', Mood]>> = { yacine: ['laugh', 'laugh'], hussam: ['laugh', 'lol'], amine: ['laugh', 'laugh'], lina: ['sob', 'sob'], rania: ['sob', 'sob'] };
 // Where the film is at each point of the scroll line: the intro gets skipped, the snack break holds still.
 const CLOCK: [number, number][] = [[0, 0], [0.95, 0], [1.6, 38], [1.62, 130], [5.2, 3012], [6.0, 3012], [9.4, FILM.length], [10, FILM.length]];
 const filmAt = (t: number) => {
@@ -28,7 +29,7 @@ const filmAt = (t: number) => {
   }
   return FILM.length;
 };
-const ROW = 44;
+const ROW = 50;
 
 export function Evening() {
   const root = useRef<HTMLElement>(null);
@@ -67,7 +68,7 @@ export function Evening() {
         .fromTo('[data-flash]', { autoAlpha: 0.35 }, { autoAlpha: 0, duration: 0.15 }, 1.6);
 
       // Laughs float up.
-      const float = (sel: string, at: number) => tl.fromTo(sel, { y: 0, autoAlpha: 0, scale: 0.85 }, { keyframes: { autoAlpha: [0, 1, 1, 0] }, y: -170, scale: 1, duration: 0.85, stagger: 0.12, ease: 'power1.out' }, at);
+      const float = (sel: string, at: number) => tl.fromTo(sel, { y: 0, autoAlpha: 0, scale: 0.7 }, { keyframes: { autoAlpha: [0, 1, 1, 0] }, y: -150, scale: 1, duration: 0.85, stagger: 0.12, ease: 'power1.out' }, at);
       float('[data-react="laugh"]', 2.45);
 
       // Rania's wifi drops, then she's caught up without anyone waiting.
@@ -85,7 +86,7 @@ export function Evening() {
         .to('[data-dim]', { autoAlpha: 0, duration: 0.1 }, 5.95);
 
       // Sami turns up late and lands on the same second as everyone.
-      tl.fromTo('[data-member="sami"]', { autoAlpha: 0, scale: 0.6, width: 0, marginLeft: -8 }, { autoAlpha: 1, scale: 1, width: 34, marginLeft: 0, duration: 0.14, ease: 'back.out(1.8)' }, 6.55)
+      tl.fromTo('[data-member="sami"]', { autoAlpha: 0, scale: 0.6, width: 0, marginLeft: -8 }, { autoAlpha: 1, scale: 1, width: 36, marginLeft: 0, duration: 0.14, ease: 'back.out(1.8)' }, 6.55)
         .fromTo('[data-chip="late"]', { autoAlpha: 0, y: -8 }, { autoAlpha: 1, y: 0, duration: 0.12, ease: 'expo.out' }, 6.6)
         .to('[data-chip="late"]', { autoAlpha: 0, duration: 0.08 }, 7.3);
 
@@ -111,17 +112,18 @@ export function Evening() {
   }, { scope: root });
 
   return (
-    <section ref={root} className="relative">
-      <div data-pin className="flex min-h-[100svh] flex-col items-center justify-center gap-6 px-4 py-20 md:h-[100svh] md:py-0">
-        <header className="text-center">
+    <section ref={root} id="evening" className="relative bg-night">
+      <div data-pin className="flex min-h-[100svh] flex-col items-center justify-center gap-6 bg-night px-[clamp(16px,4vw,48px)] py-20 md:h-[100svh] md:py-0 min-[900px]:max-[1380px]:pl-[124px]">
+        <div className="w-full" style={{ maxWidth: 'min(1120px, calc((100svh - 250px) * 16 / 9))' }}>
+        <header>
           <p className="eyebrow"><span className="text-dim">04</span>&ensp;the evening</p>
           <h2 className="mt-3 text-[clamp(30px,3.6vw,52px)] font-semibold leading-[1.04] tracking-[-0.035em]">A whole evening, together.</h2>
-          <p className="mx-auto mt-3 max-w-[54ch] text-[clamp(15px,1.2vw,18px)] leading-[1.5] text-mist">Skip the intro as a room. Lose wifi and catch up. Pause for snacks. Turn up late and land on the same second.</p>
+          <p className="mt-3 max-w-[54ch] text-[clamp(15px,1.2vw,18px)] leading-[1.5] text-mist">Skip the intro as a room. Lose wifi and catch up. Pause for snacks. Turn up late and land on the same second.</p>
         </header>
 
-        <div className="relative w-full" style={{ maxWidth: 'min(1120px, calc((100svh - 250px) * 16 / 9))' }}>
+        <div className="relative mt-6 w-full">
           <div className="relative aspect-video w-full overflow-hidden rounded-[22px] bg-black shadow-[0_50px_120px_-40px_rgba(0,0,0,.9)] ring-1 ring-white/10">
-            <img src="/b/929ea1cba3abdd17ce61091ece450807.webp" alt="A llama on a hillside at sunset: the film the friends are watching" className="kb absolute inset-0 h-full w-full object-cover" loading="lazy" />
+            <img src="/art/still.webp" alt="A llama on a hillside at sunset: the film the friends are watching" className="kb absolute inset-0 h-full w-full object-cover" loading="lazy" />
             <div data-flash className="pointer-events-none invisible absolute inset-0 bg-white opacity-0" />
             <div data-dim className="pointer-events-none invisible absolute inset-0 bg-black opacity-0" />
 
@@ -131,7 +133,7 @@ export function Evening() {
 
             <div data-pause className="pointer-events-none invisible absolute inset-0 flex flex-col items-center justify-center gap-3 opacity-0">
               <span className="flex h-16 w-16 items-center justify-center rounded-full bg-cream/95 text-ink"><svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1" /><rect x="14" y="5" width="4" height="14" rx="1" /></svg></span>
-              <span className="bubble"><Face kind="penguin" size={24} />Paused by <b style={{ color: CAST.amine.ink }}>Amine</b></span>
+              <span className="bubble"><Face kind="penguin" size={36} />Paused by <b style={{ color: CAST.amine.ink }}>Amine</b></span>
             </div>
 
             <div data-credits className="pointer-events-none invisible absolute inset-0 flex flex-col items-center justify-center opacity-0">
@@ -146,17 +148,10 @@ export function Evening() {
               </ul>
             </div>
 
-            <div className="pointer-events-none absolute bottom-[86px] left-[12%] flex gap-6" aria-hidden="true">
-              {(['cat', 'llama', 'penguin'] as const).map((k, i) => <span key={k} data-react="laugh" className="invisible opacity-0"><Face kind={k} mood={i === 1 ? 'lol' : 'laugh'} size={46} /></span>)}
-            </div>
-            <div className="pointer-events-none absolute bottom-[86px] right-[18%] flex gap-6" aria-hidden="true">
-              {(['owl', 'cloud'] as const).map((k) => <span key={k} data-react="sob" className="invisible opacity-0"><Face kind={k} mood="sob" size={46} /></span>)}
-            </div>
-
             <div className="pointer-events-none absolute right-4 top-4 flex flex-col items-end gap-2">
-              <span data-chip="lost" className="bubble invisible opacity-0"><Face kind="cloud" mood="sad" size={22} />Rania lost connection</span>
+              <span data-chip="lost" className="bubble invisible opacity-0"><Face kind="cloud" mood="sad" size={36} />Rania lost connection</span>
               <span data-chip="back" className="bubble invisible opacity-0"><span className="h-2 w-2 rounded-full bg-mint" />Rania caught up</span>
-              <span data-chip="late" className="bubble invisible opacity-0"><Face kind="ghost" size={22} />Sami joined at the same second</span>
+              <span data-chip="late" className="bubble invisible opacity-0"><Face kind="ghost" size={36} />Sami joined at the same second</span>
             </div>
 
             <button data-skip type="button" tabIndex={-1} aria-hidden="true" className="pointer-events-none invisible absolute bottom-[74px] right-5 rounded-full bg-ink/80 px-4 py-2 text-[14px] font-semibold text-cream opacity-0 ring-1 ring-white/15 backdrop-blur">Skip intro ⟶</button>
@@ -164,7 +159,13 @@ export function Evening() {
             {/* The room's controls along the bottom. */}
             <div className="absolute inset-x-3 bottom-3 flex items-center gap-3 rounded-2xl bg-ink/80 px-3 py-2.5 ring-1 ring-white/10 backdrop-blur-xl">
               <div className="flex items-center gap-1.5">
-                {MEMBERS.map((w) => <span key={w} data-member={w} className="inline-flex"><Face kind={CAST[w].kind} mood="happy" size={30} label={CAST[w].name} /></span>)}
+                {MEMBERS.map((w) => (
+                  <span key={w} data-member={w} className="relative inline-flex">
+                    <Face kind={CAST[w].kind} mood="happy" size={36} label={CAST[w].name} />
+                    {/* Reactions rise from the friend who made them. */}
+                    {REACTS[w] && <span data-react={REACTS[w]![0]} aria-hidden="true" className="invisible absolute bottom-full left-1/2 -ml-[22px] opacity-0"><Face kind={CAST[w].kind} mood={REACTS[w]![1]} size={44} /></span>}
+                  </span>
+                ))}
               </div>
               <span data-tc className="tc ml-auto hidden sm:block">0:00:00 / 1:52:00</span>
               <span className="h-1 w-[28%] overflow-hidden rounded-full bg-white/15"><span data-seek className="block h-full origin-left scale-x-0 rounded-full bg-amber" /></span>
@@ -172,13 +173,14 @@ export function Evening() {
           </div>
 
           {/* The chat: over the picture on big screens, under it on phones. */}
-          <div className="pointer-events-none relative mt-4 h-[176px] md:absolute md:bottom-[78px] md:left-5 md:mt-0">
+          <div className="pointer-events-none relative mt-4 h-[200px] md:absolute md:bottom-[84px] md:left-5 md:mt-0">
             {CHAT.map((m, i) => (
               <p key={i} data-msg className="bubble invisible absolute bottom-0 left-0 opacity-0">
-                <Face kind={CAST[m.who].kind} mood={m.mood || 'happy'} size={24} /><b style={{ color: CAST[m.who].ink }}>{CAST[m.who].name}</b> {m.text}
+                <Face kind={CAST[m.who].kind} mood={m.mood || 'happy'} size={36} /><b style={{ color: CAST[m.who].ink }}>{CAST[m.who].name}</b> {m.text}
               </p>
             ))}
           </div>
+        </div>
         </div>
       </div>
     </section>
