@@ -1,24 +1,37 @@
 # Lamma to-do
 
-## Next up (17 December)
+## Done on 17 December (desktop and website)
 
-### Invitations as a cinematic screen (desktop and phones)
-When a friend invites you to their room, Lamma shows a full screen, not a small notice.
-It looks like the website's opening scene: the room owner's face in the middle (their
-character, lit from their window), with a cinematic light falling on them from above so
-it is impossible to miss. The film's title and who's already in sit under them, with
-Join and Not now. Works the same on desktop and Android (on the phone also as a
-full-screen notification when Lamma is in the background).
+### Invitations as a cinematic screen: desktop done, Android to do
+On desktop, an invitation now takes the whole window: the room goes dark, a lamp at the top
+catches twice and holds, a cone of light with drifting dust opens, and the friend who asked
+steps into it. Under them: "<name> is asking you over", the film's title, who else is there,
+and Not now / Join the room (Esc / Enter). The app's icon also asks for attention if Lamma
+is behind other windows. While a film is on screen it stays a small notice, so the picture
+is never covered. Left unanswered for 90 seconds, or on Not now, it becomes a notice that
+can still be pressed.
 
-### Website: the cinema ending becomes a vote
-In the last scene, everyone in the seats (the visitor too, once they've picked a face) sits
-facing the cinema screen, seen from behind, the way you'd sit in a real cinema. The screen
-shows a live vote titled "so what we watching": a few film posters to choose from. The
-friends' votes come in one by one, the visitor can cast their own, and the winner lights up
-before the Download button appears.
+For Android (Claude Code): the core does the deciding; draw the same scene with it.
+- `session.calling() -> Option<Calling>`: `{ from, name, identity, film, people, since }`.
+  Call it every frame; when it is Some, draw the scene (see `src/ui_invite.rs` for the
+  light, the timings and the words) instead of the page.
+- `session.answer_calling(true)` joins, `answer_calling(false)` is "Not now".
+- Use `since` for the arrival: dark 0–0.25 s, lamp from 0.16 s (two flickers), friend from
+  0.34 s, words from 0.6 s, buttons from 0.78 s. With reduced motion, show it all at once.
+- When Lamma is in the background, post a full-screen-intent notification that opens it.
+
+### Website: the cinema ending is a vote
+The last scene is now a cinema seen from the back row: everyone faces the screen, with one
+empty seat for the visitor. The screen shows "so what we watching" for next Friday, with
+three posters. The friends' votes fly up from their seats one by one and stop at 5 / 5 / 4:
+"Too close to call. Your vote decides." The visitor presses a poster, their vote and two
+waiting friends follow, the winner lights up, and the screen turns into "<film> it is."
+with the Download button. A Download button also sits under the seats for people who
+don't vote. Picking a face for the empty seat still works, and is remembered.
 
 ## Still open
-- Android (Claude Code on the Mac): pull main, then friends' real online status, Cover,
+- Android (Claude Code on the Mac): pull main, then the cinematic invitation screen (above),
+  friends' real online status, Cover,
   skip files, watch lists (Share target + reading text from screenshots), relay setting,
   invite links, notification tray icon, You page grain, the watching screen, background
   playback notification, the "Lost touch" notice, opening films stored on the phone.
