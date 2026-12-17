@@ -123,7 +123,8 @@ impl App {
     pub fn share_invite(&mut self) {
         if let Link::InRoom { invite } = &self.session.link {
             let people = self.session.members.len().max(1);
-            let link = lamma_core::net::invite_link(invite, &self.session.name, self.film_title().as_deref(), people);
+            let poster = self.session.movie.as_ref().and_then(|m| m.poster.as_deref());
+            let link = lamma_core::net::invite_link_with_poster(invite, &self.session.name, self.film_title().as_deref(), people, poster);
             self.asks.push(Ask::Share(link));
         }
     }
