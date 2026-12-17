@@ -157,6 +157,13 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
         later.removeCallbacks(frame);
         surface.onPause();
         RoomService.away(true);
+        Invitation.hidden();
+    }
+
+    /** Unlocked with Lamma already in front, too: it did not have to start for that. */
+    @Override protected void onResume() {
+        super.onResume();
+        Invitation.seen(this);
     }
 
     @Override protected void onStart() {
@@ -239,7 +246,7 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
             case 12 -> open(text);
             case 13 -> full(how != 0);
             case 14 -> turn(how);
-            case 15 -> Invitation.over(this, how != 0);
+            case 15 -> Invitation.over(this, how);
             default -> Log.w("Lamma", "unknown request " + what);
         }
     }

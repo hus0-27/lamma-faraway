@@ -52,7 +52,9 @@ final class Native {
     static void roomOver() { RoomService.end(); }
 
     /** From Rust, on any thread: a friend asks us over, and nobody is looking at Lamma. */
-    static void ring(String from, String title, String words, boolean scene) { Invitation.ring(app, from, title, words, scene); }
+    static void ring(String from, String title, String words, String missed, boolean scene) {
+        Invitation.ring(app, new Invitation(from, title, words, missed, scene));
+    }
 
     /** From Rust, on any thread: whether friends could ask us over now. */
     static void reach(boolean on) { WaitService.reachable(app, on); }

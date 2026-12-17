@@ -176,8 +176,8 @@ fn ask(env: &mut JNIEnv, density: f32, ask: Ask) {
             how = way as i32;
             14
         }
-        Ask::Hush { join } => {
-            how = join.into();
+        Ask::Hush(end) => {
+            how = end as i32;
             15
         }
         // These reach Android without a window as well.
@@ -185,9 +185,9 @@ fn ask(env: &mut JNIEnv, density: f32, ask: Ask) {
         Ask::RoomOver => return tell(env, setup, "roomOver", "()V", &[]),
         Ask::Reach(on) => return tell(env, setup, "reach", "(Z)V", &[JValue::Bool(on.into())]),
         Ask::Ring(ring) => {
-            let made = (|| Ok::<_, jni::errors::Error>((env.new_string(&ring.from)?, env.new_string(&ring.title)?, env.new_string(&ring.words)?)))();
-            if let Ok((from, title, words)) = made {
-                tell(env, setup, "ring", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Z)V", &[JValue::Object(&from), JValue::Object(&title), JValue::Object(&words), JValue::Bool(ring.scene.into())]);
+            let made = (|| Ok::<_, jni::errors::Error>((env.new_string(&ring.from)?, env.new_string(&ring.title)?, env.new_string(&ring.words)?, env.new_string(&ring.missed)?)))();
+            if let Ok((from, title, words, missed)) = made {
+                tell(env, setup, "ring", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Z)V", &[JValue::Object(&from), JValue::Object(&title), JValue::Object(&words), JValue::Object(&missed), JValue::Bool(ring.scene.into())]);
             }
             return;
         }

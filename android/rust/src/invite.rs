@@ -24,8 +24,19 @@ pub struct Ring {
     pub from: String,
     pub title: String,
     pub words: String,
+    /// The title it keeps when nobody answers, as a missed call does.
+    pub missed: String,
     /// It may take the whole screen. Not while a film plays on as sound.
     pub scene: bool,
+}
+
+/// How an invitation that rang came to its end. The numbers are `Invitation.over`'s.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum End {
+    NotNow = 0,
+    Join = 1,
+    /// Nobody answered. Android keeps it on a locked phone as missed.
+    Missed = 2,
 }
 
 #[derive(Default)]
@@ -110,7 +121,7 @@ impl App {
         match &call {
             None => {
                 self.invite.stage = None;
-                self.hush(false);
+                self.hush(End::Missed);
             }
             Some(call) if self.invite.stage.is_none_or(|(since, _)| since != call.since) => {
                 self.invite.stage = Some((call.since, Instant::now()));
@@ -124,10 +135,10 @@ impl App {
 
     /// Android stops ringing, and Lamma goes back behind the lock screen. Joining from there
     /// asks for the phone to be unlocked.
-    fn hush(&mut self, join: bool) {
+    fn hush(&mut self, end: End) {
         self.invite.dark = false;
         if std::mem::take(&mut self.invite.rang) {
-            self.asks.push(Ask::Hush { join });
+            self.asks.push(Ask::Hush(end));
         }
     }
 
@@ -146,7 +157,7 @@ impl App {
         }
         self.session.answer_calling(join);
         self.invite.stage = None;
-        self.hush(join);
+        self.hush(if join { End::Join } else { End::NotNow });
     }
 
     /// While Lamma is off the screen: ring for an invitation that has just come.
@@ -169,7 +180,7 @@ impl App {
         if let Some((from, name, film, scene)) = ring {
             self.invite.rang = true;
             let words = if film.is_empty() { "Come and pick a film".into() } else { film };
-            self.asks.push(Ask::Ring(Ring { from, title: format!("{name} is asking you over"), words, scene }));
+            self.asks.push(Ask::Ring(Ring { from, title: format!("{name} is asking you over"), words, missed: format!("{name} asked you over"), scene }));
         }
     }
 
@@ -358,7 +369,22 @@ mod tests {
         assert!(app.invite_covers(), "the page under it isn't seen first");
         app.answer(false);
         assert!(app.called(None).is_none());
-        assert!(matches!(app.asks.as_slice(), [.., Ask::Hush { join: false }]), "Android stops ringing");
+        assert!(matches!(app.asks.as_slice(), [.., Ask::Hush(End::NotNow)]), "Android stops ringing");
         assert!(app.called(Some("a stranger".into())).is_none());
+    }
+
+    #[test]
+    fn one_nobody_answers_is_missed_once() {
+        let mut app = app("missed");
+        asked(&mut app, "yacine", true);
+        rings(&mut app);
+        assert!(app.called(None).is_some());
+        let long_ago = Instant::now().checked_sub(std::time::Duration::from_secs(91)).unwrap();
+        app.session.calling_from = Some(("yacine".into(), long_ago));
+        assert!(app.called(None).is_none());
+        assert!(matches!(app.asks.as_slice(), [.., Ask::Hush(End::Missed)]));
+        app.asks.clear();
+        assert!(app.called(None).is_none());
+        assert!(!app.asks.iter().any(|a| matches!(a, Ask::Hush(_))));
     }
 }

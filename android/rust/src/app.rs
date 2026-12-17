@@ -55,8 +55,8 @@ pub enum Ask {
     RoomOver,
     /// Nobody is looking at Lamma: ring for an invitation.
     Ring(Ring),
-    /// The invitation was answered, or is over.
-    Hush { join: bool },
+    /// The invitation that rang was answered, or ran out.
+    Hush(crate::invite::End),
     /// Whether friends could ask us over now, so Lamma has to stay reachable off the screen.
     Reach(bool),
 }
@@ -128,13 +128,6 @@ pub struct App {
     pub check: crate::check::Check,
 }
 
-/// Who we are to friends, worked out from this phone's network key. The core learns it only on
-/// entering a room; until then the watch lists, which are kept by member, would stay hidden.
-fn my_id(folder: &std::path::Path) -> Option<String> {
-    let key = <[u8; 32]>::try_from(std::fs::read(folder.join("network-key")).ok()?).ok()?;
-    Some(iroh::SecretKey::from_bytes(&key).public().to_string())
-}
-
 /// How far the notices reached above where they were put in the last frame, at least one notice.
 /// With no sheet open nothing else lies that far forward. Their layers only tell their tops.
 fn notices_tall(ctx: &Context, put_at: f32) -> f32 {
@@ -158,9 +151,6 @@ impl App {
         let mut session = Session::new(ctx.clone(), player, Some(folder.clone()));
         if session.name.is_empty() {
             session.name = "Me".into();
-        }
-        if let Some(me) = my_id(&folder) {
-            session.me = me;
         }
         if let Some(error) = error {
             session.toasts.error("player", format!("Films can't play here: {error}"));
