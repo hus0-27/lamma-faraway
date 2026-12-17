@@ -184,17 +184,23 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
             painter.rect_filled(b, g.s(1.2), color);
         }
         Icon::Back10 | Icon::Forward10 => {
-            if icon == Icon::Forward10 {
-                g.arc_arrow(12.0, 12.5, 8.5, -PI * 0.36, PI * 1.32);
-            } else {
-                g.arc_arrow(12.0, 12.5, 8.5, PI * 1.36, -PI * 0.32);
-            }
+            // Nearly a circle, ending in an open corner outside it. Drawn for "back", and
+            // mirrored for "ahead"; the number stands clear of the corner.
+            let side = |x: f32| if icon == Icon::Back10 { x } else { 24.0 - x };
+            let mut turn = g.arc(12.0, 12.5, 8.5, PI * 0.95, -PI * 0.76);
+            turn.push((3.5, 8.7));
+            let turn: Vec<_> = turn.into_iter().map(|(x, y)| (side(x), y)).collect();
+            let corner = [(side(3.5), 3.4), (side(3.5), 8.7), (side(8.8), 8.7)];
+            g.line(&turn);
+            g.line(&corner);
+            g.caps(&corner);
+            g.caps(&turn[..1]);
             let font = egui::FontId::new(
-                g.s(6.6),
+                g.s(7.2),
                 egui::FontFamily::Name(crate::theme::SEMIBOLD.into()),
             );
             painter.text(
-                g.at(12.0, 13.0),
+                g.at(side(12.6), 13.3),
                 egui::Align2::CENTER_CENTER,
                 "10",
                 font,
@@ -306,7 +312,9 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
             g.caps(&[(6.0, 6.0), (18.0, 18.0), (18.0, 6.0), (6.0, 18.0)]);
         }
         Icon::Send => {
-            g.fill(&[(4.0, 4.5), (20.5, 12.0), (4.0, 19.5), (6.8, 12.0)]);
+            // From the tip, which sees every other corner: egui fills a shape as a fan from its
+            // first point, and from anywhere else it would fill the notch too.
+            g.fill(&[(20.5, 12.0), (4.0, 19.5), (6.8, 12.0), (4.0, 4.5)]);
         }
         Icon::Plus => {
             g.line(&[(12.0, 5.0), (12.0, 19.0)]);
