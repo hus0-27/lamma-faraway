@@ -29,7 +29,28 @@ waiting friends follow, the winner lights up, and the screen turns into "<film> 
 with the Download button. A Download button also sits under the seats for people who
 don't vote. Picking a face for the empty seat still works, and is remembered.
 
+### Website: the 17 December update pack
+The whole site was rebuilt from the Design session's update pack.
+- Landing: the hero is a small planet of nine homes under a TV that surfs channels, then
+  lands on tonight's film and the page falls into it. A film timeline runs down the left
+  edge with a playhead that follows the scroll (hidden under 900 px). Everything sits in a
+  1200 px column, left-aligned. Saved moments hold on screen until every card has landed,
+  and the cards answer to hover, click and keyboard. Faces and icons are a size up.
+  The headline and Download button stay on the hero, and the ending keeps the cinema vote.
+- /download: the TV tunes to the visitor's system, three tiles (their own lit), a button that
+  fills before the file starts, first-open steps for Mac and Windows, every file listed.
+- /terms: eight icon cards. Still to fill: [LICENSE NAME], [MINIMUM AGE], [YOUR EMAIL].
+- /join/<code> and its preview picture: the invite is a cream ticket with the film's poster.
+  The app's Copy invite now adds the film's own TMDB poster to the link (`p=`), through
+  `net::invite_link_with_poster`; `net::invite_link` still works as before.
+- /party: a new cross-platform guide with an "I'm on Mac / Windows / Android" switch, six
+  steps, the same moment on three screens, little rescues, and every key and gesture.
+- Pictures now come from the full-size originals (film still, cinema, coasts, posters,
+  homes). The night sky behind the hero is still 1412 px wide.
+
 ## Still open
+- "Open in Lamma" on the invite page: the desktop app has to register a link type
+  (lamma://join/<code>) on Mac and Windows first. Until then the page says "Copy the invite".
 - Android (Claude Code on the Mac): pull main, then the cinematic invitation screen (above),
   friends' real online status, Cover,
   skip files, watch lists (Share target + reading text from screenshots), relay setting,
@@ -41,7 +62,7 @@ don't vote. Picking a face for the empty seat still works, and is remembered.
 - Website: GITHUB_TOKEN in Vercel (or public repo) so downloads work; fill the terms'
   licence, minimum age and email; polish pass with impeccable / taste / ui-ux-pro-max /
   Emil Kowalski skills in Claude Code.
-- Pictures: regenerate the Nano Banana art at 2K/4K (scenes, posters, house cut-outs).
+- Pictures: regenerate the hero's night sky at 2K/4K (the rest now use the full-size originals).
 - Ideas: a short screen recording of the real app for the website's evening scene;
   optional TV switch-on sound; a custom domain; the face picked in the website's
   cinema seat carried into the app.
