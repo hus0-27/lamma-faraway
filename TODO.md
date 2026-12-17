@@ -64,7 +64,8 @@ Found by Claude Code on the phone, fixed on main for both apps:
 - Films picked on the phone ("content://…") count as at hand: "Opened your copy of the film"
   and "has it" in watch lists work for them (`at_hand` in `core/src/session.rs`).
 - "you HAVE to watch Interstellar (2014)" now reads as Interstellar (`title_run` in `lists.rs`).
-Left for the phone side: the two shared icons that differ from guide 2b.
+The two shared icons that differed from guide 2b (the 10-second arrows, the send arrow) are drawn
+like it now, on both apps (`design/src/icons.rs`).
 
 ## Still open
 - "Open in Lamma" on the invite page: the desktop app has to register a link type

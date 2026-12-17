@@ -14,7 +14,14 @@ getting a small film from a friend, start to end; holding a reaction to pin it; 
 4K film, also for ten minutes with the screen off (0.2 to 0.4 s behind the friend all along).
 
 Invitations, with the real desktop app both ways: the scene with Lamma open, ringing in the background,
-and on the locked phone (lights up, "Join the room" and the pattern, "Not now", and running out).
+and on the locked phone (lights up, "Join the room" and the pattern, "Not now", and running out). One
+that nobody answers, or that the power button silences, stays as "Yacine asked you over" until Lamma is
+opened; one friend's does not clear another's. Where Samsung shows lock-screen notices as icons only,
+it is Lamma's icon there, and the words in the shade.
+
+The shared fixes of 17 December, with films picked on the phone: "Opened your copy of the film this room
+is watching", "You have it" in a watch list, lists there right after a restart, "Yacine jumped to
+00:00:40", a caption's title first, and the "fallen behind" notice.
 
 Still to try:
 
@@ -25,30 +32,20 @@ Still to try:
 Seen once or twice, not explained:
 
 - [ ] The 4K film fell 1.5 to 2.5 s further behind in one step, twice, while the screen was being turned
-  off and on by hand. Once it was at the second the power button was pressed. Not seen when the screen
-  went off once and stayed off.
-- [ ] Two invitations about a minute after first leaving Lamma did not reach the phone; seven later ones did.
+  off and on by hand; the room allows 2 s. Once it was at the second the power button was pressed. It
+  stayed there until the next jump put it right. Ten minutes with the screen off once, and left alone,
+  stayed at 0.2 to 0.4 s, so it is likely the going dark or waking up, not the playing.
+- [ ] Two invitations, 50 to 70 s after first leaving Lamma, never arrived (`invite reached=false` at the
+  friend's). Seven later tries at gaps of 2 to 175 s did. The phone may have been changing how it was
+  connected; nothing was recorded then. This is the sending side's word, so not the ringing.
+- [ ] After a friend's app is killed and opened again, linking up in a new room took 40 seconds once. It
+  looks like the same kind of slowness as above. The desktop app could have it too.
 - [ ] An invite link that started Lamma fills in Join once more when Android reopens it after an update.
-
-## Invitations
-
-- [ ] One missed on a locked phone leaves nothing on the lock screen, only the notice inside Lamma.
-
-## For the shared core (the desktop app has these too; ask Hussam first)
-
-- [ ] Our own id is known only after entering a room, so watch lists hide after a restart. The phone works it out itself (`my_id` in `app.rs`).
-- [ ] "Yacine jumped to 00:03:24" can name the old place: it reads the player before the jump lands, not the message.
-- [ ] A caption like "you HAVE to watch Interstellar (2014)" finds the hashtags instead of the film.
-- [ ] "Opened your copy of the film this room is watching" never happens for films picked on the phone: `follow_room_film` asks `Path::exists()`, like `update_holdings` below.
-- [ ] `Toasts::push` starts a notice again when it is raised with the same words. `watch_drift` raises its notice on every frame, so its background never finishes fading in. The phone raises it once for each trouble (`mind_drift` in `watch.rs`); the desktop still calls it on every frame.
-- [ ] In the shared icons, the 10-second arrow's head points the other way from guide 2b, and the send arrow has no notch.
-- [ ] After a friend's app is killed and opened again, linking up in a new room took 40 seconds once.
 
 ## Not decided
 
 - [ ] Headphones pulled out: the film goes on through the speaker now. Pausing would stop it for everyone.
 - [ ] The next episode of a film picked on the phone is not found: Android gives one file, not its folder. It needs a folder to be chosen once.
-- [ ] Watch lists never say "has it" for films picked on the phone: `update_holdings` in `core/` asks `Path::exists()`.
 - [ ] The release signing key, and with it the website's `assetlinks.json` (README).
 - [ ] ML Kit brings Google's data transport services. The picture is read on the phone; what else it reports was not looked into. It reads Latin letters only.
 

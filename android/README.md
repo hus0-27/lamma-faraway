@@ -52,7 +52,8 @@ swiping it away or "Go offline" ends it.
 
 An invitation rings like a call, with a full-screen intent: a locked phone opens Lamma on the
 scene in front of the lock screen, a phone in use shows a notice to press. "Join the room" asks for
-the lock first; "Not now" goes back behind it. Google Play allows full-screen intents only to calls
+the lock first; "Not now" goes back behind it. One that nobody answers makes way for a quiet notice,
+like a missed call, until Lamma is opened. Google Play allows full-screen intents only to calls
 and alarms without asking, so a version there would have to ask for it in Android's settings.
 
 ## Invite links
