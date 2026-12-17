@@ -5,6 +5,10 @@
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"/>
   <uses-permission android:name="android.permission.WAKE_LOCK"/>
+  <!-- A friend's invitation reaches a closed Lamma, and may open it like a call. -->
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/>
+  <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+  <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT"/>
   <uses-feature android:glEsVersion="0x00030000" android:required="true"/>
   <!-- The network key, history and chat belong to this phone: no backups, no copying to a new one. -->
   <application android:label="@string/name" android:icon="@mipmap/icon" android:theme="@style/Lamma"
@@ -52,5 +56,8 @@
       </intent-filter>
     </activity>
     <service android:name=".RoomService" android:exported="false" android:foregroundServiceType="mediaPlayback" android:stopWithTask="false"/>
+    <service android:name=".WaitService" android:exported="false" android:foregroundServiceType="specialUse" android:stopWithTask="false">
+      <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Friends reach each other directly, with no server in between, so Lamma listens for their invitations itself."/>
+    </service>
   </application>
 </manifest>

@@ -31,13 +31,14 @@ final class Native {
     static native void invite(String link);
     static native void film(String address);
     static native void shared(String words);
+    static native void called(String from);
     static native void phone(long free, boolean metered);
     static native void file(String path);
 
     // While Lamma is off the screen (RoomService).
     static native void away(boolean away);
-    /** In place of draw(). True while the phone has to stay awake. */
-    static native boolean tick();
+    /** In place of draw(). 1 while the phone has to stay awake, plus 2 to be called again in a moment. */
+    static native int tick();
     static native void press(int what, long ms);
     static native void quiet(boolean on);
     static native void swiped();
@@ -49,6 +50,12 @@ final class Native {
 
     /** From Rust, on any thread: we left the room. */
     static void roomOver() { RoomService.end(); }
+
+    /** From Rust, on any thread: a friend asks us over, and nobody is looking at Lamma. */
+    static void ring(String from, String title, String words, boolean scene) { Invitation.ring(app, from, title, words, scene); }
+
+    /** From Rust, on any thread: whether friends could ask us over now. */
+    static void reach(boolean on) { WaitService.reachable(app, on); }
 
     /** From Rust, on any thread: something changed, draw. */
     static void wake() {

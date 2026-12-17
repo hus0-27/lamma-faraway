@@ -36,6 +36,8 @@ public class RoomService extends Service {
     private static final int CARD = 1;
     /** Between two ticks. A press on the notification comes sooner, through Native.wake(). */
     private static final long BEAT = 250;
+    /** Outside a room there is only an invitation to wait for, and that comes through Native.wake(). */
+    private static final long REST = 5 * 60_000;
     /** A paused film nobody returns to may sleep after this long; a playing one renews it. */
     private static final long AWAKE = 10 * 60_000;
 
@@ -47,10 +49,15 @@ public class RoomService extends Service {
 
     private static final Handler main = new Handler(Looper.getMainLooper());
     private static Card card;
-    private static RoomService running;
+    private static volatile RoomService running;
     private static volatile boolean away;
-    /** The room's own thread while away; never the main one, which must not wait for the film. */
-    private static Handler room;
+    /** Its own thread while away; never the main one, which must not wait for the film. */
+    private static final Handler room;
+    static {
+        HandlerThread thread = new HandlerThread("room");
+        thread.start();
+        room = new Handler(thread.getLooper());
+    }
 
     private MediaSession session;
     private PowerManager.WakeLock awake;
@@ -97,7 +104,7 @@ public class RoomService extends Service {
     static void away(boolean now) {
         away = now;
         Native.away(now);
-        if (room != null) room.removeCallbacks(tick);
+        room.removeCallbacks(tick);
         if (now) {
             // Paused, too: the room must outlast a screen that goes dark for a few minutes.
             if (running != null) running.awake.acquire(AWAKE);
@@ -107,29 +114,31 @@ public class RoomService extends Service {
             running.taken = false;
             running.listen();
         }
+        WaitService.away(Native.app, now);
     }
 
     /** Any thread: something happened while nothing is drawn. */
     static void soon() {
-        Handler r = room;
-        if (!away || r == null) return;
-        r.removeCallbacks(tick);
-        r.post(tick);
+        // With neither service Android puts us to sleep anyway.
+        if (!away || (running == null && WaitService.running == null)) return;
+        room.removeCallbacks(tick);
+        // A moment for more to arrive: one tick takes it all.
+        room.postDelayed(tick, 50);
     }
 
     static boolean isAway() { return away; }
 
     private static final Runnable tick = new Runnable() {
         @Override public void run() {
-            if (!away) return;
-            boolean busy = Native.tick();
+            if (!away || (running == null && WaitService.running == null)) return;
+            // Before the tick, not after: a wake during it must bring the next one sooner, or
+            // Rust goes on believing that one is on its way.
+            room.removeCallbacks(this);
+            room.postDelayed(this, running != null ? BEAT : REST);
+            int now = Native.tick();
             RoomService r = running;
-            if (r != null && busy) r.awake.acquire(AWAKE);
-            Handler again = room;
-            if (again != null && away) {
-                again.removeCallbacks(this);
-                again.postDelayed(this, BEAT);
-            }
+            if (r != null && (now & 1) != 0) r.awake.acquire(AWAKE);
+            if (r == null && (now & 2) != 0) room.postDelayed(this, 1000);
         }
     };
 
@@ -159,9 +168,6 @@ public class RoomService extends Service {
             @Override public void onCustomAction(String action, Bundle extras) { press(Integer.parseInt(action), 0); }
         }, main);
 
-        HandlerThread thread = new HandlerThread("room");
-        thread.start();
-        room = new Handler(thread.getLooper());
         soon();
     }
 
@@ -180,13 +186,13 @@ public class RoomService extends Service {
     @Override public IBinder onBind(Intent intent) { return null; }
 
     /** Swiped away from the recent apps: we leave the room, and say so. */
-    @Override public void onTaskRemoved(Intent root) { Native.swiped(); }
+    @Override public void onTaskRemoved(Intent root) {
+        WaitService.offline();
+        Native.swiped();
+    }
 
     @Override public void onDestroy() {
         running = null;
-        Handler r = room;
-        room = null;
-        if (r != null) r.getLooper().quitSafely();
         quieten();
         session.release();
         super.onDestroy();

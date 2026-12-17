@@ -5,6 +5,7 @@
 //! * `shell`: Android calls in (a frame, a touch, a typed letter) and we call back.
 //! * `app`: everything the phone app keeps between frames, and which screen shows.
 //! * `home`: the home screen.
+//! * `invite`: a friend asking us over, on the whole screen.
 //! * `join`: the sheet a friend's code goes into.
 //! * `lists`: the watch lists with friends, and what other apps share with Lamma.
 //! * `lobby`: the room before the film.
@@ -39,6 +40,7 @@ mod controls;
 mod field;
 mod friends;
 mod home;
+mod invite;
 mod join;
 mod lists;
 mod lobby;

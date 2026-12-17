@@ -29,8 +29,11 @@ come from `../core`, colours, characters and phone controls from `../design`.
 | `rust/src/relay.rs` | a relay of one's own |
 | `rust/src/field.rs` | a text box; Android's own box sits over it while someone types |
 | `rust/src/friends.rs` | friends on Home, the sheet about one, asking them over |
+| `rust/src/invite.rs` | a friend's invitation: the full-screen scene, and ringing while Lamma is off the screen |
 | `app/.../MainActivity.java` | the window: files, sharing, typing, turning the screen |
 | `app/.../RoomService.java` | keeps a room open in the background, with the film's buttons on a notification |
+| `app/.../WaitService.java` | keeps Lamma reachable outside a room, so friends can ask you over |
+| `app/.../Invitation.java` | rings: the invitation's notification, and the way in front of the lock screen |
 
 Emoji in chat are drawn by the desktop's `../src/emoji.rs`, used as it is.
 
@@ -40,6 +43,17 @@ From entering a room to leaving it, `RoomService` runs with a notification. Off 
 frames are drawn: the service calls `Native.tick()` four times a second instead, the film goes
 on without its picture, and a call or another app's sound makes only this phone silent. Swiping
 Lamma away from the recent apps leaves the room.
+
+Outside a room Android would put Lamma to sleep within seconds, and no invitation could arrive.
+So while "Friends see when I'm online" is on and there is at least one friend, `WaitService` runs
+off the screen with a quiet notification, "Friends can ask you over", and its "Go offline". Nothing
+ticks then but every five minutes: the network wakes Lamma when something comes. Opening Lamma,
+swiping it away or "Go offline" ends it.
+
+An invitation rings like a call, with a full-screen intent: a locked phone opens Lamma on the
+scene in front of the lock screen, a phone in use shows a notice to press. "Join the room" asks for
+the lock first; "Not now" goes back behind it. Google Play allows full-screen intents only to calls
+and alarms without asking, so a version there would have to ask for it in Android's settings.
 
 ## Invite links
 

@@ -16,6 +16,7 @@ use jni::{JNIEnv, JavaVM};
 use lamma_core::player::Player;
 use lamma_design::glass::GlassBlur;
 use lamma_design::mobile::insets::Insets;
+use std::cell::Cell;
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -71,8 +72,9 @@ struct Input {
     phone: Option<Phone>,
     file: Option<String>,
     outside: Outside,
+    called: Option<String>,
 }
-static INPUT: Mutex<Input> = Mutex::new(Input { size: [1, 1], density: 1.0, edges: [0.0; 5], reduced_motion: false, events: Vec::new(), typed: Vec::new(), back: false, pasted: None, invite: None, film: None, shared: None, phone: None, file: None, outside: Outside { presses: Vec::new(), quiet: None, swiped: false } });
+static INPUT: Mutex<Input> = Mutex::new(Input { size: [1, 1], density: 1.0, edges: [0.0; 5], reduced_motion: false, events: Vec::new(), typed: Vec::new(), back: false, pasted: None, invite: None, film: None, shared: None, phone: None, file: None, outside: Outside { presses: Vec::new(), quiet: None, swiped: false }, called: None });
 
 /// Change what the next frame will see, and have it drawn.
 fn input(change: impl FnOnce(&mut Input)) {
@@ -89,6 +91,8 @@ struct Stage {
     started: Instant,
     /// Counts drawing surfaces: a new one starts with no pictures on it.
     surfaces: usize,
+    /// Changed pictures egui handed over while nothing was drawn. The next frame takes them along.
+    missed: egui::TexturesDelta,
 }
 /// Android may make a new drawing thread; only one ever runs at a time.
 struct OnDrawingThread(Stage);
@@ -99,8 +103,19 @@ static WOKEN: AtomicBool = AtomicBool::new(false);
 /// Nothing of Lamma is on the screen: no frames are drawn, `tick` keeps the room going.
 static AWAY: AtomicBool = AtomicBool::new(false);
 
+thread_local! {
+    /// This thread is inside `tick`, and whether something there asked for another look.
+    static TICKING: Cell<bool> = const { Cell::new(false) };
+    static AGAIN: Cell<bool> = const { Cell::new(false) };
+}
+
 /// Ask Android for a frame. Any thread may call this, as often as it likes.
 fn wake() {
+    // Our own wish during a tick is no news from outside: a look in a second will do.
+    if TICKING.get() {
+        AGAIN.set(true);
+        return;
+    }
     if WOKEN.swap(true, Ordering::AcqRel) {
         return;
     }
@@ -161,12 +176,18 @@ fn ask(env: &mut JNIEnv, density: f32, ask: Ask) {
             how = way as i32;
             14
         }
-        // These two reach Android without a window as well.
+        Ask::Hush { join } => {
+            how = join.into();
+            15
+        }
+        // These reach Android without a window as well.
         Ask::Room(card) => return tell_room(env, setup, &card),
-        Ask::RoomOver => {
-            let class: &JClass = setup.native.as_obj().into();
-            if env.call_static_method(class, "roomOver", "()V", &[]).is_err() {
-                let _ = env.exception_clear();
+        Ask::RoomOver => return tell(env, setup, "roomOver", "()V", &[]),
+        Ask::Reach(on) => return tell(env, setup, "reach", "(Z)V", &[JValue::Bool(on.into())]),
+        Ask::Ring(ring) => {
+            let made = (|| Ok::<_, jni::errors::Error>((env.new_string(&ring.from)?, env.new_string(&ring.title)?, env.new_string(&ring.words)?)))();
+            if let Ok((from, title, words)) = made {
+                tell(env, setup, "ring", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Z)V", &[JValue::Object(&from), JValue::Object(&title), JValue::Object(&words), JValue::Bool(ring.scene.into())]);
             }
             return;
         }
@@ -179,6 +200,15 @@ fn ask(env: &mut JNIEnv, density: f32, ask: Ask) {
     })();
     if let Err(error) = sent {
         log(&format!("Android did not take request {what}: {error}"));
+        let _ = env.exception_clear();
+    }
+}
+
+/// Call one of `Native`'s functions that need no window.
+fn tell(env: &mut JNIEnv, setup: &Setup, name: &str, kind: &str, with: &[JValue]) {
+    let class: &JClass = setup.native.as_obj().into();
+    if env.call_static_method(class, name, kind, with).is_err() {
+        log(&format!("Android did not take {name}"));
         let _ = env.exception_clear();
     }
 }
@@ -294,7 +324,7 @@ pub extern "system" fn Java_faraway_lamma_Native_surface(_: JNIEnv, _: JClass) {
     });
     let mut app = App::new(&ctx, player, setup.files.clone());
     app.watch.blur = blur.ok();
-    *stage = Some(OnDrawingThread(Stage { ctx, gl, painter, app, started: Instant::now(), surfaces: 0 }));
+    *stage = Some(OnDrawingThread(Stage { ctx, gl, painter, app, started: Instant::now(), surfaces: 0, missed: Default::default() }));
 }
 
 #[unsafe(no_mangle)]
@@ -360,6 +390,13 @@ pub extern "system" fn Java_faraway_lamma_Native_pasted(mut env: JNIEnv, _: JCla
 pub extern "system" fn Java_faraway_lamma_Native_invite(mut env: JNIEnv, _: JClass, link: JString) {
     let link: String = env.get_string(&link).map(Into::into).unwrap_or_default();
     input(|i| i.invite = Some(link));
+}
+
+/// The notification of a friend's invitation was pressed, or took the screen by itself.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_faraway_lamma_Native_called(mut env: JNIEnv, _: JClass, from: JString) {
+    let from: String = env.get_string(&from).map(Into::into).unwrap_or_default();
+    input(|i| i.called = Some(from));
 }
 
 /// Another app shared words with us, or a picture with words on it. Empty: none could be read.
@@ -436,10 +473,36 @@ pub extern "system" fn Java_faraway_lamma_Native_away(_: JNIEnv, _: JClass, away
     AWAY.store(away != 0, Ordering::Release);
 }
 
-/// In place of a frame while Lamma is off the screen. Answers whether the phone has to stay
-/// awake: a film plays, or is being fetched.
+impl Stage {
+    fn raw(&self, size: [u32; 2], density: f32, events: Vec<Event>) -> RawInput {
+        let mut raw = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(size[0] as f32, size[1] as f32) / density)),
+            time: Some(self.started.elapsed().as_secs_f64()),
+            // One less on every second surface: a changed size makes egui send its letters
+            // again, which a new surface needs.
+            max_texture_side: Some(self.painter.max_texture_side() - self.surfaces % 2),
+            events,
+            ..Default::default()
+        };
+        raw.viewports.entry(ViewportId::ROOT).or_default().native_pixels_per_point = Some(density);
+        raw
+    }
+
+    /// egui passes on the first wish for a frame and keeps quiet about the rest until one is
+    /// drawn, so off the screen only the first invitation would be heard. An empty frame has it
+    /// listen again; what it remembers about the screen is kept for the real one.
+    fn listen_again(&mut self, size: [u32; 2], density: f32) {
+        let memory = self.ctx.memory(|m| m.clone());
+        let out = self.ctx.run(self.raw(size, density, Vec::new()), |_| {});
+        self.ctx.memory_mut(|m| *m = memory);
+        self.missed.append(out.textures_delta);
+    }
+}
+
+/// In place of a frame while Lamma is off the screen. Answers 1 while the phone has to stay
+/// awake (a film plays, or is being fetched), plus 2 to be called again in a moment.
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_faraway_lamma_Native_tick(mut env: JNIEnv, _: JClass) -> jboolean {
+pub extern "system" fn Java_faraway_lamma_Native_tick(mut env: JNIEnv, _: JClass) -> jint {
     WOKEN.store(false, Ordering::Release);
     let mut stage = STAGE.lock().unwrap();
     // Back on the screen while this waited its turn: frames have taken over.
@@ -447,16 +510,19 @@ pub extern "system" fn Java_faraway_lamma_Native_tick(mut env: JNIEnv, _: JClass
         return 0;
     }
     let Some(OnDrawingThread(stage)) = stage.as_mut() else { return 0 };
-    let (outside, density) = {
+    let (outside, size, density) = {
         let mut i = INPUT.lock().unwrap();
-        (std::mem::take(&mut i.outside), i.density)
+        (std::mem::take(&mut i.outside), i.size, i.density)
     };
+    TICKING.set(true);
     stage.app.leave_screen();
     stage.app.unseen(&stage.ctx, outside);
+    stage.listen_again(size, density);
+    TICKING.set(false);
     for wish in std::mem::take(&mut stage.app.asks) {
         ask(&mut env, density, wish);
     }
-    stage.app.busy().into()
+    jint::from(stage.app.busy()) + if AGAIN.take() { 2 } else { 0 }
 }
 
 /// What is on the screen right now, small and blurred, to lie behind a sheet. Without it (an
@@ -504,15 +570,8 @@ pub extern "system" fn Java_faraway_lamma_Native_draw(mut env: JNIEnv, _: JClass
         let mut i = INPUT.lock().unwrap();
         let density = i.density;
         let [left, top, right, bottom, keyboard] = i.edges;
-        let raw = RawInput {
-            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(i.size[0] as f32, i.size[1] as f32) / density)),
-            time: Some(stage.started.elapsed().as_secs_f64()),
-            // One less on every second surface: a changed size makes egui send its letters
-            // again, which a new surface needs.
-            max_texture_side: Some(stage.painter.max_texture_side() - stage.surfaces % 2),
-            events: std::mem::take(&mut i.events),
-            ..Default::default()
-        };
+        let events = std::mem::take(&mut i.events);
+        let raw = stage.raw(i.size, density, events);
         let news = News {
             insets: Insets::from_pixels(top, bottom, left, right, density),
             keyboard: keyboard / density,
@@ -526,11 +585,10 @@ pub extern "system" fn Java_faraway_lamma_Native_draw(mut env: JNIEnv, _: JClass
             phone: i.phone.take(),
             file: i.file.take(),
             outside: std::mem::take(&mut i.outside),
+            called: i.called.take(),
         };
         (i.size, density, raw, news)
     };
-    let mut raw = raw;
-    raw.viewports.entry(ViewportId::ROOT).or_default().native_pixels_per_point = Some(density);
     let mut news = Some(news);
     let app = &mut stage.app;
     let out = stage.ctx.run(raw, |ctx| app.frame(ctx, news.take().unwrap_or_default()));
@@ -547,7 +605,9 @@ pub extern "system" fn Java_faraway_lamma_Native_draw(mut env: JNIEnv, _: JClass
     let shapes = stage.ctx.tessellate(out.shapes, out.pixels_per_point);
     unsafe { stage.gl.bind_framebuffer(glow::FRAMEBUFFER, None) };
     stage.painter.clear(size, lamma_design::tokens::color::NIGHT.to_normalized_gamma_f32());
-    stage.painter.paint_and_update_textures(size, out.pixels_per_point, &shapes, &out.textures_delta);
+    let mut pictures = std::mem::take(&mut stage.missed);
+    pictures.append(out.textures_delta);
+    stage.painter.paint_and_update_textures(size, out.pixels_per_point, &shapes, &pictures);
 
     if std::mem::take(&mut app.veil_wanted) {
         app.veil = behind(&stage.gl, &stage.ctx, size, density);

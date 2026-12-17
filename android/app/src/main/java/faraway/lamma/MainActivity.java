@@ -1,11 +1,14 @@
 package faraway.lamma;
 
+import android.Manifest;
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.ActivityInfo;
+import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.graphics.Insets;
 import android.graphics.Typeface;
@@ -108,6 +111,7 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
         setContentView(root);
         if (Build.VERSION.SDK_INT >= 33) back = Native::back;
         Native.window = this;
+        Invitation.lockScreen(this);
         // Not again when Android brings the app back by itself.
         if (saved == null) arrived(getIntent());
     }
@@ -117,9 +121,19 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
         arrived(intent);
     }
 
+    /** Once, when there is a friend who could ask us over. Android remembers the answer. */
+    void askToNotify() {
+        if (Build.VERSION.SDK_INT < 33 || checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) return;
+        SharedPreferences kept = getPreferences(MODE_PRIVATE);
+        if (kept.getBoolean("asked to notify", false)) return;
+        kept.edit().putBoolean("asked to notify", true).apply();
+        requestPermissions(new String[] {Manifest.permission.POST_NOTIFICATIONS}, 0);
+    }
+
     /** What opened the app: a tapped invite link fills in the join sheet, a shared file goes to the room. */
     private void arrived(Intent intent) {
         if ((intent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return;
+        if (intent.hasExtra(Invitation.FROM)) Native.called(intent.getStringExtra(Invitation.FROM));
         if (Intent.ACTION_VIEW.equals(intent.getAction()) && intent.getData() != null) Native.invite(intent.getDataString());
         if (Intent.ACTION_SEND.equals(intent.getAction())) {
             Uri shared = intent.getParcelableExtra(Intent.EXTRA_STREAM);
@@ -148,6 +162,7 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
     @Override protected void onStart() {
         super.onStart();
         RoomService.away(false);
+        Invitation.seen(this);
         if (wanted != null) turned.enable();
         float speed = Settings.Global.getFloat(getContentResolver(), Settings.Global.ANIMATOR_DURATION_SCALE, 1f);
         Native.reducedMotion(speed == 0f);
@@ -224,6 +239,7 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
             case 12 -> open(text);
             case 13 -> full(how != 0);
             case 14 -> turn(how);
+            case 15 -> Invitation.over(this, how != 0);
             default -> Log.w("Lamma", "unknown request " + what);
         }
     }

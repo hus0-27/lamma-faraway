@@ -6,7 +6,7 @@
 use crate::app::{App, Ask};
 use crate::home::names;
 use egui::Context;
-use lamma_core::session::{Act, Stage};
+use lamma_core::session::{Act, Link, Stage};
 use std::path::PathBuf;
 use std::time::Instant;
 
@@ -65,6 +65,8 @@ pub struct Behind {
     told: Option<(Card, Instant)>,
     /// The picture's track, put away while nobody sees it.
     picture: Option<String>,
+    /// What Android was last told about staying reachable.
+    reach: bool,
 }
 
 /// Android counts the seconds itself, so it only hears about real changes: anything but the
@@ -96,6 +98,12 @@ impl App {
 
     /// Keep the notification saying what is true; it goes when the room does.
     pub fn tell_android(&mut self) {
+        // In a room we are reachable anyway.
+        let reach = matches!(self.session.link, Link::Solo) && self.session.prefs.show_online && !self.session.friends.list.is_empty();
+        if reach != self.behind.reach {
+            self.behind.reach = reach;
+            self.asks.push(Ask::Reach(reach));
+        }
         if !self.session.in_room() {
             if self.behind.told.take().is_some() {
                 self.asks.push(Ask::RoomOver);
@@ -162,8 +170,10 @@ impl App {
     pub fn unseen(&mut self, ctx: &Context, outside: Outside) {
         // Nobody is reading: what is written now is new when they come back.
         self.session.chat_open = false;
+        self.before_ringing();
         self.session.tick(ctx);
         self.from_outside(outside);
+        self.ring();
         self.tell_android();
     }
 }

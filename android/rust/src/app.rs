@@ -3,6 +3,7 @@
 use crate::behind::{Behind, Card, Outside};
 use crate::field::{Typed, Typing, Writing};
 use crate::home::{self, Home};
+use crate::invite::{Invite, Ring};
 use crate::join::Join;
 use crate::lists::Lists;
 use crate::room::{Over, Overs, Phone};
@@ -52,6 +53,12 @@ pub enum Ask {
     /// We are in a room: keep us running, with this on the notification.
     Room(Card),
     RoomOver,
+    /// Nobody is looking at Lamma: ring for an invitation.
+    Ring(Ring),
+    /// The invitation was answered, or is over.
+    Hush { join: bool },
+    /// Whether friends could ask us over now, so Lamma has to stay reachable off the screen.
+    Reach(bool),
 }
 
 /// What Android brought since the last frame.
@@ -74,6 +81,8 @@ pub struct News {
     /// The address of a film that was just picked.
     pub film: Option<String>,
     pub outside: Outside,
+    /// The friend whose invitation was pressed on its notification.
+    pub called: Option<String>,
 }
 
 pub struct App {
@@ -105,6 +114,7 @@ pub struct App {
     toasts_at: f32,
     pub watch: Watch,
     pub behind: Behind,
+    pub invite: Invite,
     awake: bool,
     full: bool,
     /// The screen behind a sheet, blurred. A sheet about to open wants a new one, and waits
@@ -177,6 +187,7 @@ impl App {
             toasts_at: 0.0,
             watch: Watch::default(),
             behind: Behind::default(),
+            invite: Invite::default(),
             awake: false,
             full: false,
             veil: None,
@@ -232,8 +243,11 @@ impl App {
         self.typing.take_in(news.typed);
         // A sheet opened during this frame shows in the next one, over a picture of this one.
         let (join, over) = (self.join.open, self.overs.open);
-        if news.back {
-            self.back();
+        let call = self.called(news.called);
+        match call {
+            Some(_) if news.back => self.answer(false),
+            None if news.back => self.back(),
+            _ => {}
         }
         if let Some(link) = news.invite {
             self.invited(&link);
@@ -274,8 +288,50 @@ impl App {
             }
         }
 
+        if !self.invite_covers() {
+            self.page(ctx, news.insets, news.keyboard, join, over);
+        }
+        if let Some(call) = call {
+            self.invite_scene(ctx, news.insets, &call);
+        }
+
+        let calling = self.session.calling_from.is_some();
+        let holds = calling || self.typing.is_open() || self.overs.open.is_some() || self.join.open || self.me.open || self.in_or_entering() || self.tab != Tab::Home;
+        if holds != self.holds_back {
+            self.holds_back = holds;
+            self.asks.push(Ask::Back(holds));
+        }
+        // The screen stays on while the film plays or is on its way, and while a friend asks.
+        let playing = self.session.player_showing() && self.session.player.as_ref().is_some_and(|p| !p.get_bool("pause"));
+        let awake = calling || playing || self.session.fetch.as_ref().is_some_and(|f| !f.finished && self.session.in_room());
+        if awake != self.awake {
+            self.awake = awake;
+            self.asks.push(Ask::Awake(awake));
+        }
+        let full = self.session.player_showing() && self.watch.sideways;
+        if full != self.full {
+            self.full = full;
+            self.asks.push(Ask::Full(full));
+        }
+        // Out of the film, the phone turns as it is held again.
+        if !self.session.player_showing() && std::mem::take(&mut self.watch.shown) {
+            self.watch.locked = false;
+            self.watch.chat = false;
+            self.asks.push(Ask::Turn(Turn::Free));
+        }
+        self.tell_android();
+        // Friends' status keeps moving in a room; at rest the phone draws nothing at all.
+        if self.in_or_entering() {
+            ctx.request_repaint_after(Duration::from_millis(500));
+        } else if self.session.prefs.show_online && !self.session.friends.list.is_empty() {
+            // Often enough to ask friends again, and for someone who left to fade.
+            ctx.request_repaint_after(Duration::from_secs(10));
+        }
+    }
+
+    /// Everything but an invitation: the screen of the moment, its sheet and the notices.
+    fn page(&mut self, ctx: &Context, insets: Insets, keyboard: f32, join: bool, over: Option<Over>) {
         let screen = ctx.screen_rect();
-        let insets = news.insets;
         CentralPanel::default().frame(Ground::NONE.fill(color::NIGHT)).show(ctx, |ui| {
             let safe = insets.shrink(screen);
             // The film starting ends whatever was being changed about you.
@@ -287,13 +343,13 @@ impl App {
                 return self.me_screen(ui, screen, safe);
             }
             if self.session.in_room() {
-                return if self.session.player_showing() { self.watch_screen(ui, screen, insets, news.keyboard) } else { self.lobby_screen(ui, screen, safe) };
+                return if self.session.player_showing() { self.watch_screen(ui, screen, insets, keyboard) } else { self.lobby_screen(ui, screen, safe) };
             }
             let page = Rect::from_min_max(safe.min, pos2(screen.right() - insets.right, screen.bottom() - insets.bottom - NAVBAR_H));
             match self.tab {
                 Tab::Home => self.home_tab(ui, page),
                 #[cfg(feature = "check")]
-                Tab::You => self.check_tab(ui, page, screen.bottom() - news.keyboard),
+                Tab::You => self.check_tab(ui, page, screen.bottom() - keyboard),
                 #[cfg(not(feature = "check"))]
                 Tab::You => self.settings_screen(ui, page),
                 tab => coming(ui, page, tab),
@@ -303,7 +359,7 @@ impl App {
                 self.tab = tab;
             }
         });
-        let floor = Floor { screen, top_inset: insets.top, bottom_inset: insets.bottom, keyboard: news.keyboard, behind: self.veil.as_ref().map(|v| v.id()) };
+        let floor = Floor { screen, top_inset: insets.top, bottom_inset: insets.bottom, keyboard, behind: self.veil.as_ref().map(|v| v.id()) };
         self.join_sheet(ctx, &floor, join);
         self.over_sheets(ctx, &floor, over);
         // One sheet followed another: the picture behind the first is behind the second too.
@@ -332,38 +388,6 @@ impl App {
             }
             Some(_) if self.session.stage == Stage::Watching => self.session.act(Act::SyncNow),
             _ => {}
-        }
-
-        let holds = self.typing.is_open() || self.overs.open.is_some() || self.join.open || self.me.open || self.in_or_entering() || self.tab != Tab::Home;
-        if holds != self.holds_back {
-            self.holds_back = holds;
-            self.asks.push(Ask::Back(holds));
-        }
-        // The screen stays on while the film plays or is on its way.
-        let playing = self.session.player_showing() && self.session.player.as_ref().is_some_and(|p| !p.get_bool("pause"));
-        let awake = playing || self.session.fetch.as_ref().is_some_and(|f| !f.finished && self.session.in_room());
-        if awake != self.awake {
-            self.awake = awake;
-            self.asks.push(Ask::Awake(awake));
-        }
-        let full = self.session.player_showing() && self.watch.sideways;
-        if full != self.full {
-            self.full = full;
-            self.asks.push(Ask::Full(full));
-        }
-        // Out of the film, the phone turns as it is held again.
-        if !self.session.player_showing() && std::mem::take(&mut self.watch.shown) {
-            self.watch.locked = false;
-            self.watch.chat = false;
-            self.asks.push(Ask::Turn(Turn::Free));
-        }
-        self.tell_android();
-        // Friends' status keeps moving in a room; at rest the phone draws nothing at all.
-        if self.in_or_entering() {
-            ctx.request_repaint_after(Duration::from_millis(500));
-        } else if self.session.prefs.show_online && !self.session.friends.list.is_empty() {
-            // Often enough to ask friends again, and for someone who left to fade.
-            ctx.request_repaint_after(Duration::from_secs(10));
         }
     }
 

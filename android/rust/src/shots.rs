@@ -295,6 +295,35 @@ fn shots() {
     camera.row("row-me");
 }
 
+/// The invitation as it stands once everything has arrived (`LAMMA_SHOTS`, as above).
+#[test]
+#[ignore = "makes pictures, checks nothing"]
+fn shots_invite() {
+    let mut camera = Camera::new();
+    camera.app.session.toasts.resolve("player");
+    friends(&mut camera.app);
+    online(&mut camera.app);
+    let asking = |from: &'static str, film: &'static str| move |app: &mut App| {
+        if app.session.calling_from.is_none() {
+            app.session.invitations.insert(from.into(), (film.into(), "x".into()));
+            app.session.calling_from = Some((from.into(), Instant::now()));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(70));
+    };
+    for (name, from, film, size) in [
+        ("invite", "rania", "Harbour Lights", SIZE),
+        ("invite-long", "yacine", "The Extremely Long Voyage of the Harbour Lights and Everyone Aboard", SIZE),
+        ("invite-arabic", "rania", "موعد في بيروت", SIZE),
+        ("invite-no-film", "yacine", "", SIZE),
+        ("invite-sideways", "rania", "The Long Ridge", vec2(780.0, 360.0)),
+    ] {
+        camera.size = size;
+        camera.shoot(name, asking(from, film));
+        camera.app.session.calling_from = None;
+    }
+    camera.row("row-invite");
+}
+
 #[test]
 #[ignore = "makes pictures, checks nothing"]
 fn shots_watching() {
