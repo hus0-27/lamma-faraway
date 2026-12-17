@@ -66,6 +66,8 @@ pub struct Watch {
     pub stay: Option<String>,
     /// What the player was last told, so it is told only changes.
     told: (bool, i64),
+    /// The trouble between us the notice already speaks of: who, and whether paused alone.
+    drift_told: Option<(String, Option<bool>)>,
     /// The film was on the screen, and the phone may have been turned for it.
     pub shown: bool,
 }
@@ -264,6 +266,26 @@ impl App {
         let left = if side == Side::Left { film.left() } else { film.right() - w };
         widgets::seek_ripple(&ui.painter_at(film), Rect::from_min_size(pos2(left, film.top()), vec2(w, film.height())), total, age, &self.motion);
         ui.ctx().request_repaint();
+    }
+
+    /// Someone has fallen behind, or is paused alone: the core's notice about it, raised once for
+    /// each such trouble. Raised again on every frame it would start fading in again every time,
+    /// and never arrive.
+    pub fn mind_drift(&mut self) {
+        let s = &mut self.session;
+        let apart = s.in_room() && s.stage == Stage::Watching && s.hold_until.is_none();
+        let trouble = match s.odd_one_out() {
+            _ if !apart => None,
+            Some((who, paused)) => Some((who, Some(paused))),
+            None => s.spread().filter(|(gap, _)| *gap > f64::from(s.room.margin)).map(|(_, who)| (who, None)),
+        };
+        if trouble.is_some() && trouble == self.watch.drift_told {
+            return;
+        }
+        // The core waits a moment before it says anything: until then it has to be asked again.
+        let ripe = s.desync_since.is_some_and(|t| t.elapsed() > Duration::from_millis(1500));
+        s.watch_drift();
+        self.watch.drift_told = trouble.filter(|_| ripe);
     }
 
     /// How far behind the furthest friend we are, once it is more than the room allows and no

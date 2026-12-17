@@ -215,6 +215,7 @@ impl App {
             self.session.unread = 0;
         }
         self.session.tick(ctx);
+        self.mind_drift();
         // The core only looks at connections while in a room, so a notice about someone we lost
         // touch with would stay up after leaving. Looking once more takes it down.
         if !self.session.in_room() && !self.session.troubled.is_empty() {
