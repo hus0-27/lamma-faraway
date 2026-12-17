@@ -101,6 +101,13 @@ pub struct Calling {
     pub since: Instant,
 }
 
+/// A film's details as someone in the room announced them.
+#[derive(Clone)]
+enum HeardCard {
+    Movie(MovieCard),
+    Show(tmdb::ShowCard),
+}
+
 /// Where we are in a room's evening.
 #[derive(Clone, Copy, PartialEq)]
 pub enum Stage {
@@ -215,6 +222,13 @@ pub struct Session {
     pub next_cache: std::collections::HashMap<String, Option<(String, u32, u32)>>,
     /// Who started the room we are in (their network id): they wear the crown.
     pub room_host: Option<String>,
+    /// The film cards people in the room have announced, by who sent them. The room's film
+    /// is its owner's: see `settle_room_film`.
+    heard_cards: HashMap<String, HeardCard>,
+    /// Set while the details on show are the owner's film and not our own file's.
+    showing_owners_film: bool,
+    /// The owner's file we last tried to follow from our own history (its fingerprint).
+    followed_file: Option<String>,
     /// The host of the room being rejoined, until we are in.
     pub pending_host: Option<String>,
     /// Since when a room is being opened or found.
@@ -424,6 +438,9 @@ impl Session {
             open_paused: false,
             next_cache: Default::default(),
             room_host: None,
+            heard_cards: HashMap::new(),
+            showing_owners_film: false,
+            followed_file: None,
             pending_host: None,
             connect_since: None,
             ignore_join: false,
@@ -1199,17 +1216,26 @@ impl Session {
             }
             match fetched {
                 Fetched::Movie { found: Ok(Some(card)), .. } => {
-                    if self.in_room() {
+                    if self.in_room() && self.speaks_for_film() {
                         self.net.send(Cmd::Send(Body::Movie(card.clone())));
                     }
-                    self.set_movie(card);
+                    // In someone else's room, the details on show stay the owner's film.
+                    if !self.showing_owners_film {
+                        self.set_movie(card);
+                    } else {
+                        self.settle_room_film(None);
+                    }
                 }
                 Fetched::Movie { asked, found: Ok(None) } => self.toast(format!("TMDB has no match for \"{asked}\"")),
                 Fetched::Show { found: Ok(Some(card)), .. } => {
-                    if self.in_room() {
+                    if self.in_room() && self.speaks_for_film() {
                         self.net.send(Cmd::Send(Body::Show(card.clone())));
                     }
-                    self.set_show(card);
+                    if !self.showing_owners_film {
+                        self.set_show(card);
+                    } else {
+                        self.settle_room_film(None);
+                    }
                 }
                 Fetched::Show { asked, found: Ok(None) } => self.toast(format!("TMDB has no series called \"{asked}\"")),
                 Fetched::Show { found: Err(error), .. } => self.toast(error),
@@ -1333,6 +1359,7 @@ impl Session {
                     Body::Presence { name, position, paused, file, ready, watching, identity, since_ms } => {
                         let known = self.members.contains_key(&from);
                         let m = self.members.entry(from.clone()).or_insert(Member { name: String::new(), claim: identity, since_ms, joined: Instant::now(), last_seen: at, rtt: None, position: None, paused: true, file: None, ready: false, watching: false });
+                        let new_file = m.file.as_ref().map(|f| &f.fingerprint) != file.as_ref().map(|f| &f.fingerprint);
                         m.file = file;
                         m.claim = identity;
                         m.since_ms = since_ms;
@@ -1352,7 +1379,9 @@ impl Session {
                             // Introduce ourselves to the newcomer right away,
                             // and tell them what we're watching.
                             self.send_presence();
-                            if let Some(card) = &self.show {
+                            // Only someone on the room's film says what it is (see `speaks_for_film`).
+                            if !self.speaks_for_film() {
+                            } else if let Some(card) = &self.show {
                                 self.net.send(Cmd::Send(Body::Show(card.clone())));
                             } else if let Some(card) = &self.movie {
                                 self.net.send(Cmd::Send(Body::Movie(card.clone())));
@@ -1381,6 +1410,9 @@ impl Session {
                             if self.room.rev > 0 {
                                 self.net.send(Cmd::Send(Body::Settings(self.room.clone())));
                             }
+                        }
+                        if new_file {
+                            self.follow_room_film();
                         }
                     }
                     Body::Settings(theirs) => {
@@ -1504,19 +1536,20 @@ impl Session {
                         }
                     }
                     Body::Movie(card) => {
-                        if self.episode.is_none() {
-                            self.set_movie(card);
-                        }
+                        self.heard_cards.insert(from.clone(), HeardCard::Movie(card));
+                        self.settle_room_film(Some(&from));
                     }
                     Body::Show(card) => {
-                        self.looking_up = None;
-                        self.set_show(card);
+                        self.heard_cards.insert(from.clone(), HeardCard::Show(card));
+                        self.settle_room_film(Some(&from));
                     }
                     Body::Host { id } => {
                         // The host's own word wins; anyone else's fills a gap.
                         if (id == from || self.room_host.is_none()) && self.room_host.as_ref() != Some(&id) {
                             self.room_host = Some(id);
                             self.remember_room();
+                            self.settle_room_film(None);
+                            self.follow_room_film();
                         }
                     }
                     Body::Intro { start, length } => {
@@ -1673,6 +1706,14 @@ impl Session {
                     self.tray_open = false;
                     self.chat_counts.clear();
                     self.room_host = None;
+                    self.heard_cards.clear();
+                    self.followed_file = None;
+                    if std::mem::take(&mut self.showing_owners_film) {
+                        // Out of their room, the details are our own file's again.
+                        self.movie = None;
+                        self.show = None;
+                        self.look_up_movie();
+                    }
                     self.covered = None;
                     self.skips = None;
                     self.skip_text = None;
@@ -1710,6 +1751,83 @@ impl Session {
     /// Is this person the room's owner (the crown)? Alone in a room, you are.
     pub fn is_owner(&self) -> bool {
         self.in_room() && self.room_host.as_ref().is_none_or(|h| *h == self.me)
+    }
+
+    /// Whether our file is the room's film: we own the room, or we hold the owner's file
+    /// (or a copy of the same length). Only then do we tell the room what the film is, so a
+    /// guest who walks in with last week's film open doesn't rename the room's.
+    fn speaks_for_film(&self) -> bool {
+        if self.is_owner() {
+            return true;
+        }
+        let theirs = self.room_host.as_ref().and_then(|h| self.members.get(h)).and_then(|m| m.file.as_ref());
+        match (&self.file, theirs) {
+            (Some(mine), Some(f)) => mine.fingerprint == f.fingerprint || (f.duration > 0.0 && (f.duration - self.my_duration()).abs() < 2.0),
+            // Before we have heard the owner's file, say nothing.
+            _ => false,
+        }
+    }
+
+    /// Decides whose film details are on show. The room's film is its owner's: once the owner
+    /// has announced it, that is what everyone sees, whatever file they have open themselves.
+    /// Anyone else's word (`from`) only fills a gap.
+    fn settle_room_film(&mut self, from: Option<&str>) {
+        if !self.in_room() || self.is_owner() {
+            // The owner keeps their own film's details, unless they have none at all.
+            if let (true, Some(from)) = (self.movie.is_none() && self.show.is_none() && self.looking_up.is_none(), from) {
+                self.take_heard(from);
+            }
+            return;
+        }
+        let owner = self.room_host.clone();
+        if let Some(owner) = owner.filter(|o| self.heard_cards.contains_key(o)) {
+            if from.is_none_or(|f| f == owner) {
+                self.showing_owners_film = !self.speaks_for_film();
+                self.take_heard(&owner);
+            }
+        } else if let (true, Some(from)) = (self.movie.is_none() && self.show.is_none(), from) {
+            self.take_heard(from);
+        }
+    }
+
+    fn take_heard(&mut self, from: &str) {
+        match self.heard_cards.get(from).cloned() {
+            Some(HeardCard::Movie(card)) => {
+                if self.episode.is_none() || self.showing_owners_film {
+                    self.looking_up = None;
+                    if self.showing_owners_film {
+                        self.show = None;
+                    }
+                    self.set_movie(card);
+                }
+            }
+            Some(HeardCard::Show(card)) => {
+                self.looking_up = None;
+                self.set_show(card);
+            }
+            None => {}
+        }
+    }
+
+    /// In a friend's room with a different film open: if the room's film is one we have
+    /// watched before and the file is still there, open it, so we arrive on the right film.
+    fn follow_room_film(&mut self) {
+        if !self.in_room() || self.is_owner() || self.stage != Stage::Lobby {
+            return;
+        }
+        let Some(theirs) = self.room_host.as_ref().and_then(|h| self.members.get(h)).and_then(|m| m.file.clone()) else { return };
+        if theirs.fetching.is_some() || self.file.as_ref().is_some_and(|f| f.fingerprint == theirs.fingerprint) {
+            return;
+        }
+        if self.followed_file.as_deref() == Some(&theirs.fingerprint) {
+            return;
+        }
+        self.followed_file = Some(theirs.fingerprint.clone());
+        let mine = self.history.movies.iter().find(|m| m.fingerprint == theirs.fingerprint && std::path::Path::new(&m.path).exists()).map(|m| m.path.clone());
+        if let Some(path) = mine {
+            self.open_path(&path);
+            self.toast("Opened your copy of the film this room is watching".into());
+        }
     }
 
     /// The owner covers the picture for everyone, or uncovers it.
