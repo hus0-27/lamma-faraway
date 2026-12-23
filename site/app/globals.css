@@ -112,9 +112,23 @@ body { font-family: var(--font-sans); -webkit-font-smoothing: antialiased; text-
 }
 
 /* The story is a sheet of night that rises over the film at the end of the hero.
-   It only overlaps the hero when the hero is held on screen (motion allowed). */
+   It only overlaps the hero once the hero is held on screen (data-held, set by Hero as it pins it):
+   any sooner and the story would sit on top of the opening while the page loads. */
 .story-sheet { position: relative; z-index: 10; background: var(--color-night); border-radius: clamp(26px, 4vw, 56px) clamp(26px, 4vw, 56px) 0 0; box-shadow: 0 -1px 0 rgba(242,235,221,.09), 0 -50px 110px rgba(0,0,0,.6); }
-@media (prefers-reduced-motion: no-preference) { .story-sheet { margin-top: -100svh; } }
+html[data-held] .story-sheet { margin-top: -100svh; }
+[data-later] [data-face] { background-image: none !important; }
+
+/* The splash: the set warming up over the first pictures. The logo waits a moment, so a quick load never shows it. */
+.splash { position: fixed; inset: 0; z-index: 70; display: grid; place-items: center; background: var(--color-night); animation: splash-out .4s ease 7s forwards; }
+.splash-set { display: grid; justify-items: center; gap: 26px; animation: splash-in .5s var(--ease-out-soft) .22s both; }
+.splash-set svg { animation: splash-hum 2.4s ease-in-out infinite; }
+.splash-bar { width: 132px; height: 3px; border-radius: 3px; overflow: hidden; background: rgba(242,235,221,.14); }
+.splash-bar > span { display: block; height: 100%; border-radius: 3px; background: linear-gradient(90deg, #FFB547, #FF9ACB); transform: scaleX(0); transform-origin: left; transition: transform .4s var(--ease-out-soft); }
+.splash[data-state=leaving] { opacity: 0; pointer-events: none; transition: opacity .42s ease; animation: none; }
+.splash[data-state=leaving] .splash-set { transform: scale(1.12); transition: transform .42s var(--ease-out-soft); }
+@keyframes splash-in { from { opacity: 0; scale: .94 } to { opacity: 1; scale: 1 } }
+@keyframes splash-out { to { opacity: 0; visibility: hidden } }
+@keyframes splash-hum { 0%,100% { rotate: -2deg } 50% { rotate: 2deg } }
 
 /* The designer's strip: hesoken.com's footer in Lamma's colours. Its own type, spacing and selection frames, on purpose. */
 .hesoken { --cat: 260px; --edge: clamp(20px, 4vw, 48px); --strip: #2A2433; position: relative; background: var(--strip); color: var(--color-mist); }

@@ -3,7 +3,7 @@ import Link from 'next/link';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { KINDS, type Kind } from '@/lib/faces';
 import { REPO_URL } from '@/lib/site';
-import { Face } from '../Face';
+import { Face, faceSrc } from '../Face';
 import { LogoMark } from '../Logo';
 import { gsap, MQ, ScrollTrigger, useGSAP } from './gsap';
 import { DownloadGlyph } from './Hero';
@@ -71,6 +71,7 @@ export function Seat({ href, label, meta }: { href: string; label: string; meta:
   }, [open]);
 
   const choose = (k: Kind) => {
+    for (const m of ['love', 'blank'] as const) new Image().src = faceSrc(k, m); // both looks ready before the face turns round
     setMine(k);
     setOpen(false);
     setFacing(true);
