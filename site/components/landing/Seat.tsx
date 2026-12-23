@@ -1,10 +1,7 @@
 'use client';
-import Link from 'next/link';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { KINDS, type Kind } from '@/lib/faces';
-import { REPO_URL } from '@/lib/site';
 import { Face, faceSrc } from '../Face';
-import { LogoMark } from '../Logo';
 import { gsap, MQ, ScrollTrigger, useGSAP } from './gsap';
 import { DownloadGlyph } from './Hero';
 
@@ -262,30 +259,10 @@ export function Seat({ href, label, meta }: { href: string; label: string; meta:
         <div className="relative z-10 mx-auto mt-20 flex max-w-[1240px] flex-col items-center gap-3 px-6 text-center">
           <p className="max-w-[40ch] text-[clamp(18px,1.7vw,24px)] font-medium leading-snug text-cream">{mine ? 'Your seat’s saved. Bring the film.' : 'Take the empty seat, then bring your friends.'}</p>
           <a href={href} className="press btn-amber mt-2 inline-flex h-[54px] items-center gap-2.5 rounded-full px-7 text-[16px] font-semibold"><DownloadGlyph />{label}</a>
-          <p className="tc">{meta}</p>
+          <p className="tc text-balance">{meta}</p>
         </div>
       </div>
 
     </section>
-  );
-}
-
-export function Footer() {
-  return (
-    <footer className="mx-auto mt-24 max-w-[1240px] border-t border-white/8 px-6 pb-40 pt-10 md:px-10">
-        <div className="flex flex-wrap items-center justify-between gap-6">
-          <Link href="/" className="flex items-center gap-2.5 font-semibold"><LogoMark size={28} color="#FFB547" /> Lamma Faraway</Link>
-          <nav className="flex flex-wrap gap-6 text-[14px] text-mist">
-            <Link href="/download" className="hover:text-cream">Download</Link>
-            <Link href="/party" className="hover:text-cream">Party guide</Link>
-            <a href={REPO_URL} className="hover:text-cream">Source code</a>
-            <Link href="/terms" className="hover:text-cream">Terms</Link>
-            <Link href="/terms#privacy" className="hover:text-cream">Privacy</Link>
-          </nav>
-        </div>
-        <p className="mt-8 max-w-[80ch] text-[12px] leading-relaxed text-dim">
-          Film details come from TMDB. This product uses the TMDB API but is not endorsed or certified by TMDB. Lamma doesn’t host or sell films: you watch your own files, and only share them with people you have the right to share them with.
-        </p>
-    </footer>
   );
 }

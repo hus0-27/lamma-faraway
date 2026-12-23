@@ -1,8 +1,10 @@
 'use client';
+import Link from 'next/link';
 import { useEffect, useState } from 'react';
+import { REPO_URL } from '@/lib/site';
 import { WakeCat } from './WakeCat';
 
-// The designer's signature: the closing strip of hesoken.com, set down at the end of Lamma's page. Its layout, mono type,
+// The page's one footer, and the designer's signature: the closing strip of hesoken.com with Lamma's links in it. Its layout, mono type,
 // pixel icons, selection frames and sleeping cat are Hesoken's own; only the colours are Lamma's.
 // Kept in step by hand with components/SiteFooter.tsx in the hesoken repo.
 
@@ -39,9 +41,9 @@ function LocalTime() {
   return time ? <span className="hesoken-dot">{time}, my time</span> : null;
 }
 
-export function HesokenStrip() {
+export function HesokenFooter() {
   return (
-    <aside className="hesoken" aria-label="Designed by Hesoken Design">
+    <footer className="hesoken">
       <WakeCat className="hesoken-cat" label="Wake the cat" />
       <div className="hesoken-row">
         <a href={HOME} target="_blank" rel="noopener" className="hesoken-mark hesoken-frame" aria-label="Hesoken Design (opens in a new tab)">
@@ -56,6 +58,16 @@ export function HesokenStrip() {
         </span>
         <a href="#top" className="hesoken-top hesoken-frame"><Handles />Back to top <Icon name="up" /></a>
       </div>
-    </aside>
+      <div className="hesoken-row hesoken-fine">
+        <nav aria-label="Lamma" className="hesoken-links">
+          <Link href="/download">Download</Link>
+          <Link href="/party">Party guide</Link>
+          <a href={REPO_URL}>Source code</a>
+          <Link href="/terms">Terms</Link>
+          <Link href="/terms#privacy">Privacy</Link>
+        </nav>
+        <p>Film details come from TMDB. This product uses the TMDB API but is not endorsed or certified by TMDB. Lamma doesn’t host or sell films: you watch your own files, and only share them with people you have the right to share them with.</p>
+      </div>
+    </footer>
   );
 }

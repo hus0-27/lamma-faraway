@@ -130,10 +130,17 @@ html[data-held] .story-sheet { margin-top: -100svh; }
 @keyframes splash-out { to { opacity: 0; visibility: hidden } }
 @keyframes splash-hum { 0%,100% { rotate: -2deg } 50% { rotate: 2deg } }
 
-/* The designer's strip: hesoken.com's footer in Lamma's colours. Its own type, spacing and selection frames, on purpose. */
-.hesoken { --cat: 260px; --edge: clamp(20px, 4vw, 48px); --strip: #2A2433; position: relative; background: var(--strip); color: var(--color-mist); }
+/* The footer: hesoken.com's own, in Lamma's colours. Its own type, spacing and selection frames, on purpose. */
+.hesoken { --cat: 260px; --edge: clamp(20px, 4vw, 48px); --strip: #2A2433; position: relative; margin-top: 200px; background: var(--strip); color: var(--color-mist); }
 @media (min-width: 1200px) { .hesoken { --edge: max(48px, (100% - 1240px) / 2 + 40px); } }
 .hesoken-row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; padding: 24px var(--edge); font: 500 13px/1.4 var(--font-mono); letter-spacing: .6px; }
+.hesoken .hesoken-fine { padding-top: 0; padding-right: var(--edge); }
+.hesoken-fine::before { display: none; }
+.hesoken-fine::after { content: ''; order: -1; flex-basis: 100%; height: 1px; background: rgba(242,235,221,.12); margin-bottom: 8px; }
+.hesoken-fine p { max-width: 92ch; font: 400 12px/1.65 var(--font-sans); letter-spacing: 0; color: #A9A2B8; }
+.hesoken-links { display: flex; flex-wrap: wrap; column-gap: 24px; flex-basis: 100%; }
+.hesoken-links a { display: inline-flex; align-items: center; min-height: 44px; text-decoration: underline; text-underline-offset: 4px; text-decoration-color: rgba(207,200,216,.4); transition: color 150ms ease, text-decoration-color 150ms ease; }
+@media (hover: hover) { .hesoken-links a:hover { color: var(--color-cream); text-decoration-color: currentColor; } }
 .hesoken-mark { display: block; margin-right: 8px; }
 .hesoken-dot::before { content: '·'; display: none; margin-right: 20px; opacity: .6; }
 .hesoken-mark img { display: block; height: 32px; width: auto; }
