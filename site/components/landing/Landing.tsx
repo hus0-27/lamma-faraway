@@ -1,5 +1,6 @@
 'use client';
 import type { PublicRelease } from '@/lib/release';
+import { HesokenStrip } from '../hesoken/HesokenStrip';
 import { Devices } from './Devices';
 import { Evening } from './Evening';
 import { Hero } from './Hero';
@@ -33,6 +34,7 @@ export function Landing({ release }: { release: PublicRelease | null }) {
         </div>
         <Footer />
       </main>
+      <HesokenStrip />
     </>
   );
 }

@@ -98,7 +98,7 @@ export function Devices() {
   }, { scope: root });
 
   return (
-    <section ref={root} className="relative pt-[16vh]">
+    <section ref={root} className="relative pt-[16vh] overflow-x-clip">
       <SectionHead n="03" kicker="any screen" title="Everyone on their own screen, on the same second.">
         A MacBook in Kuala Lumpur, an old PC in Constantine, a phone in Montréal. Lamma keeps every picture on the same frame, and one pause pauses everyone.
       </SectionHead>

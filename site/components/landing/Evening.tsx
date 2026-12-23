@@ -4,7 +4,8 @@ import { CAST, type Who } from '@/lib/faces';
 import type { Mood } from '@/lib/faces';
 import { FILM, hms } from '@/lib/site';
 import { Face } from '../Face';
-import { gsap, MQ, useGSAP } from './gsap';
+import { gsap, MQ, ScrollTrigger, useGSAP } from './gsap';
+import { playhead } from './playhead';
 
 // The evening, beat by beat. `at` is a point on a 0–10 scroll line.
 const CHAT: { who: Who; text: string; at: number; mood?: Mood }[] = [
@@ -29,6 +30,9 @@ const filmAt = (t: number) => {
   }
   return FILM.length;
 };
+// Where the evening may rest when the scroll does: between things happening, never in the middle of one.
+// Everyone's here · intro skipped · the laugh · wifi gone · caught up · paused · Sami's in · the cry · credits · next week?
+const RESTS = [1.5, 2.3, 3.39, 4.3, 5.18, 5.92, 7.4, 8.5, 9.35, 10];
 const ROW = 50;
 
 export function Evening() {
@@ -46,9 +50,10 @@ export function Evening() {
     const mm = gsap.matchMedia();
     mm.add(MQ.motion, () => {
       const msgs = gsap.utils.toArray<HTMLElement>('[data-msg]');
+      const hold = ScrollTrigger.create({ trigger: root.current, start: 'top top', end: '+=330%', pin: '[data-pin]', anticipatePin: 1 });
       const tl = gsap.timeline({
+        paused: true,
         defaults: { ease: 'none' },
-        scrollTrigger: { trigger: root.current, start: 'top top', end: '+=330%', scrub: 0.7, pin: '[data-pin]', anticipatePin: 1 },
         onUpdate() { show(this.time()); },
       });
       const pop = { autoAlpha: 1, y: 0, scale: 1, duration: 0.18, ease: 'back.out(1.7)' };
@@ -68,7 +73,7 @@ export function Evening() {
         .fromTo('[data-flash]', { autoAlpha: 0.35 }, { autoAlpha: 0, duration: 0.15 }, 1.6);
 
       // Laughs float up.
-      const float = (sel: string, at: number) => tl.fromTo(sel, { y: 0, autoAlpha: 0, scale: 0.7 }, { keyframes: { autoAlpha: [0, 1, 1, 0] }, y: -150, scale: 1, duration: 0.85, stagger: 0.12, ease: 'power1.out' }, at);
+      const float = (sel: string, at: number) => tl.fromTo(sel, { y: 0, autoAlpha: 0, scale: 0.7 }, { keyframes: { autoAlpha: [0, 1, 1, 0] }, y: -150, scale: 1, duration: 0.68, stagger: 0.12, ease: 'power1.out' }, at);
       float('[data-react="laugh"]', 2.45);
 
       // Rania's wifi drops, then she's caught up without anyone waiting.
@@ -102,6 +107,8 @@ export function Evening() {
         for (let j = 0; j < i; j++) tl.to(msgs[j], { y: -(i - j) * ROW, autoAlpha: i - j >= 4 ? 0 : 1 - (i - j) * 0.12, duration: 0.12, ease: 'power2.out' }, m.at);
       });
       tl.to({}, { duration: 0.3 }, 9.7);
+      // The scroll sets how far and how briskly; the evening plays itself.
+      return playhead(tl, RESTS, () => hold.progress);
     });
     mm.add(MQ.still, () => {
       show(9.4);
@@ -168,7 +175,7 @@ export function Evening() {
                 ))}
               </div>
               <span data-tc className="tc ml-auto hidden sm:block">0:00:00 / 1:52:00</span>
-              <span className="h-1 w-[28%] overflow-hidden rounded-full bg-white/15"><span data-seek className="block h-full origin-left scale-x-0 rounded-full bg-amber" /></span>
+              <span className="h-1 w-[28%] overflow-hidden rounded-full bg-white/15"><span data-seek className="block h-full origin-left rounded-full bg-amber" style={{ transform: 'scaleX(0)' }} /></span>
             </div>
           </div>
 

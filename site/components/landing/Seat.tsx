@@ -271,7 +271,7 @@ export function Seat({ href, label, meta }: { href: string; label: string; meta:
 
 export function Footer() {
   return (
-    <footer className="mx-auto mt-24 max-w-[1240px] border-t border-white/8 px-6 pb-14 pt-10 md:px-10">
+    <footer className="mx-auto mt-24 max-w-[1240px] border-t border-white/8 px-6 pb-40 pt-10 md:px-10">
         <div className="flex flex-wrap items-center justify-between gap-6">
           <Link href="/" className="flex items-center gap-2.5 font-semibold"><LogoMark size={28} color="#FFB547" /> Lamma Faraway</Link>
           <nav className="flex flex-wrap gap-6 text-[14px] text-mist">
