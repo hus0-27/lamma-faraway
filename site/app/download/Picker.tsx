@@ -9,6 +9,7 @@ import { mb, REPO_URL } from '@/lib/site';
 
 // The sky painting is 1412 × 789; the TV's screen sits here in it.
 const W = 1412, SCREEN = { x: 616, y: 148, w: 149, h: 120 };
+const ANTENNA = 62, HEADER = 96; // where the antennas start in the painting, and the room the header needs above them
 type Chip = 'arm' | 'intel';
 
 const STEPS: Record<'mac' | 'windows', string[]> = {
@@ -23,6 +24,7 @@ export function Picker({ release, soon, error }: { release: PublicRelease | null
   const [tuned, setTuned] = useState(false);   // the TV has landed on your system's channel
   const [going, setGoing] = useState<string | null>(null);
   const [scale, setScale] = useState(1);
+  const [drop, setDrop] = useState(0); // on narrow windows the TV hangs lower, clear of the header
   const wrap = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -33,7 +35,11 @@ export function Picker({ release, soon, error }: { release: PublicRelease | null
     const uaData = (navigator as unknown as { userAgentData?: { getHighEntropyValues?: (k: string[]) => Promise<{ architecture?: string }> } }).userAgentData;
     uaData?.getHighEntropyValues?.(['architecture']).then((v) => { if (os === 'mac' && v.architecture === 'x86') setChip('intel'); }).catch(() => {});
     const t = setTimeout(() => setTuned(true), 900);
-    const fit = () => setScale(Math.max(0.62, Math.min(1.5, (wrap.current?.clientWidth || W) / W)));
+    const fit = () => {
+      const w = wrap.current?.clientWidth || W, s = Math.max(0.62, Math.min(1.5, w / W));
+      setScale(s);
+      setDrop(w < 1000 ? Math.max(0, HEADER - ANTENNA * s) : 0);
+    };
     fit();
     window.addEventListener('resize', fit);
     return () => { clearTimeout(t); window.removeEventListener('resize', fit); };
@@ -56,12 +62,12 @@ export function Picker({ release, soon, error }: { release: PublicRelease | null
 
   const tile = (os: OsName, i: number) => {
     const own = mine === os;
-    const kind: Kind | null = os === 'mac' ? macKind : os === 'windows' ? 'windows' : null;
+    const kind: Kind | null = os === 'mac' ? macKind : os === 'windows' ? 'windows' : file('android') ? 'android' : null; // Android's button appears with its first release
     const f = kind ? file(kind) : undefined;
     const href = kind ? hrefFor(kind) : undefined;
-    const sub = os === 'mac' ? `${chip === 'arm' ? 'Apple chip' : 'Intel'}${f ? ` · ${mb(f.size)}` : ''}` : os === 'windows' ? `64-bit${f ? ` · ${mb(f.size)}` : ''}` : 'phones and tablets';
+    const sub = os === 'mac' ? `${chip === 'arm' ? 'Apple chip' : 'Intel'}${f ? ` · ${mb(f.size)}` : ''}` : os === 'windows' ? `64-bit${f ? ` · ${mb(f.size)}` : ''}` : `phones and tablets${f ? ` · ${mb(f.size)}` : ''}`;
     return (
-      <div key={os} className={`rise-in relative flex flex-col items-center rounded-[28px] bg-ink/85 px-6 pb-7 pt-9 text-center backdrop-blur-md ${own ? 'shadow-[0_0_0_2px_#FFB547,0_30px_80px_-30px_rgba(255,181,71,.55)]' : 'ring-1 ring-white/10'}`} style={{ ['--i' as string]: 4 + i * 2 }}>
+      <div key={os} className={`rise-in relative flex flex-col items-center rounded-[28px] bg-ink/85 px-6 pb-7 pt-9 text-center backdrop-blur-md ${own ? 'max-sm:order-first shadow-[0_0_0_2px_#FFB547,0_30px_80px_-30px_rgba(255,181,71,.55)]' : 'ring-1 ring-white/10'}`} style={{ ['--i' as string]: 4 + i * 2 }}>
         {own && <span className="absolute -top-3 rounded-full bg-amber px-3 py-1 text-[12px] font-semibold text-ink">this {os === 'android' ? 'phone' : 'computer'}</span>}
         <OsLogo os={os} size={68} className={own ? 'text-cream' : 'text-mist'} />
         <h2 className="mt-5 text-[26px] font-semibold tracking-tight">{OS_NAMES[os]}</h2>
@@ -74,6 +80,7 @@ export function Picker({ release, soon, error }: { release: PublicRelease | null
         ) : (
           <span className="mt-6 inline-flex h-[52px] w-full max-w-[220px] items-center justify-center rounded-full bg-white/6 text-[16px] font-semibold text-dim">{os === 'android' ? 'Coming soon' : 'Not built yet'}</span>
         )}
+        {own && os === 'android' && !href && <p className="mt-4 max-w-[26ch] text-balance text-[14px] leading-snug text-mist">It’s on the way. Until then, Lamma runs on your Mac or Windows computer.</p>}
         {os === 'mac' && (
           <div role="radiogroup" aria-label="Which Mac" className="mt-4 inline-flex rounded-full bg-white/6 p-1">
             {(['arm', 'intel'] as Chip[]).map((c) => (
@@ -93,13 +100,14 @@ export function Picker({ release, soon, error }: { release: PublicRelease | null
     { os: 'mac', name: 'macOS · Intel', kind: 'mac-intel' },
     { os: 'windows', name: 'Windows 10 and 11', kind: 'windows' },
     { os: 'windows', name: 'Windows · no install (zip)', kind: 'windows-zip' },
+    ...(file('android') ? [{ os: 'android' as const, name: 'Android', kind: 'android' as const }] : []),
   ];
 
   return (
     <main className="-mt-20">
       {/* The sky, with the TV tuned to your system. */}
-      <div ref={wrap} className="relative overflow-hidden" style={{ height: 470 * Math.max(scale, 0.8) }}>
-        <div className="absolute left-1/2 top-0 origin-top" style={{ width: W, height: 789, transform: `translateX(-50%) scale(${scale})` }}>
+      <div ref={wrap} className="relative overflow-hidden" style={{ height: 470 * Math.max(scale, 0.8) + drop }}>
+        <div className="absolute left-1/2 origin-top" style={{ top: drop, width: W, height: 789, transform: `translateX(-50%) scale(${scale})` }}>
           <img src="/b/7f90450dfd16a3995bf64597e056cdc0.webp" alt="" className="absolute inset-0 h-full w-full select-none" draggable={false} />
           <div className="absolute flex items-center justify-center overflow-hidden rounded-[14px] bg-[#141a3a]" style={{ left: SCREEN.x - 2, top: SCREEN.y - 2, width: SCREEN.w + 4, height: SCREEN.h + 4 }}>
             <span className="tv-static absolute -inset-5" style={{ opacity: tuned ? 0 : 0.95 }} />
@@ -108,6 +116,7 @@ export function Picker({ release, soon, error }: { release: PublicRelease | null
             </span>
           </div>
         </div>
+        {drop > 0 && <div className="pointer-events-none absolute inset-x-0 h-8 bg-gradient-to-b from-night to-transparent" style={{ top: drop - 1 }} />}
         <div className="pointer-events-none absolute inset-x-0 bottom-0 h-[55%] bg-gradient-to-t from-night via-night/70 to-transparent" />
         <div className="absolute inset-x-0 bottom-6 text-center">
           <h1 className="rise-in text-[clamp(48px,7vw,88px)] font-semibold leading-[.95] tracking-[-0.045em]" style={{ ['--i' as string]: 1 }}>Get Lamma</h1>
