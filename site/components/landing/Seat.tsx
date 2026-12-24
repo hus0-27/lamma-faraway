@@ -3,7 +3,8 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { KINDS, type Kind } from '@/lib/faces';
 import { Face, faceSrc } from '../Face';
 import { gsap, MQ, ScrollTrigger, useGSAP } from './gsap';
-import { DownloadGlyph } from './Hero';
+import { DownloadGlyph, DownloadNote } from './Hero';
+import type { Download } from './useDownload';
 
 // The ending: a small cinema, seen from the back row. Everyone faces the screen (so you see
 // the backs of their heads), there is one empty seat for the visitor, and on the screen the
@@ -32,7 +33,8 @@ type Phase = 'idle' | 'voting' | 'tie' | 'deciding' | 'decided';
 
 const tally = (list: [Voter, number][]) => OPTIONS.map((_, i) => list.filter(([, o]) => o === i).map(([v]) => v));
 
-export function Seat({ href, label, meta }: { href: string; label: string; meta: string }) {
+export function Seat({ dl }: { dl: Download }) {
+  const { href, label, start } = dl;
   const root = useRef<HTMLElement>(null);
   const [mine, setMine] = useState<Kind | null>(null);
   const [facing, setFacing] = useState(false); // just picked: looks at you for a moment, then turns to the screen
@@ -223,7 +225,7 @@ export function Seat({ href, label, meta }: { href: string; label: string; meta:
                 <div className="flex min-w-0 flex-col items-start gap-[clamp(6px,.7vw,12px)] text-left">
                   <h2 className="text-[26px] font-semibold leading-[.98] tracking-[-0.035em] lg:text-[clamp(18px,2.2vw,40px)]">{OPTIONS[won].title} it is.</h2>
                   <p className="text-[13px] text-[#5C5566] lg:text-[clamp(10px,.9vw,15px)]">{votes[won].length} of {TOTAL} votes. Yours settled it.</p>
-                  <a href={href} className="press inline-flex h-11 items-center gap-2 rounded-full bg-ink px-5 text-[14px] font-semibold text-cream shadow-[0_10px_30px_-10px_rgba(0,0,0,.6)] hover:bg-[#241F2C] lg:h-[clamp(34px,3vw,48px)] lg:px-[clamp(12px,1.4vw,24px)] lg:text-[clamp(11px,1vw,15px)]"><DownloadGlyph />{label}</a>
+                  <a href={href} onClick={start} className="press inline-flex h-11 items-center gap-2 rounded-full bg-ink px-5 text-[14px] font-semibold text-cream shadow-[0_10px_30px_-10px_rgba(0,0,0,.6)] hover:bg-[#241F2C] lg:h-[clamp(34px,3vw,48px)] lg:px-[clamp(12px,1.4vw,24px)] lg:text-[clamp(11px,1vw,15px)]"><DownloadGlyph />{label}</a>
                   <button type="button" onClick={again} className="press text-[12px] font-medium text-[#5C5566] underline underline-offset-4 hover:text-ink lg:text-[clamp(10px,.8vw,13px)]">Vote again</button>
                 </div>
               </div>
@@ -258,8 +260,8 @@ export function Seat({ href, label, meta }: { href: string; label: string; meta:
         {/* Always there, whether or not you vote. */}
         <div className="relative z-10 mx-auto mt-20 flex max-w-[1240px] flex-col items-center gap-3 px-6 text-center">
           <p className="max-w-[40ch] text-[clamp(18px,1.7vw,24px)] font-medium leading-snug text-cream">{mine ? 'Your seat’s saved. Bring the film.' : 'Take the empty seat, then bring your friends.'}</p>
-          <a href={href} className="press btn-amber mt-2 inline-flex h-[54px] items-center gap-2.5 rounded-full px-7 text-[16px] font-semibold"><DownloadGlyph />{label}</a>
-          <p className="tc text-balance">{meta}</p>
+          <a href={href} onClick={start} className="press btn-amber mt-2 inline-flex h-[54px] items-center gap-2.5 rounded-full px-7 text-[16px] font-semibold"><DownloadGlyph />{label}</a>
+          <DownloadNote dl={dl} className="text-balance" />
         </div>
       </div>
 

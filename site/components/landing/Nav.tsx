@@ -4,7 +4,7 @@ import { useRef } from 'react';
 import { LogoMark } from '../Logo';
 import { gsap, ScrollTrigger, useGSAP } from './gsap';
 
-export function Nav({ href, label }: { href: string; label: string }) {
+export function Nav({ href, label, onStart }: { href: string; label: string; onStart: () => void }) {
   const ref = useRef<HTMLElement>(null);
   useGSAP(() => {
     const el = ref.current!;
@@ -28,7 +28,7 @@ export function Nav({ href, label }: { href: string; label: string }) {
         <nav className="flex items-center gap-1 text-[14px] font-medium text-mist">
           <a href="#how" className="press hidden rounded-full px-3.5 py-2 hover:text-cream sm:block">How it works</a>
           <Link href="/party" className="press rounded-full px-3.5 py-2 hover:text-cream">Party guide</Link>
-          <a href={href} className="press btn-amber ml-1 rounded-full px-4 py-2 text-[14px] font-semibold">{label}</a>
+          <a href={href} onClick={onStart} className="press btn-amber ml-1 rounded-full px-4 py-2 text-[14px] font-semibold">{label}</a>
         </nav>
       </div>
     </header>

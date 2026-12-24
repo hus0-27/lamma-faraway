@@ -26,9 +26,9 @@ export function Landing({ release }: { release: PublicRelease | null }) {
     <>
       <Splash />
       <SmoothScroll />
-      <Nav href={dl.href} label="Download" />
+      <Nav href={dl.href} label="Download" onStart={dl.start} />
       <main>
-        <Hero href={dl.href} label={dl.label} meta={dl.meta} />
+        <Hero dl={dl} />
         <div className="story-sheet" data-later={later ? '' : undefined}>
           <Spine />
           <Pick />
@@ -37,7 +37,7 @@ export function Landing({ release }: { release: PublicRelease | null }) {
           <Evening />
           <Moments />
           <Invite />
-          <Seat href={dl.href} label={dl.label} meta={dl.meta} />
+          <Seat dl={dl} />
         </div>
       </main>
       <HesokenFooter />

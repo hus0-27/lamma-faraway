@@ -5,6 +5,7 @@ import type { Kind } from '@/lib/faces';
 import { Face } from '../Face';
 import { gsap, MQ, SplitText, useGSAP } from './gsap';
 import { curtain } from './ready';
+import type { Download } from './useDownload';
 
 // The painting's own units: a 1412 × 789 stage, as on the design canvas.
 const W = 1412, H = 789;
@@ -41,7 +42,7 @@ function HomeOnPlanet({ name, theta, i }: { name: string; theta: number; i: numb
   );
 }
 
-export function Hero({ href, label, meta }: { href: string; label: string; meta: string }) {
+export function Hero({ dl }: { dl: Download }) {
   const root = useRef<HTMLElement>(null);
   const [channel, setChannel] = useState(0);
   const [snow, setSnow] = useState(false);
@@ -187,12 +188,12 @@ export function Hero({ href, label, meta }: { href: string; label: string; meta:
             Your own films, with friends far away. Same second, everyone on their own screen.
           </p>
           <div className="mt-7 flex flex-wrap items-center gap-3">
-            <a href={href} className="press btn-amber inline-flex h-[54px] items-center gap-2.5 rounded-full px-7 text-[16px] font-semibold">
-              <DownloadGlyph /> {label}
+            <a href={dl.href} onClick={dl.start} className="press btn-amber inline-flex h-[54px] items-center gap-2.5 rounded-full px-7 text-[16px] font-semibold">
+              <DownloadGlyph /> {dl.label}
             </a>
             <a href="#how" className="hero-ghost press btn-ghost inline-flex h-[54px] items-center rounded-full px-6 text-[16px] font-medium">See an evening</a>
           </div>
-          <p className="tc mt-4 [@media(max-height:820px)]:hidden">{meta}</p>
+          <DownloadNote dl={dl} className={`mt-4 ${dl.help ? '' : '[@media(max-height:820px)]:hidden'}`} />
           </div>
         </div>
 
@@ -201,6 +202,15 @@ export function Hero({ href, label, meta }: { href: string; label: string; meta:
         </a>
       </div>
     </section>
+  );
+}
+
+/** The small line under the button: what you get, then the one step the first opening may need. */
+export function DownloadNote({ dl, className = '' }: { dl: Download; className?: string }) {
+  return (
+    <p aria-live="polite" className={`tc ${className}`}>
+      {dl.help ? <span key="help" className="inline-block animate-[rise_300ms_cubic-bezier(.23,1,.32,1)] text-mist">{dl.help}</span> : dl.meta}
+    </p>
   );
 }
 
