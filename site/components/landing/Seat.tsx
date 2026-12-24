@@ -180,7 +180,13 @@ export function Seat({ dl }: { dl: Download }) {
     </div>
   ) : (
     <div key="you" className="relative z-20 flex flex-col items-center">
-      {!mine && !open && <span className="absolute bottom-[calc(100%+14px)] left-1/2 z-30 -translate-x-1/2 max-md:hidden"><span className="bubble bubble-cream font-medium"><Face kind="llama" mood="love" size={36} />we saved you a seat</span></span>}
+      {!mine && !open && (
+        // Above the back row, so it hides nobody; the line comes down between the two middle seats.
+        <span className="pointer-events-none absolute bottom-[calc(100%+6px)] left-1/2 z-30 flex -translate-x-1/2 flex-col items-center max-md:hidden">
+          <span className="bubble bubble-cream font-medium"><Face kind="llama" mood="love" size={36} />we saved you a seat</span>
+          <span className="h-[72px] border-l-2 border-dotted border-cream/60" />
+        </span>
+      )}
       <button
         ref={seatRef} type="button" data-seat="you" onClick={() => setOpen((o) => !o)} aria-expanded={open} aria-haspopup="dialog"
         aria-label={mine ? 'Change your face' : 'Take the empty seat: pick your face'}
@@ -192,7 +198,7 @@ export function Seat({ dl }: { dl: Download }) {
           : <span data-empty className="flex h-full w-full items-start justify-center rounded-full border-2 border-dashed border-amber bg-amber/10 pt-[6%] text-[24px] font-light leading-none text-amber">+</span>}
       </button>
       <span className="pointer-events-none relative z-10 rounded-t-[12px] bg-gradient-to-b from-[#B8792E] to-[#4A2D14] shadow-[inset_0_1px_0_rgba(255,255,255,.25)] ring-1 ring-amber/60" style={{ width: size * 1.12, height: size * 0.5 }} />
-      <span className="pointer-events-none absolute -bottom-7 z-20 rounded-full bg-amber px-2.5 py-0.5 text-[12px] font-semibold text-ink">you</span>
+      <span className="pointer-events-none absolute -bottom-7 z-20 origin-top max-md:scale-[1.7] rounded-full bg-amber px-2.5 py-0.5 text-[12px] font-semibold text-ink">you</span>
 
       {open && (
         <div ref={pickerRef} role="dialog" aria-label="Pick your face" className="absolute bottom-[calc(100%+12px)] left-1/2 z-40 w-[min(320px,86vw)] origin-bottom -translate-x-1/2 animate-[pop_180ms_cubic-bezier(.23,1,.32,1)] max-md:scale-[1.9] md:max-lg:scale-[1.17] rounded-2xl border border-white/10 bg-ink/95 p-3 shadow-2xl backdrop-blur-xl">
@@ -217,8 +223,8 @@ export function Seat({ dl }: { dl: Download }) {
           <div className="pointer-events-none absolute inset-x-0 top-0 h-24 bg-gradient-to-b from-night to-transparent" />
 
           {/* The cinema screen. On wide windows it is the painted screen itself; on small ones, a lit panel. */}
-          <div className="absolute left-[6%] top-[9%] z-30 flex w-[88%] flex-col items-center gap-3 rounded-[22px] bg-[#FFF3DC] p-5 text-center text-ink shadow-[0_0_80px_rgba(255,220,160,.35)] md:left-[18%] md:w-[64%] lg:left-[32.5%] lg:top-[13.6%] lg:h-[40.2%] lg:w-[35.2%] lg:justify-center lg:gap-[clamp(4px,.7vw,12px)] lg:rounded-none lg:bg-transparent lg:p-[1vw] lg:shadow-none">
-            <p className="font-mono text-[11px] uppercase tracking-[0.14em] text-[#7A6A55] lg:text-[clamp(9px,.75vw,12px)]">next friday</p>
+          <div className="absolute left-[6%] top-[9%] z-30 flex w-[88%] flex-col items-center gap-3 rounded-[22px] bg-[#FFF3DC] p-5 text-center text-ink shadow-[0_0_80px_rgba(255,220,160,.35)] md:left-[18%] md:w-[64%] lg:left-[32.5%] lg:top-[13.6%] lg:h-[40.2%] lg:w-[35.2%] lg:justify-center lg:gap-[clamp(3px,calc(1.1vw-7px),12px)] lg:rounded-none lg:bg-transparent lg:p-[1vw] lg:shadow-none">
+            <p className="font-mono text-[11px] uppercase tracking-[0.14em] text-[#3B322A] lg:text-[clamp(9px,.75vw,12px)]">next friday</p>
             {won !== null ? (
               <div key="result" className="flex w-full animate-[rise_500ms_cubic-bezier(.23,1,.32,1)] items-center justify-center gap-[clamp(12px,1.6vw,28px)]">
                 <img src={`/b/${OPTIONS[won].src}.webp`} alt={`Poster for ${OPTIONS[won].title}`} className="w-[96px] shrink-0 rounded-[10px] shadow-[0_0_0_3px_#FFB547,0_18px_40px_-12px_rgba(0,0,0,.5)] lg:w-[clamp(64px,7.4vw,140px)]" />
@@ -238,10 +244,10 @@ export function Seat({ dl }: { dl: Download }) {
                     <div key={o.id} className="flex flex-col items-center gap-1.5">
                       <button
                         type="button" onClick={() => vote(i)} disabled={phase === 'deciding'} aria-label={`Vote for ${o.title}`}
-                        className={`press group relative w-[84px] overflow-hidden rounded-[10px] outline-offset-4 transition-[box-shadow,filter,transform] duration-300 lg:w-[clamp(52px,5.6vw,108px)] ${pick === i ? 'shadow-[0_0_0_3px_#FFB547,0_0_40px_rgba(255,181,71,.6)]' : pick !== null ? 'shadow-[0_14px_30px_-14px_rgba(0,0,0,.55)] brightness-75 saturate-50' : 'shadow-[0_14px_30px_-14px_rgba(0,0,0,.55)] hover:-translate-y-1 hover:shadow-[0_0_0_3px_#16131C,0_18px_34px_-14px_rgba(0,0,0,.6)]'}`}
+                        className={`press group relative w-[84px] overflow-hidden rounded-[10px] outline-offset-4 transition-[box-shadow,filter,transform] duration-300 lg:w-[clamp(46px,calc(6.2vw-17px),104px)] ${pick === i ? 'shadow-[0_0_0_3px_#FFB547,0_0_40px_rgba(255,181,71,.6)]' : pick !== null ? 'shadow-[0_14px_30px_-14px_rgba(0,0,0,.55)] brightness-75 saturate-50' : 'shadow-[0_14px_30px_-14px_rgba(0,0,0,.55)] hover:-translate-y-1 hover:shadow-[0_0_0_3px_#16131C,0_18px_34px_-14px_rgba(0,0,0,.6)]'}`}
                       >
                         <img src={`/b/${o.src}.webp`} alt="" className="aspect-[255/363] w-full object-cover" loading="lazy" />
-                        <span className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 to-transparent px-1.5 pb-1 pt-5 text-[11px] font-semibold text-cream lg:text-[clamp(8px,.72vw,12px)]">{o.title}</span>
+                        <span className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 to-transparent px-1.5 pb-1 pt-5 text-[11px] lg:px-0.5 font-semibold text-cream lg:text-[clamp(8px,.72vw,12px)]">{o.title}</span>
                       </button>
                       <div className="flex h-[24px] max-w-full items-center justify-center pl-[10px]">{votes[i].map(token)}</div>
                     </div>

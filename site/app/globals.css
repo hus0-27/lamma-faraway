@@ -31,7 +31,8 @@ body { font-family: var(--font-sans); -webkit-font-smoothing: antialiased; text-
 /* Small to look at, never smaller than a fingertip to press. */
 .tap, .hesoken-mark, .hesoken-links a { position: relative; }
 .tap::before, .hesoken-mark::before, .hesoken-links a::before { content: ''; position: absolute; inset: min(0px, (100% - var(--tap, 44px)) / 2); }
-:focus-visible { outline: 2px solid var(--color-amber); outline-offset: 3px; border-radius: 999px; }
+:focus-visible { outline: 2px solid var(--color-amber); outline-offset: 3px; }
+@layer base { :focus-visible { border-radius: 6px; } } /* only for things with no shape of their own: a poster stays a poster */
 
 .btn-amber { background: var(--color-amber); color: var(--color-ink); box-shadow: 0 0 0 0 rgba(255,181,71,0), 0 10px 30px -10px rgba(255,181,71,.55); }
 @media (hover: hover) { .btn-amber:hover { background: var(--color-amber-hi); box-shadow: 0 0 0 6px rgba(255,181,71,.12), 0 14px 40px -12px rgba(255,181,71,.7); } }
