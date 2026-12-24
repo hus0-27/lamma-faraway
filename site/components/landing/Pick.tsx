@@ -46,7 +46,8 @@ export function Pick() {
     const status = el.querySelector<HTMLElement>('[data-status]')!;
 
     const mm = gsap.matchMedia();
-    mm.add({ wide: MQ.wide, motion: MQ.motion }, (ctx) => {
+    // `still` is only here so that a narrow window with reduced motion matches something: matchMedia skips the scene otherwise.
+    mm.add({ wide: MQ.wide, motion: MQ.motion, still: MQ.still }, (ctx) => {
       const { wide, motion } = ctx.conditions as { wide: boolean; motion: boolean };
       const L = wide ? LAYOUT.wide : LAYOUT.narrow;
       const posters = gsap.utils.toArray<HTMLElement>('[data-poster]');
