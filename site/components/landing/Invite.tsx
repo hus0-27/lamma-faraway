@@ -13,7 +13,8 @@ export function Invite() {
     mm.add(MQ.motion, () => {
       const tl = gsap.timeline({ scrollTrigger: { trigger: '[data-ticket-wrap]', start: 'top 75%', once: true } });
       tl.from('[data-ticket-wrap]', { y: 80, rotation: 4, autoAlpha: 0, duration: 1.2, ease: 'expo.out' })
-        .from('[data-perf]', { drawSVG: '0%', duration: 0.9, ease: 'power2.inOut' }, 0.45)
+        // Uncovered from the top, not drawn: drawing the line would replace its dashes with one.
+        .fromTo('[data-perf]', { clipPath: 'inset(0% -4px 100% -4px)' }, { clipPath: 'inset(0% -4px 0% -4px)', duration: 0.9, ease: 'power2.inOut' }, 0.45)
         .fromTo('[data-stub]', { rotation: 0, y: 14, scale: 0.94 }, { rotation: -4, y: 0, scale: 1, duration: 0.6, ease: 'back.out(2)' }, 0.5)
         .fromTo('[data-youin]', { autoAlpha: 0, scale: 0.8, y: 10 }, { autoAlpha: 1, scale: 1, y: 0, duration: 0.5, ease: 'back.out(2)' }, 1.35)
         .from('[data-link]', { y: 12, autoAlpha: 0, duration: 0.6 }, 1.4);

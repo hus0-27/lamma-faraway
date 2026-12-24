@@ -14,8 +14,8 @@ export function InviteTicket({ host = 'Hussam', film = 'The Long Ridge', note = 
           <img src={poster} alt="" className="absolute inset-0 h-full w-full object-cover" />
         </div>
       </div>
-      <svg className="absolute left-[32%] top-[7%] h-[86%] w-[3px] overflow-visible" preserveAspectRatio="none" viewBox="0 0 3 100" aria-hidden="true">
-        <line data-perf x1="1.5" y1="0" x2="1.5" y2="100" stroke="#B9B0A2" strokeWidth="2.5" strokeDasharray="5 6" vectorEffect="non-scaling-stroke" />
+      <svg data-perf className="absolute left-[32%] top-[7%] h-[86%] w-[3px] overflow-visible" preserveAspectRatio="none" viewBox="0 0 3 100" aria-hidden="true">
+        <line x1="1.5" y1="0" x2="1.5" y2="100" stroke="#B9B0A2" strokeWidth="2.5" strokeDasharray="5 6" vectorEffect="non-scaling-stroke" />
       </svg>
       <div className="flex min-w-0 flex-1 flex-col px-[5.5%] py-[5.5%]">
         <div className="flex items-center gap-2 text-[clamp(12px,1.4vw,17px)] font-semibold"><LogoMark size={26} color="#16131C" bg="#F2EBDD" />Lamma · invite</div>
