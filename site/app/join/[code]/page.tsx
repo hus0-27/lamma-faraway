@@ -58,9 +58,7 @@ export default async function Join(props: Props) {
                 {host ? `${host} saved you a seat` : 'Someone saved you a seat'}
               </h1>
               <div className="rise-in mt-10 -rotate-[1deg] drop-shadow-[0_40px_60px_rgba(0,0,0,.55)]" style={{ ['--i' as string]: 3 }}>
-                <div className="aspect-[1000/600] w-full sm:aspect-[1000/430] [&>[data-ticket]]:h-full">
-                  <InviteTicket host={host} film={film || 'a film, together'} note={note} people={people} code={short} poster={art} />
-                </div>
+                <InviteTicket host={host} film={film || 'a film, together'} note={note} people={people} code={short} poster={art} />
               </div>
               {!code && <p className="mt-8 text-[16px] text-mist">This link has no room code in it. Ask whoever sent it to press Copy invite in Lamma again.</p>}
 

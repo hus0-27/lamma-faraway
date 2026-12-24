@@ -29,7 +29,7 @@ export function Invite() {
       </SectionHead>
       <div className="col mt-14"><div className="max-w-[920px]">
         <div data-ticket-wrap className="relative -rotate-[1.5deg] drop-shadow-[0_40px_60px_rgba(0,0,0,.55)]">
-          <div className="aspect-[1000/600] w-full sm:aspect-[1000/430] [&>[data-ticket]]:h-full"><InviteTicket /></div>
+          <InviteTicket />
           <span data-youin className="bubble bubble-mint invisible absolute -right-2 -top-6 rotate-3 opacity-0 md:-right-6"><Face kind="cloud" mood="hype" size={36} />you in?</span>
         </div>
         <p data-link className="mt-12 flex w-fit max-w-full items-center gap-3 overflow-hidden rounded-full border border-white/10 bg-ink px-4 py-2.5 font-mono text-[13px] text-mist">
