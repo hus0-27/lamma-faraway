@@ -9,6 +9,7 @@
 
 mod art;
 mod emoji;
+mod room_check;
 mod ui_common;
 mod ui_friends;
 mod ui_lists;
@@ -21,7 +22,7 @@ mod ui_waits;
 
 use eframe::egui;
 use lamma_core::session::{Act, Link, Message, Page, Session, Stage, clock};
-use lamma_core::{emoji_sets, history, media, net, player, settings, shows, subs, tmdb};
+use lamma_core::{diag, emoji_sets, history, media, net, player, settings, shows, subs, tmdb};
 use lamma_design as ld;
 use ld::identity::Identity;
 use net::Cmd;
@@ -36,6 +37,7 @@ fn opening_size() -> [f32; 2] {
 }
 
 fn main() -> eframe::Result {
+    let check_folder = room_check::prepare();
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("Lamma Faraway")
@@ -46,7 +48,7 @@ fn main() -> eframe::Result {
         renderer: eframe::Renderer::Glow,
         ..Default::default()
     };
-    eframe::run_native("Lamma Faraway", options, Box::new(|cc| Ok(Box::new(App::new(cc)))))
+    eframe::run_native("Lamma Faraway", options, Box::new(|cc| Ok(Box::new(App::new(cc, check_folder)))))
 }
 
 struct App {
@@ -136,6 +138,10 @@ struct App {
     focus_dock: bool,
     /// A reaction in the tray being held down: (which, since when, already pinned).
     tray_hold: Option<(usize, Instant, bool)>,
+    /// How the app is running: frames, costs, memory.
+    diag: diag::Diag,
+    /// `--check-rooms`: a test that enters and leaves rooms by itself.
+    room_check: Option<room_check::RoomCheck>,
 }
 
 /// The room's state and actions read as the app's own: `self.members`, `self.act(...)`.
@@ -153,7 +159,7 @@ impl std::ops::DerefMut for App {
 }
 
 impl App {
-    fn new(cc: &eframe::CreationContext<'_>) -> Self {
+    fn new(cc: &eframe::CreationContext<'_>, check_folder: Option<std::path::PathBuf>) -> Self {
         ld::theme::install(&cc.egui_ctx);
 
         // The texture can only be registered with the UI once a frame exists,
@@ -175,7 +181,7 @@ impl App {
         // `--profile NAME` keeps a separate name, history and saved chat.
         let all_args: Vec<String> = std::env::args().collect();
         let profile = all_args.iter().position(|a| a == "--profile").and_then(|i| all_args.get(i + 1)).cloned();
-        let data_folder = history::data_folder(profile.as_deref());
+        let data_folder = check_folder.or_else(|| history::data_folder(profile.as_deref()));
         let mut session = Session::new(cc.egui_ctx.clone(), player, data_folder);
         let prefs = &mut session.prefs;
         prefs.ui_scale = prefs.ui_scale.clamp(0.8, 1.5);
@@ -196,7 +202,7 @@ impl App {
                     }
                 }
                 "--sub" => first_subtitle = args.next(),
-                "--profile" => {
+                "--profile" | "--check-rooms" => {
                     args.next();
                 }
                 "--create" => {
@@ -271,6 +277,8 @@ impl App {
             dock_typing: false,
             focus_dock: false,
             tray_hold: None,
+            diag: diag::Diag::default(),
+            room_check: room_check::asked().map(room_check::RoomCheck::new),
         }
     }
 
@@ -423,6 +431,8 @@ impl eframe::App for App {
     }
 
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        self.diag.frame_started();
+        self.mind_room_check(ctx);
         if let (Some(tex), Some(p)) = (self.pending_texture.take(), &mut self.player) {
             p.texture_id = frame.register_native_glow_texture(tex);
         }
@@ -467,6 +477,7 @@ impl eframe::App for App {
             }
         }
         if showing != self.film_window.0 {
+            self.diag.film_started();
             let (maximized, full) = ctx.input(|i| (i.viewport().maximized.unwrap_or(false), i.viewport().fullscreen.unwrap_or(false)));
             if showing {
                 self.film_window = (true, !maximized && !full);
@@ -561,6 +572,8 @@ impl eframe::App for App {
         } else if self.player.as_ref().is_some_and(|p| !p.get_bool("pause")) {
             ctx.request_repaint_after(Duration::from_millis(250));
         }
+        let asked = self.player.as_ref().map(Player::take_asked).unwrap_or_default();
+        self.diag.frame_done(asked);
     }
 }
 

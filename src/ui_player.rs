@@ -204,7 +204,11 @@ impl App {
         // film's area shrinks: resizing its picture every frame is what made the film stutter.
         // The picture is scaled into the area instead, which costs nothing.
         let screen = ctx.screen_rect();
-        p.render([(screen.width() * ppp).round() as i32, (screen.height() * ppp).round() as i32]);
+        let started = Instant::now();
+        if p.render([(screen.width() * ppp).round() as i32, (screen.height() * ppp).round() as i32]) {
+            let period = p.get_f64("container-fps").filter(|fps| *fps > 1.0).map(|fps| (1000.0 / fps) as f32);
+            self.diag.film_drawn(started.elapsed(), period);
+        }
         let aspect = p.get_f64("video-params/aspect").filter(|a| *a > 0.1).map(|a| a as f32);
         let fit = |area: Vec2, a: f32| if area.x / area.y > a { vec2(area.y * a, area.y) } else { vec2(area.x, area.x / a) };
         let scale = aspect.map_or(rect.width() / screen.width(), |a| fit(rect.size(), a).x / fit(screen.size(), a).x);
@@ -248,7 +252,9 @@ impl App {
         let loaded = p.get_string("path").is_some();
         let buffering = p.buffering();
         if let Some(blur) = &mut self.blur {
+            let started = Instant::now();
             blur.update(film, film_size);
+            self.diag.blur.add(started.elapsed().as_secs_f32() * 1000.0);
         }
         // While the picture is hidden, the frosted controls must not show it blurred either.
         let backdrop = if hidden.is_some() { Backdrop::None } else { self.blur.as_ref().map_or(Backdrop::None, |b| Backdrop::film(b, frame)) };

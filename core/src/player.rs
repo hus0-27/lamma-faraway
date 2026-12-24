@@ -8,6 +8,7 @@ use std::cell::Cell;
 use std::ffi::{CStr, c_char, c_int, c_void};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 pub type GlLoader<'a> = &'a dyn Fn(&CStr) -> *const c_void;
 
@@ -116,6 +117,8 @@ pub struct Player {
     pub texture_id: egui::TextureId,
     size: [i32; 2],
     frame_ready: Arc<AtomicBool>,
+    /// Questions asked of mpv since [`Player::take_asked`], and the time they took.
+    asked: Cell<(u32, Duration)>,
 }
 
 impl Player {
@@ -216,7 +219,7 @@ impl Player {
         };
         let texture_id = frame_tex(texture);
 
-        let mut player = Self { mpv, render, gl, fbo, texture, texture_id, size: [0, 0], frame_ready };
+        let mut player = Self { mpv, render, gl, fbo, texture, texture_id, size: [0, 0], frame_ready, asked: Cell::new((0, Duration::ZERO)) };
         player.resize([16, 16]);
         Ok(player)
     }
@@ -247,8 +250,8 @@ impl Player {
     }
 
     /// Draw the current video frame into our texture, at `size` physical pixels.
-    /// Call once per UI frame, before the UI is painted.
-    pub fn render(&mut self, size: [i32; 2]) {
+    /// Call once per UI frame, before the UI is painted. True if the picture changed.
+    pub fn render(&mut self, size: [i32; 2]) -> bool {
         let size = [size[0].max(16), size[1].max(16)];
         let resized = size != self.size;
         if resized {
@@ -260,7 +263,7 @@ impl Player {
             new_frame = flags & sys::mpv_render_update_flag_MPV_RENDER_UPDATE_FRAME as u64 != 0;
         }
         if !(new_frame || resized) {
-            return;
+            return false;
         }
         // mpv expects a clean OpenGL state; the UI sets its own again before
         // it paints.
@@ -296,6 +299,7 @@ impl Player {
             sys::mpv_render_context_render(self.render, params.as_mut_ptr());
             self.gl.bind_framebuffer(glow::FRAMEBUFFER, None);
         }
+        true
     }
 
     pub fn load(&self, path: &str, play: bool) {
@@ -322,12 +326,30 @@ impl Player {
         self.get_bool("paused-for-cache")
     }
 
+    /// Ask mpv something, keeping count: every question waits for mpv's own thread.
+    fn ask<T: libmpv2::GetData>(&self, name: &str) -> Option<T> {
+        let started = Instant::now();
+        let answer = self.mpv.get_property::<T>(name).ok();
+        let (count, time) = self.asked.get();
+        self.asked.set((count + 1, time + started.elapsed()));
+        answer
+    }
+
+    /// How many questions were asked since the last call, and the time they took.
+    pub fn take_asked(&self) -> (u32, Duration) {
+        self.asked.replace((0, Duration::ZERO))
+    }
+
     pub fn get_f64(&self, name: &str) -> Option<f64> {
-        self.mpv.get_property::<f64>(name).ok()
+        self.ask(name)
+    }
+
+    pub fn get_i64(&self, name: &str) -> Option<i64> {
+        self.ask(name)
     }
 
     pub fn get_bool(&self, name: &str) -> bool {
-        self.mpv.get_property::<bool>(name).unwrap_or(false)
+        self.ask(name).unwrap_or(false)
     }
 
     /// The subtitle tracks of the open video: (id, label, selected).
@@ -421,7 +443,7 @@ impl Player {
     }
 
     pub fn get_string(&self, name: &str) -> Option<String> {
-        self.mpv.get_property::<String>(name).ok()
+        self.ask(name)
     }
 
     pub fn seek_to(&self, seconds: f64) {
