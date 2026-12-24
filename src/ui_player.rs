@@ -383,6 +383,10 @@ impl App {
             .collect();
         let ping = self.members.values().filter(|m| m.fresh()).filter_map(|m| m.rtt).fold(None, |worst: Option<f32>, ms| Some(worst.map_or(ms, |w| w.max(ms))));
         let holding = self.hold_until.map(|t| t.saturating_duration_since(Instant::now()).as_secs_f32());
+        if holding.is_some() {
+            // The seconds left are counting down.
+            ctx.request_repaint_after(Duration::from_millis(50));
+        }
         let spread = self.spread();
         let (drift, drift_tint) = match (holding, &spread) {
             (Some(left), _) => (format!("waiting {left:.1} s"), color::WARN),
@@ -895,7 +899,7 @@ impl App {
         let fills = self.fetch_fills();
         if !fills.is_empty() {
             common::fetch_fills(&painter, x0, x1, cy, 6.0, &fills, self.started.elapsed().as_secs_f32(), alpha, self.motion.reduced);
-            ctx.request_repaint_after(Duration::from_millis(50));
+            ctx.request_repaint();
         }
         let thumb = at(shown);
         // The bar and the play button wear the colour of whoever pressed last (you, at first).

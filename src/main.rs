@@ -187,6 +187,8 @@ struct App {
     tray_hold: Option<(usize, Instant, bool)>,
     /// How the app is running: frames, costs, memory.
     diag: diag::Diag,
+    /// What the window's title says now.
+    window_title: String,
     /// The graphics card and its driver, by name.
     graphics: String,
     /// `--check-rooms`: a test that enters and leaves rooms by itself.
@@ -283,6 +285,7 @@ impl App {
 
         Self {
             graphics: graphics.unwrap_or_default(),
+            window_title: "Lamma Faraway".into(),
             session,
             quit_ask: None,
             calling_shown: None,
@@ -582,8 +585,13 @@ impl eframe::App for App {
             }
         }
         if let Some(p) = &self.player {
-            let title = p.get_string("media-title").map(|t| format!("{t} · Lamma Faraway"));
-            ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.unwrap_or_else(|| "Lamma Faraway".into())));
+            let title = p.get_string("media-title").map_or("Lamma Faraway".to_string(), |t| format!("{t} · Lamma Faraway"));
+            // Only when it changes: sending it asks for another frame, so sending it every
+            // frame kept the whole window drawing flat out, even in an idle library.
+            if title != self.window_title {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
+                self.window_title = title;
+            }
         }
         self.session.reduced_motion = self.motion.reduced;
         self.tick(ctx);
@@ -606,6 +614,8 @@ impl eframe::App for App {
             report::note(["", "in settings", "in the identity page", "in the lobby", "in the library", "in the film"][usize::from(key)]);
             self.screen_key = key;
             self.screen_since = Instant::now();
+            // The window's own size follows the screen on the next frame.
+            ctx.request_repaint();
         }
         match self.page {
             Page::Settings => self.settings_screen(ctx),
@@ -636,6 +646,14 @@ impl eframe::App for App {
         self.connect_moment(ctx);
         self.start_moment(ctx);
 
+        // The lobby and the identity page are always in motion (the drifting still, the glow,
+        // the doodles), so they are drawn at the screen's own pace.
+        if (key == 2 || key == 3) && !self.motion.reduced {
+            ctx.request_repaint();
+        }
+        // The library and Settings stand still. Once a second is enough there for who is
+        // online and the time of day; anything that moves asks for its own frames.
+        ctx.request_repaint_after(Duration::from_secs(1));
         // Keep clocks, the seek bar and friends' status moving.
         if self.in_room() || matches!(self.link, Link::Connecting) {
             ctx.request_repaint_after(Duration::from_millis(500));
