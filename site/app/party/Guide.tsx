@@ -44,7 +44,8 @@ const Step = ({ n, title, children, chips }: { n: string; title: string; childre
 );
 const Then = () => <span aria-hidden="true" className="text-[#9A8F80]">›</span>;
 
-export function Guide() {
+/** `android`: the release has an Android file. Until then everything Android here says "soon". */
+export function Guide({ android }: { android: boolean }) {
   const root = useRef<HTMLElement>(null);
   const [os, setOs] = useState<OsName>('mac');
   const [tick, setTick] = useState(0);
@@ -69,6 +70,7 @@ export function Guide() {
   }, { scope: root });
 
   const desktop = os !== 'android';
+  const ready = desktop || android;
   const paste = os === 'mac' ? <><span className="kbd">⌘</span><span className="kbd">V</span></> : os === 'windows' ? <><span className="kbd">Ctrl</span><span className="kbd">V</span></> : <span className="kbd">Share</span>;
   const picked = PICKER[tick % PICKER.length];
   const count = ['3', '2', '1', '▶'][tick % 4];
@@ -139,20 +141,21 @@ export function Guide() {
 
           <div className="mt-16 space-y-[clamp(56px,8vw,110px)]">
             <div data-reveal className="grid items-center gap-10 md:grid-cols-2">
-              <div className="flex flex-col items-center gap-5 rounded-[28px] bg-ink p-8 text-cream">
-                <div className="flex gap-3">
+              <div className="flex flex-col items-center gap-5 rounded-[28px] bg-ink p-5 text-cream sm:p-8">
+                <div className="grid w-full max-w-[300px] grid-cols-3 gap-3">
                   {(['mac', 'windows', 'android'] as OsName[]).map((d) => (
-                    <span key={d} className={`flex h-[104px] w-[92px] flex-col items-center justify-center gap-2 rounded-[18px] transition-colors duration-200 ${os === d ? 'bg-amber/15 text-amber shadow-[0_0_0_2px_#FFB547]' : 'bg-white/5 text-mist'}`}>
-                      <OsLogo os={d} size={40} /><span className="text-[13px] font-semibold">{d === 'mac' ? 'macOS' : OS_NAMES[d]}</span><span className="font-mono text-[10px] opacity-70">{d === 'android' ? 'soon' : 'free'}</span>
+                    <span key={d} className={`flex h-[104px] flex-col items-center justify-center gap-2 rounded-[18px] transition-colors duration-200 ${os === d ? 'bg-amber/15 text-amber shadow-[0_0_0_2px_#FFB547]' : 'bg-white/5 text-mist'}`}>
+                      <OsLogo os={d} size={40} /><span className="text-[13px] font-semibold">{d === 'mac' ? 'macOS' : OS_NAMES[d]}</span><span className="font-mono text-[10px] opacity-70">{d === 'android' && !android ? 'soon' : 'free'}</span>
                     </span>
                   ))}
                 </div>
               </div>
               <Step n="01" title="Get Lamma" chips={desktop
                 ? <>{os === 'mac' ? <><span className="chip">Open the download</span><Then /><span className="chip">Drag Lamma to Applications</span></> : <><span className="chip">Run the installer</span><Then /><span className="chip">More info › Run anyway</span></>}</>
+                : ready ? <><span className="chip">Open the download</span><Then /><span className="chip">Install</span></>
                 : <span className="chip">Coming soon to Android</span>}>
                 On every computer in the party. Free, no account.{' '}
-                {desktop
+                {ready
                   ? <Link href="/download" className="press mt-4 flex h-12 w-fit items-center gap-2.5 rounded-full bg-ink px-5 text-[15px] font-semibold !text-cream"><DownloadGlyph />Download for {OS_NAMES[os]}</Link>
                   : <span className="mt-2 block text-[15px]">Android is on the way; Mac and Windows are ready now.</span>}
               </Step>
@@ -300,7 +303,7 @@ export function Guide() {
             { mine: desktop, tag: desktop ? 'yours' : '', head: <><OsLogo os="mac" size={22} /><OsLogo os="windows" size={22} />Mac and Windows</>, rows: [
               [<span key="k" className="kbd">Enter</span>, 'Type a message'], [<span key="k" className="kbd">Esc</span>, 'Hide the chat'], ['Sync', 'Pauses whoever is ahead'],
               ['Reactions', 'The tray stays open: click fast to spam'], ['Chat', 'Beside the film or floating over it'], ['Skip intro', 'Skips it for the whole room']] as [React.ReactNode, string][] },
-            { mine: !desktop, tag: desktop ? 'soon' : 'yours', head: <><OsLogo os="android" size={22} />Android</>, rows: [
+            { mine: !desktop, tag: !android ? 'soon' : desktop ? '' : 'yours', head: <><OsLogo os="android" size={22} />Android</>, rows: [
               ['Tap', 'Show or hide the controls'], ['Double-tap a side', 'Back or ahead 10 s, for everyone'], ['Hold the film', 'Reactions: slide to one, let go'],
               ['Swipe up', 'Chat over the film. Swipe right to close'], ['Pinch', 'Fill the screen or fit the picture'], ['Turn the phone', 'Upright for chat, sideways for the film']] as [React.ReactNode, string][] },
           ].map((t, i) => (
