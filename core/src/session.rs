@@ -863,6 +863,7 @@ impl Session {
                 }),
             },
         );
+        let started = Instant::now();
         if let Err(error) = self.history.save(folder) {
             eprintln!("could not save watch history: {error}");
         }
@@ -901,6 +902,11 @@ impl Session {
             if marked {
                 self.lists_changed(true);
             }
+        }
+        // This happens every ten seconds of a film, between two frames: a slow disk (or a virus
+        // scanner reading along) shows as a hitch, so it is worth knowing about.
+        if started.elapsed() > Duration::from_millis(40) {
+            crate::report::note(&format!("saving the history took {} ms", started.elapsed().as_millis()));
         }
     }
 
