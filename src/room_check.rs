@@ -177,11 +177,13 @@ impl App {
             }
             Step::Waiting => {
                 if self.stage == Stage::Lobby && !self.ready && !self.members.is_empty() && self.my_duration() > 0.0 {
-                    // From the beginning each time: the film may be shorter than all the rooms together.
-                    if let Some(p) = &self.player {
+                    // From the beginning each time (the film may be shorter than all the rooms
+                    // together), and ready only once it is really there.
+                    if self.my_position().is_some_and(|at| at < 1.0) {
+                        self.act(Act::ToggleReady);
+                    } else if let Some(p) = &self.player {
                         p.seek_to(0.0);
                     }
-                    self.act(Act::ToggleReady);
                 }
                 if self.stage == Stage::Watching {
                     // Every other time in full screen, as people do.
@@ -194,7 +196,11 @@ impl App {
             Step::Watching => {
                 if check.since.elapsed() >= check.watch {
                     let (all, own) = diag::memory().unwrap_or_default();
-                    say(&format!("room {}: {:.0}% of one processor · {} · memory {all} MB ({own} MB its own)", check.done + 1, (diag::processor_time() - check.processor).as_secs_f32() / check.since.elapsed().as_secs_f32() * 100.0, self.diag.line()));
+                    say(&format!("room {}: {:.0}% of one processor · at {:.0} of {:.0} s · {} · memory {all} MB ({own} MB its own)", check.done + 1, (diag::processor_time() - check.processor).as_secs_f32() / check.since.elapsed().as_secs_f32() * 100.0, self.my_position().unwrap_or(-1.0), self.my_duration(), self.diag.line()));
+                    if self.diag.film_frames < 5 {
+                        say("NO FILM: the room was open, but the film did not run");
+                        std::process::exit(4);
+                    }
                     // The same thing the room menu's "Leave room" does.
                     self.leave_room();
                     check.go(Step::Leaving);

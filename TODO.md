@@ -15,7 +15,6 @@ it used about 400 MB.
 - If Lamma does crash on Windows, it opens again in the library, and `lamma-log.txt` says where.
 - The window was drawn flat out all the time, even in an idle library, because its title was
   sent on every frame. Over the film it is now drawn once per film frame.
-- Each frame waited for sixteen answers from mpv, 30 ms on a busy Windows machine; now four.
 - The frosted glass is blurred only while a glass control is on screen.
 - Less memory: a film being fetched (150 MB ahead, now 32), and the library's posters.
 
@@ -25,6 +24,11 @@ enters and leaves rooms by itself. A test build of the Windows app can be made f
 **Left to look at, once there are numbers from a real PC**:
 - Hardware decoding copies each frame back through the processor (`auto-copy-safe`). For 4K a
   direct way may be better on some graphics cards; it needs testing on each kind.
+- The thread that draws waits for mpv's answers. Four questions a frame instead of sixteen (and
+  no longer several per sound or subtitle track) did not shorten that wait on GitHub's Windows
+  machine, about 25 ms either way; but it has no graphics card and draws 7 frames a second.
+  "asking mpv" in the panel says what it is on a real PC. If it is above 2 ms, let mpv send
+  its news instead of asking.
 - Saving the history every ten seconds happens between two frames. The log says if it is slow.
 - When Lamma moves to a newer eframe, delete `vendor/eframe` (see `LAMMA.md` there).
 

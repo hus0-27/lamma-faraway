@@ -383,9 +383,8 @@ impl Player {
     }
 
     /// Like [`Player::get_f64`], for drawing things that hardly ever change (the film's length,
-    /// its shape): the answer may be half a second old. Each question to mpv waits for mpv's
-    /// own thread, which on a busy Windows computer took two milliseconds, sixteen times a
-    /// frame. Never for the place in the film or for whether it is paused.
+    /// its shape): the answer may be half a second old. A question waits for mpv's own thread,
+    /// on the thread that draws. Never for the place in the film or for whether it is paused.
     pub fn recent_f64(&self, name: &'static str) -> Option<f64> {
         match self.recent::<f64>(name, Kept::Number)? {
             Kept::Number(n) => Some(n),
