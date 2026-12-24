@@ -1,6 +1,7 @@
-//! The room check: `lamma --check-rooms 5 FILM` opens the real window, enters a room, watches
-//! the film with a stand-in friend, leaves, and does it again, the way a person would. At the
+//! The room check: `lamma --check-rooms 5 [FILM]` opens the real window, enters a room, watches
+//! the film (or a small one of its own) with a stand-in friend, leaves, and does it again, the way a person would. At the
 //! end it must still be in the library. It says how smoothly the film ran each time.
+//! LAMMA_CHECK_WATCH and LAMMA_CHECK_REST are the seconds in the film and in the library.
 //!
 //! For tests only. Nothing leaves this computer, and it keeps its own empty profile.
 
@@ -30,6 +31,27 @@ pub fn prepare() -> Option<std::path::PathBuf> {
     let folder = std::env::temp_dir().join(format!("lamma-room-check-{}", std::process::id()));
     let _ = std::fs::create_dir_all(&folder);
     Some(folder)
+}
+
+/// A minute of a bar crossing a grey picture, for when no film is given.
+pub fn own_film(folder: &std::path::Path) -> Option<String> {
+    use std::io::Write;
+    const W: usize = 160;
+    const H: usize = 90;
+    let path = folder.join("Check Film 2020.y4m");
+    let mut file = std::io::BufWriter::new(std::fs::File::create(&path).ok()?);
+    file.write_all(b"YUV4MPEG2 W160 H90 F24:1 Ip A1:1 C420jpeg\n").ok()?;
+    for frame in 0..24 * 60 {
+        let mut picture = vec![90u8; W * H];
+        for row in picture.chunks_mut(W) {
+            let at = frame * 2 % (W - 8);
+            row[at..at + 8].fill(230);
+        }
+        picture.resize(W * H + 2 * (W / 2) * (H / 2), 128);
+        file.write_all(b"FRAME\n").ok()?;
+        file.write_all(&picture).ok()?;
+    }
+    Some(path.to_string_lossy().into_owned())
 }
 
 enum Step {
@@ -86,20 +108,28 @@ pub struct RoomCheck {
     film: Option<String>,
     watch: Duration,
     friend: Option<Friend>,
-    /// Frames drawn since this step began.
+    /// Frames drawn since this step began, and the processor time used up to then.
     frames: u32,
+    processor: Duration,
+    /// How long to stay in the library between rooms.
+    rest: Duration,
+    /// Characters' sheets unpacked before this step.
+    unpacked: u32,
 }
 
 impl RoomCheck {
     pub fn new(rooms: u32) -> Self {
         let watch = std::env::var("LAMMA_CHECK_WATCH").ok().and_then(|v| v.parse().ok()).unwrap_or(6.0);
-        Self { rooms, done: 0, step: Step::Entering, since: Instant::now(), film: None, watch: Duration::from_secs_f32(watch), friend: None, frames: 0 }
+        let rest = std::env::var("LAMMA_CHECK_REST").ok().and_then(|v| v.parse().ok()).unwrap_or(1.5);
+        Self { rooms, done: 0, step: Step::Entering, since: Instant::now(), film: None, watch: Duration::from_secs_f32(watch), friend: None, frames: 0, processor: diag::processor_time(), rest: Duration::from_secs_f32(rest), unpacked: 0 }
     }
 
     fn go(&mut self, step: Step) {
         self.step = step;
         self.since = Instant::now();
         self.frames = 0;
+        self.processor = diag::processor_time();
+        self.unpacked = crate::ld::avatar::sheets_unpacked();
     }
 }
 
@@ -160,7 +190,7 @@ impl App {
             Step::Watching => {
                 if check.since.elapsed() >= check.watch {
                     let (all, own) = diag::memory().unwrap_or_default();
-                    say(&format!("room {}: {} · memory {all} MB ({own} MB its own)", check.done + 1, self.diag.line()));
+                    say(&format!("room {}: {:.0}% of one processor · {} · memory {all} MB ({own} MB its own)", check.done + 1, (diag::processor_time() - check.processor).as_secs_f32() / check.since.elapsed().as_secs_f32() * 100.0, self.diag.line()));
                     // The same thing the room menu's "Leave room" does.
                     self.leave_room();
                     check.go(Step::Leaving);
@@ -177,7 +207,13 @@ impl App {
             }
             Step::Library => {
                 // Some time in the library, drawn more than once: a crash on the way there counts.
-                if check.since.elapsed() > Duration::from_millis(1500) && check.frames > 3 {
+                if check.since.elapsed() > check.rest && check.frames > 3 {
+                    say(&format!("library {}: window {:.0}/s, {:.0}% of one processor", check.done + 1, check.frames as f32 / check.since.elapsed().as_secs_f32(), (diag::processor_time() - check.processor).as_secs_f32() / check.since.elapsed().as_secs_f32() * 100.0));
+                    let again = crate::ld::avatar::sheets_unpacked() - check.unpacked;
+                    if again > 20 {
+                        say(&format!("TOO BUSY: the library unpacked {again} characters' sheets; it should need each only once"));
+                        std::process::exit(3);
+                    }
                     check.done += 1;
                     if check.done >= check.rooms {
                         say(&format!("OK: left {} rooms and still in the library", check.done));

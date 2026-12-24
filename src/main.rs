@@ -238,6 +238,7 @@ impl App {
 
         // lamma [--profile NAME] [--name NAME] [--create | --join CODE] [--sub SUBTITLES] [FILE]
         // `--profile NAME` keeps a separate name, history and saved chat.
+        let mut check_film = check_folder.as_deref().and_then(room_check::own_film);
         let data_folder = check_folder.or_else(|| history::data_folder(profile_asked().as_deref()));
         let mut session = Session::new(cc.egui_ctx.clone(), player, data_folder);
         let prefs = &mut session.prefs;
@@ -274,6 +275,7 @@ impl App {
                 _ => first_file = Some(arg),
             }
         }
+        let first_file = first_file.or_else(|| check_film.take());
 
         if std::env::var_os(REOPENED).is_some() {
             session.toast("Lamma had a problem and opened again. Rejoin takes you back to the room.".into());

@@ -186,6 +186,34 @@ fn memory_bytes() -> Option<(u64, u64)> {
     None
 }
 
+/// Processor time this app has used so far, over all its threads.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+pub fn processor_time() -> Duration {
+    // Fields 14 and 15 of /proc/self/stat, in hundredths of a second, after the name in brackets.
+    let ticks = std::fs::read_to_string("/proc/self/stat").ok().and_then(|text| {
+        let rest = text.rsplit_once(')')?.1.split_whitespace().collect::<Vec<_>>();
+        Some(rest.get(11)?.parse::<u64>().ok()? + rest.get(12)?.parse::<u64>().ok()?)
+    });
+    Duration::from_millis(ticks.unwrap_or(0) * 10)
+}
+
+#[cfg(windows)]
+pub fn processor_time() -> Duration {
+    use windows_sys::Win32::Foundation::FILETIME;
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes};
+    let zero = FILETIME { dwLowDateTime: 0, dwHighDateTime: 0 };
+    let (mut made, mut ended, mut kernel, mut user) = (zero, zero, zero, zero);
+    // SAFETY: four places to write to, all ours.
+    unsafe { GetProcessTimes(GetCurrentProcess(), &mut made, &mut ended, &mut kernel, &mut user) };
+    let of = |t: FILETIME| (u64::from(t.dwHighDateTime) << 32) | u64::from(t.dwLowDateTime);
+    Duration::from_nanos((of(kernel) + of(user)) * 100)
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "android", windows)))]
+pub fn processor_time() -> Duration {
+    Duration::ZERO
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -209,6 +209,11 @@ impl App {
             }));
         });
         ui.add_space(30.0);
+        // Hand the characters' pictures back before the sections below ask for them. Without
+        // them each section started from nothing on every frame: a new thread to unpack a
+        // character's sheet, dozens of times a second, for as long as the library was open.
+        // It began with the first friend in the list, so right after leaving a first film.
+        self.avatars = avatars;
         self.friends_section(ui);
         self.lists_section(ui);
 
@@ -526,7 +531,6 @@ impl App {
         }
         ui.add_space(28.0);
         self.art.tmdb_credit(ui);
-        self.avatars = avatars;
 
         if let Some(season) = pick_season {
             if let Some(open) = &mut self.open_show {

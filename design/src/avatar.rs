@@ -130,6 +130,14 @@ pub(crate) fn options() -> TextureOptions {
     }
 }
 
+/// How many times an art sheet was unpacked since the app started. There are twenty sheets,
+/// so a number that keeps growing means a kit is being thrown away and started over.
+pub fn sheets_unpacked() -> u32 {
+    UNPACKED.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+static UNPACKED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
 /// Holds the character textures. Keep one in your `App`.
 #[derive(Default)]
 pub struct AvatarKit {
@@ -166,6 +174,7 @@ impl AvatarKit {
             None => {
                 let (send, arriving) = std::sync::mpsc::channel();
                 let wake = ctx.clone();
+                UNPACKED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 std::thread::spawn(move || {
                     let _ = send.send(decode(per_character!("art", "webp", c)));
                     wake.request_repaint();
