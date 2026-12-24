@@ -177,6 +177,10 @@ impl App {
             }
             Step::Waiting => {
                 if self.stage == Stage::Lobby && !self.ready && !self.members.is_empty() && self.my_duration() > 0.0 {
+                    // From the beginning each time: the film may be shorter than all the rooms together.
+                    if let Some(p) = &self.player {
+                        p.seek_to(0.0);
+                    }
                     self.act(Act::ToggleReady);
                 }
                 if self.stage == Stage::Watching {

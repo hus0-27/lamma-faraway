@@ -4,7 +4,8 @@
 use glow::HasContext as _;
 use libmpv2::Mpv;
 use libmpv2_sys as sys;
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::ffi::{CStr, c_char, c_int, c_void};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -119,7 +120,22 @@ pub struct Player {
     frame_ready: Arc<AtomicBool>,
     /// Questions asked of mpv since [`Player::take_asked`], and the time they took.
     asked: Cell<(u32, Duration)>,
+    /// Answers that hardly ever change, kept for a moment: see [`Player::recent_f64`].
+    kept: RefCell<HashMap<&'static str, (Instant, Kept)>>,
+    /// When the open film was opened: its answers are still settling for a while after that.
+    opened: Cell<Instant>,
 }
+
+#[derive(Clone)]
+enum Kept {
+    Number(f64),
+    Words(String),
+}
+
+/// How long an answer that hardly ever changes is good for.
+const KEEP: Duration = Duration::from_millis(500);
+/// A film that was just opened is asked about afresh every time.
+const SETTLING: Duration = Duration::from_secs(4);
 
 impl Player {
     /// `loader` finds OpenGL's functions by name; `ctx` is asked to draw again for each new frame.
@@ -221,7 +237,7 @@ impl Player {
         };
         let texture_id = frame_tex(texture);
 
-        let mut player = Self { mpv, render, gl, fbo, texture, texture_id, size: [0, 0], frame_ready, asked: Cell::new((0, Duration::ZERO)) };
+        let mut player = Self { mpv, render, gl, fbo, texture, texture_id, size: [0, 0], frame_ready, asked: Cell::new((0, Duration::ZERO)), kept: RefCell::default(), opened: Cell::new(Instant::now()) };
         player.resize([16, 16]);
         Ok(player)
     }
@@ -305,6 +321,8 @@ impl Player {
     }
 
     pub fn load(&self, path: &str, play: bool) {
+        self.opened.set(Instant::now());
+        self.kept.borrow_mut().clear();
         *FETCHING.lock().unwrap() = None;
         let _ = self.mpv.set_property("cache", "auto");
         let _ = self.mpv.set_property("force-media-title", "");
@@ -316,6 +334,8 @@ impl Player {
     /// ahead and waits by itself whenever playback catches up with what has
     /// arrived.
     pub fn load_fetching(&self, download: Arc<crate::fetch::Download>, play: bool) {
+        self.opened.set(Instant::now());
+        self.kept.borrow_mut().clear();
         let _ = self.mpv.set_property("force-media-title", download.name.as_str());
         *FETCHING.lock().unwrap() = Some(download);
         let _ = self.mpv.set_property("cache", "yes");
@@ -351,6 +371,36 @@ impl Player {
         self.ask(name)
     }
 
+    fn recent<T: libmpv2::GetData>(&self, name: &'static str, pack: impl Fn(T) -> Kept) -> Option<Kept> {
+        if let Some((at, answer)) = self.kept.borrow().get(name) {
+            if at.elapsed() < KEEP && self.opened.get().elapsed() > SETTLING {
+                return Some(answer.clone());
+            }
+        }
+        let answer = self.ask::<T>(name).map(pack)?;
+        self.kept.borrow_mut().insert(name, (Instant::now(), answer.clone()));
+        Some(answer)
+    }
+
+    /// Like [`Player::get_f64`], for drawing things that hardly ever change (the film's length,
+    /// its shape): the answer may be half a second old. Each question to mpv waits for mpv's
+    /// own thread, which on a busy Windows computer took two milliseconds, sixteen times a
+    /// frame. Never for the place in the film or for whether it is paused.
+    pub fn recent_f64(&self, name: &'static str) -> Option<f64> {
+        match self.recent::<f64>(name, Kept::Number)? {
+            Kept::Number(n) => Some(n),
+            Kept::Words(_) => None,
+        }
+    }
+
+    /// Like [`Player::recent_f64`], for words (the title, the file).
+    pub fn recent_string(&self, name: &'static str) -> Option<String> {
+        match self.recent::<String>(name, Kept::Words)? {
+            Kept::Words(words) => Some(words),
+            Kept::Number(_) => None,
+        }
+    }
+
     pub fn get_i64(&self, name: &str) -> Option<i64> {
         self.ask(name)
     }
@@ -361,14 +411,14 @@ impl Player {
 
     /// The subtitle tracks of the open video: (id, label, selected).
     pub fn sub_tracks(&self) -> Vec<(i64, String, bool)> {
-        let count = self.mpv.get_property::<i64>("track-list/count").unwrap_or(0);
+        let count = self.get_i64("track-list/count").unwrap_or(0);
         let mut tracks = Vec::new();
         for n in 0..count {
             let field = |name: &str| self.get_string(&format!("track-list/{n}/{name}"));
             if field("type").as_deref() != Some("sub") {
                 continue;
             }
-            let Ok(id) = self.mpv.get_property::<i64>(&format!("track-list/{n}/id")) else { continue };
+            let Some(id) = self.get_i64(&format!("track-list/{n}/id")) else { continue };
             let lang = field("lang").map(|code| language(&code).map_or(code, str::to_string));
             let label = match (field("title"), lang) {
                 (Some(title), Some(lang)) if title.eq_ignore_ascii_case(&lang) => lang,
@@ -376,7 +426,7 @@ impl Player {
                 (Some(one), None) | (None, Some(one)) => one,
                 (None, None) => format!("Track {id}"),
             };
-            let selected = self.mpv.get_property::<bool>(&format!("track-list/{n}/selected")).unwrap_or(false);
+            let selected = self.get_bool(&format!("track-list/{n}/selected"));
             tracks.push((id, label, selected));
         }
         tracks
@@ -407,15 +457,15 @@ impl Player {
 
     /// The audio tracks of the open video: (id, label, selected).
     pub fn audio_tracks(&self) -> Vec<(i64, String, bool)> {
-        let count = self.mpv.get_property::<i64>("track-list/count").unwrap_or(0);
+        let count = self.get_i64("track-list/count").unwrap_or(0);
         let mut tracks = Vec::new();
         for n in 0..count {
             let field = |name: &str| self.get_string(&format!("track-list/{n}/{name}"));
             if field("type").as_deref() != Some("audio") {
                 continue;
             }
-            let Ok(id) = self.mpv.get_property::<i64>(&format!("track-list/{n}/id")) else { continue };
-            let channels = self.mpv.get_property::<i64>(&format!("track-list/{n}/demux-channel-count")).ok().map(|c| match c {
+            let Some(id) = self.get_i64(&format!("track-list/{n}/id")) else { continue };
+            let channels = self.get_i64(&format!("track-list/{n}/demux-channel-count")).map(|c| match c {
                 1 => "mono".to_string(),
                 2 => "stereo".to_string(),
                 6 => "5.1".to_string(),
@@ -433,7 +483,7 @@ impl Player {
                 Some(c) => format!("{name} · {c}"),
                 None => name,
             };
-            let selected = self.mpv.get_property::<bool>(&format!("track-list/{n}/selected")).unwrap_or(false);
+            let selected = self.get_bool(&format!("track-list/{n}/selected"));
             tracks.push((id, label, selected));
         }
         tracks

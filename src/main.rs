@@ -592,7 +592,7 @@ impl eframe::App for App {
             }
         }
         if let Some(p) = &self.player {
-            let title = p.get_string("media-title").map_or("Lamma Faraway".to_string(), |t| format!("{t} · Lamma Faraway"));
+            let title = p.recent_string("media-title").map_or("Lamma Faraway".to_string(), |t| format!("{t} · Lamma Faraway"));
             // Only when it changes: sending it asks for another frame, so sending it every
             // frame kept the whole window drawing flat out, even in an idle library.
             if title != self.window_title {

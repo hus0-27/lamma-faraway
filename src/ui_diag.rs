@@ -35,7 +35,7 @@ impl App {
         }
         // Under the room's line, above everything, and never in the way of a click.
         let painter = ctx.layer_painter(egui::LayerId::new(Order::Tooltip, Id::new("diagnostics")));
-        let mono = |words: &str, tint: Color32| painter.layout(words.to_owned(), theme::mono(text::SMALL), tint, 560.0);
+        let mono = |words: &str, tint: Color32| painter.layout(words.to_owned(), theme::mono(text::SMALL), tint, 600.0);
         let rows: Vec<_> = self.panel.lines.iter().map(|(name, value)| (mono(name, color::TEXT_2), mono(value, color::WOOL))).collect();
         let height: f32 = rows.iter().map(|(_, v)| v.size().y + 5.0).sum();
         let width = rows.iter().map(|(_, v)| v.size().x).fold(0.0, f32::max) + 92.0;
@@ -69,7 +69,7 @@ impl App {
             let dropped = p.get_i64("frame-drop-count").unwrap_or(0) + p.get_i64("decoder-frame-drop-count").unwrap_or(0);
             lines.push(("Shown", format!("{:.1} a second · {dropped} dropped · {} late or early of {}", self.diag.film.per_second(), self.diag.uneven, self.diag.film_frames)));
         }
-        lines.push(("Window", format!("{:.0} a second · {:.1} ms each, worst {:.1} (film {:.1}, blur {:.1})", self.diag.gap.per_second(), self.diag.work.average(), self.diag.work.worst(), self.diag.film.average(), self.diag.blur.average())));
+        lines.push(("Window", format!("{:.0} a second · {:.1} ms each, worst {:.1} (film {:.1}, blur {:.1}, asking mpv {:.1})", self.diag.gap.per_second(), self.diag.work.average(), self.diag.work.worst(), self.diag.film.average(), self.diag.blur.average(), self.diag.asks.average())));
         let (refused, _) = eframe::missed_frames();
         if refused > 0 {
             lines.push(("Refused", format!("{refused} frames, by the graphics card")));
