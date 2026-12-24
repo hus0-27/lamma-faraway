@@ -186,6 +186,31 @@ fn memory_bytes() -> Option<(u64, u64)> {
     None
 }
 
+/// How many times a second the screen this window is on redraws, where the system says so.
+#[cfg(windows)]
+pub fn screen_rate() -> Option<u32> {
+    use windows_sys::Win32::Graphics::Gdi::{DEVMODEW, ENUM_CURRENT_SETTINGS, EnumDisplaySettingsW, GetMonitorInfoW, MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MONITORINFOEXW, MonitorFromWindow};
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetActiveWindow;
+    // SAFETY: plain structs of numbers, with their true sizes in them; no window means the main screen.
+    unsafe {
+        let screen = MonitorFromWindow(GetActiveWindow(), MONITOR_DEFAULTTOPRIMARY);
+        let mut about: MONITORINFOEXW = std::mem::zeroed();
+        about.monitorInfo.cbSize = std::mem::size_of::<MONITORINFOEXW>() as u32;
+        if GetMonitorInfoW(screen, (&raw mut about).cast::<MONITORINFO>()) == 0 {
+            return None;
+        }
+        let mut mode: DEVMODEW = std::mem::zeroed();
+        mode.dmSize = std::mem::size_of::<DEVMODEW>() as u16;
+        // 0 and 1 mean "whatever the hardware does".
+        (EnumDisplaySettingsW(about.szDevice.as_ptr(), ENUM_CURRENT_SETTINGS, &mut mode) != 0 && mode.dmDisplayFrequency > 1).then_some(mode.dmDisplayFrequency)
+    }
+}
+
+#[cfg(not(windows))]
+pub fn screen_rate() -> Option<u32> {
+    None
+}
+
 /// Processor time this app has used so far, over all its threads.
 #[cfg(any(target_os = "linux", target_os = "android"))]
 pub fn processor_time() -> Duration {

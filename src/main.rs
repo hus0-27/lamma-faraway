@@ -11,6 +11,7 @@ mod art;
 mod emoji;
 mod room_check;
 mod ui_common;
+mod ui_diag;
 mod ui_friends;
 mod ui_lists;
 mod ui_home;
@@ -191,6 +192,8 @@ struct App {
     window_title: String,
     /// The graphics card and its driver, by name.
     graphics: String,
+    /// The hidden panel that shows those numbers.
+    panel: ui_diag::Panel,
     /// `--check-rooms`: a test that enters and leaves rooms by itself.
     room_check: Option<room_check::RoomCheck>,
 }
@@ -345,6 +348,7 @@ impl App {
             focus_dock: false,
             tray_hold: None,
             diag: diag::Diag::default(),
+            panel: Default::default(),
             room_check: room_check::asked().map(room_check::RoomCheck::new),
         }
     }
@@ -495,6 +499,9 @@ impl eframe::App for App {
         if refused > 0 {
             report::note(&format!("the graphics card refused {refused} frames, lastly: {}", report::clean(&why.unwrap_or_default())));
         }
+        if self.screen_key == 5 {
+            self.log_how_it_ran();
+        }
         self.record_history();
         if let Some(blur) = &self.blur {
             blur.destroy();
@@ -611,6 +618,9 @@ impl eframe::App for App {
             Page::Main => 5,
         };
         if key != self.screen_key {
+            if self.screen_key == 5 {
+                self.log_how_it_ran();
+            }
             report::note(["", "in settings", "in the identity page", "in the lobby", "in the library", "in the film"][usize::from(key)]);
             self.screen_key = key;
             self.screen_since = Instant::now();
@@ -641,6 +651,7 @@ impl eframe::App for App {
             _ => {}
         }
         ld::keymap::sheet_window(ctx, &mut self.show_keys);
+        self.diagnostics(ctx);
         self.who.tick(ctx);
         // The moments between screens, over whatever is under them.
         self.connect_moment(ctx);
