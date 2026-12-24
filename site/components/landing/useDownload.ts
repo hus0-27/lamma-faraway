@@ -1,19 +1,10 @@
 'use client';
 import { useEffect, useState } from 'react';
+import { osOf, type Os } from '@/lib/os';
 import type { Kind, PublicRelease } from '@/lib/release';
 import { mb } from '@/lib/site';
 
-export type Os = 'mac' | 'windows' | 'android' | 'ios' | 'linux' | 'other';
-
-export function detectOs(): Os {
-  const ua = navigator.userAgent;
-  if (/Android/i.test(ua)) return 'android';
-  if (/iPhone|iPad|iPod/i.test(ua)) return 'ios';
-  if (/Mac/i.test(ua)) return 'mac';
-  if (/Win/i.test(ua)) return 'windows';
-  if (/Linux/i.test(ua)) return 'linux';
-  return 'other';
-}
+export const detectOs = (): Os => osOf(navigator.userAgent, navigator.maxTouchPoints);
 
 /** Whether this Mac has an Intel chip. Chrome and Edge say; Safari and Firefox don't, and count as no. */
 export async function isIntelMac(): Promise<boolean> {

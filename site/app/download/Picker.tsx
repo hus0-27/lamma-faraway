@@ -2,8 +2,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { Face } from '@/components/Face';
 import { DownloadGlyph } from '@/components/landing/Hero';
-import { APPLE_ONLY, detectOs, isIntelMac, type Os } from '@/components/landing/useDownload';
+import { APPLE_ONLY, detectOs, isIntelMac } from '@/components/landing/useDownload';
 import { OS_NAMES, OsLogo, type OsName } from '@/components/Os';
+import { SendLink } from '@/components/SendLink';
+import type { Os } from '@/lib/os';
 import type { Kind, PublicRelease } from '@/lib/release';
 import { mb, REPO_URL } from '@/lib/site';
 
@@ -17,8 +19,8 @@ const STEPS: Record<'mac' | 'windows', string[]> = {
   windows: ['Run the installer.', 'First time only: if Windows shows “Windows protected your PC”, press More info, then Run anyway.', 'Open Lamma. Allow it on private networks when Windows asks, so friends can reach your room.'],
 };
 
-export function Picker({ release, soon, error }: { release: PublicRelease | null; soon?: string; error: boolean }) {
-  const [found, setFound] = useState<Os>('other');
+export function Picker({ release, os: guess, soon, error }: { release: PublicRelease | null; os: Os; soon?: string; error: boolean }) {
+  const [found, setFound] = useState<Os>(guess);
   const [chip, setChip] = useState<Chip>('arm');
   const [tab, setTab] = useState<'mac' | 'windows'>('mac');
   const [tuned, setTuned] = useState(false);   // the TV has landed on your system's channel
@@ -46,6 +48,7 @@ export function Picker({ release, soon, error }: { release: PublicRelease | null
   const mine: OsName | null = found === 'mac' || found === 'windows' || found === 'android' ? found : null;
   const macKind: Kind = chip === 'arm' ? 'mac-arm' : 'mac-intel';
   const file = (k: Kind) => release?.files[k];
+  const away = found === 'ios' || (found === 'android' && !file('android')); // a phone Lamma doesn't run on yet
   const intelToo = !!file('mac-intel'); // the chip switch appears with the first Intel file
   // Without the list, the release's own page on GitHub; it has nothing for an Intel Mac as far as we know.
   const hrefFor = (k: Kind) => (file(k) ? `/get/${k}` : !release && k !== 'mac-intel' ? `${REPO_URL}/releases/tag/latest` : undefined);
@@ -80,7 +83,7 @@ export function Picker({ release, soon, error }: { release: PublicRelease | null
         ) : (
           <span className="mt-6 inline-flex min-h-[52px] w-full max-w-[220px] items-center justify-center rounded-full bg-white/6 px-4 text-[16px] font-semibold leading-tight text-dim">{os === 'android' ? 'Coming soon' : kind === 'mac-intel' ? APPLE_ONLY : 'Not built yet'}</span>
         )}
-        {own && os === 'android' && !href && <p className="mt-4 max-w-[26ch] text-balance text-[14px] leading-snug text-mist">It’s on the way. Until then, Lamma runs on your Mac or Windows computer.</p>}
+
 
         {os === 'mac' && intelToo && (
           <div role="radiogroup" aria-label="Which Mac" className="mt-4 inline-flex rounded-full bg-white/6 p-1">
@@ -132,6 +135,12 @@ export function Picker({ release, soon, error }: { release: PublicRelease | null
               ? <>The download list is out of reach for a moment. Try again shortly, or use <a href={`${REPO_URL}/releases`} className="font-semibold text-amber underline underline-offset-4">the releases page on GitHub</a>.</>
               : 'That download isn’t built yet. Here’s everything that is.'}
           </p>
+        )}
+        {away && (
+          <div className="mx-auto mb-12 mt-4 flex max-w-[340px] flex-col items-center gap-5 text-center">
+            <p className="text-[17px] leading-snug text-mist">Lamma runs on Mac and Windows.{found === 'android' && <><br />Android is on the way.</>}</p>
+            <SendLink phone path="/download" label="Send this to my computer" />
+          </div>
         )}
         <div className="mx-auto mt-6 grid max-w-[980px] gap-5 sm:grid-cols-3">{(['mac', 'windows', 'android'] as OsName[]).map(tile)}</div>
         <p className="tc mt-6 text-center">{[release?.version, `macOS ${release?.macMin ?? '15'} or later`, 'Windows 10 and 11'].filter(Boolean).join(' · ')}</p>

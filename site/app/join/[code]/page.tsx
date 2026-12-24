@@ -1,8 +1,11 @@
 import type { Metadata } from 'next';
+import { headers } from 'next/headers';
 import Link from 'next/link';
 import { InviteTicket } from '@/components/InviteTicket';
 import { PageShell } from '@/components/PageShell';
-import { CopyInvite } from './CopyInvite';
+import { SendLink } from '@/components/SendLink';
+import { osOf } from '@/lib/os';
+import { publicRelease } from '@/lib/release';
 
 // /join/<code>?h=<host>&f=<film>&n=<people>&w=<note>&p=<TMDB poster path>
 // Everything shown comes from the link itself; nothing is looked up or kept.
@@ -37,6 +40,9 @@ export async function generateMetadata(props: Props): Promise<Metadata> {
 
 export default async function Join(props: Props) {
   const { code, host, film, note, people, poster } = await read(props);
+  // A phone Lamma doesn't run on yet needs the invite moved to a computer. Android phones stop being one with their first release.
+  const os = osOf((await headers()).get('user-agent') ?? '');
+  const phone = os === 'ios' || (os === 'android' && !(await publicRelease())?.files.android);
   const short = code ? `${code.slice(0, 4)}-${code.slice(4, 8)}`.toUpperCase() : 'LAMMA';
   const art = poster ? `https://image.tmdb.org/t/p/w500${poster}` : !film || film === 'The Long Ridge' ? '/art/p-poster.webp' : '/art/p-moon.webp';
   return (
@@ -58,18 +64,26 @@ export default async function Join(props: Props) {
               </div>
               {!code && <p className="mt-8 text-[16px] text-mist">This link has no room code in it. Ask whoever sent it to press Copy invite in Lamma again.</p>}
 
-              <div className="rise-in mt-12 grid gap-4 sm:grid-cols-2" style={{ ['--i' as string]: 6 }}>
-                <div className="flex flex-col gap-3 rounded-[24px] bg-ink p-6 ring-1 ring-white/8">
-                  <p className="text-[19px] font-semibold">Have Lamma?</p>
-                  <p className="text-[16px] leading-relaxed text-mist">Copy the invite, open Lamma, and paste it into Join a room.</p>
-                  <CopyInvite code={code} />
+              {phone ? (
+                <div className="rise-in mt-12 flex max-w-[460px] flex-col gap-3 rounded-[24px] bg-ink p-6 ring-1 ring-white/8" style={{ ['--i' as string]: 6 }}>
+                  <p className="text-[19px] font-semibold">Open it on your computer</p>
+                  <p className="text-[16px] leading-relaxed text-mist">Lamma runs on Mac and Windows. Send yourself this invite and open it there.</p>
+                  <SendLink phone label="Send this to my computer" disabled={!code} />
                 </div>
-                <div className="flex flex-col gap-3 rounded-[24px] bg-ink p-6 ring-1 ring-white/8">
-                  <p className="text-[19px] font-semibold">Don’t have Lamma yet?</p>
-                  <p className="text-[16px] leading-relaxed text-mist">It’s free, and the room waits.</p>
-                  <Link href="/download" className="press btn-ghost mt-auto inline-flex h-12 w-fit items-center rounded-full px-6 text-[15px] font-semibold">Get Lamma</Link>
+              ) : (
+                <div className="rise-in mt-12 grid gap-4 sm:grid-cols-2" style={{ ['--i' as string]: 6 }}>
+                  <div className="flex flex-col gap-3 rounded-[24px] bg-ink p-6 ring-1 ring-white/8">
+                    <p className="text-[19px] font-semibold">Have Lamma?</p>
+                    <p className="text-[16px] leading-relaxed text-mist">Copy the invite, open Lamma, and paste it into Join a room.</p>
+                    <SendLink phone={false} label="Copy the invite" disabled={!code} />
+                  </div>
+                  <div className="flex flex-col gap-3 rounded-[24px] bg-ink p-6 ring-1 ring-white/8">
+                    <p className="text-[19px] font-semibold">Don’t have Lamma yet?</p>
+                    <p className="text-[16px] leading-relaxed text-mist">It’s free, and the room waits.</p>
+                    <Link href="/download" className="press btn-ghost mt-auto inline-flex h-12 w-fit items-center rounded-full px-6 text-[15px] font-semibold">Get Lamma</Link>
+                  </div>
                 </div>
-              </div>
+              )}
               <p className="mt-8 max-w-[62ch] text-[14px] leading-relaxed text-dim">You’ll need your own copy of the film, or a friend in the room can send theirs. Only share files you have the right to. The room lives on your friends’ computers, not on this website: this page only shows the invite.</p>
             </div>
           </main>
