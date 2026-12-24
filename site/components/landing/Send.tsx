@@ -44,14 +44,16 @@ export function Send() {
 
   return (
     <section ref={root} className="relative">
-      <div data-pin className="relative flex min-h-[100svh] flex-col justify-center overflow-hidden md:h-[100svh]">
-        <div className="col relative z-10 pt-24 md:absolute md:inset-x-0 md:top-0 md:pt-[14svh]">
+      {/* Three arrangements of the same scene. Wide windows: text over the sky, painting along the bottom, card on the sea.
+          Upright tablets: painting along the bottom, text and card centred in what is left above it. Phones: one after the other. */}
+      <div data-pin className="relative flex min-h-[100svh] flex-col justify-center overflow-hidden md:h-[100svh] md:portrait:pb-[42.4vw]">
+        <div className="col relative z-10 pt-[clamp(72px,11svh,96px)] md:landscape:absolute md:landscape:inset-x-0 md:landscape:top-0 md:landscape:pt-[14svh]">
           <p className="eyebrow"><span className="text-dim">02</span>&ensp;no copy? no problem</p>
           <h2 className="mt-4 max-w-[13ch] text-[clamp(34px,4.2vw,58px)] font-semibold leading-[1.02] tracking-[-0.035em]">A friend sends it straight to you.</h2>
           <p className="mt-5 max-w-[42ch] text-[clamp(16px,1.35vw,19px)] leading-[1.55] text-mist">The film goes from their computer to yours, in its original quality. No uploading it anywhere, no waiting for a link.</p>
         </div>
 
-        <div className="relative mt-10 aspect-[1527/647] w-full md:absolute md:inset-x-0 md:bottom-0 md:mt-0">
+        <div className="relative mt-[46px] aspect-[1527/647] w-full md:absolute md:inset-x-0 md:bottom-0 md:mt-0">
           <img src="/art/coasts.webp" alt="Two cabins on far shores of a sea at night, a full moon between them" className="absolute inset-0 h-full w-full object-cover" loading="lazy" />
           <div className="pointer-events-none absolute inset-x-0 top-0 h-[45%] bg-gradient-to-b from-night to-transparent" />
           <svg viewBox="0 0 1527 647" preserveAspectRatio="xMidYMid slice" className="absolute inset-0 h-full w-full" aria-hidden="true">
@@ -71,15 +73,17 @@ export function Send() {
             </g>
           </svg>
 
-          <div className="pointer-events-none absolute right-[3%] top-[-6%] flex flex-col items-end gap-2 md:top-[36%]">
+          {/* Never over the moon or the film's path: above and below the painting on phones, either side of the moon on upright tablets. */}
+          <div className="pointer-events-none absolute right-[3%] max-md:bottom-[calc(100%-18px)] md:portrait:bottom-[88%] md:landscape:top-[36%]">
             <p data-say="rania" className="bubble invisible opacity-0"><Face kind="cloud" mood="sad" size={36} /><b style={{ color: CAST.rania.ink }}>Rania</b> wait, I don’t have it</p>
           </div>
-          <div className="pointer-events-none absolute left-[3%] top-[20%] md:top-[46%]">
+          <div className="pointer-events-none absolute left-[3%] max-md:top-[calc(100%-14px)] md:portrait:bottom-[88%] md:landscape:top-[46%]">
             <p data-say="hussam" className="bubble invisible opacity-0"><Face kind="llama" size={36} /><b style={{ color: CAST.hussam.ink }}>Hussam</b> sending it. same quality as mine</p>
           </div>
         </div>
 
-        <div className="col relative z-10 mb-16 mt-8 md:absolute md:inset-x-0 md:bottom-[5svh] md:mb-0"><div className="max-w-[440px]">
+        {/* On wide windows the card starts where Hussam's rocks end, at 18% of the painting. */}
+        <div className="col relative z-10 mb-4 mt-[42px] md:mb-0 md:portrait:mt-12 md:landscape:absolute md:landscape:inset-x-0 md:landscape:bottom-[5svh] md:landscape:mt-0"><div className="max-w-[440px] md:landscape:ml-[max(0px,calc(18vw-max(0px,(100vw-1200px)/2)-clamp(20px,4vw,48px)))]">
           <div className="rounded-2xl border border-white/10 bg-ink/80 p-4 shadow-2xl backdrop-blur-xl">
             <div className="flex items-center justify-between text-[14px]">
               <span className="font-semibold">The Long Ridge.mkv</span>
