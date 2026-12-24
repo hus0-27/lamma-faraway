@@ -32,6 +32,8 @@ const SAY: { who: Who; text: string; mood?: Mood; at: number }[] = [
 
 const LAYOUT = {
   wide: { w: 184, h: 262, gap: 150, tilt: 6.5, drop: 20, top: 84, faces: 58, token: 22, status: 474, stage: 500, need: 1170 },
+  // Upright tablets: the posters overlap a little more, so the same shelf fits the width at a larger scale.
+  tall: { w: 184, h: 262, gap: 116, tilt: 6.5, drop: 20, top: 84, faces: 58, token: 22, status: 474, stage: 500, need: 966 },
   narrow: { w: 96, h: 137, gap: 44, tilt: 6, drop: 9, top: 62, faces: 46, token: 20, status: 278, stage: 304, need: 404 },
 };
 
@@ -47,9 +49,9 @@ export function Pick() {
 
     const mm = gsap.matchMedia();
     // `still` is only here so that a narrow window with reduced motion matches something: matchMedia skips the scene otherwise.
-    mm.add({ wide: MQ.wide, motion: MQ.motion, still: MQ.still }, (ctx) => {
-      const { wide, motion } = ctx.conditions as { wide: boolean; motion: boolean };
-      const L = wide ? LAYOUT.wide : LAYOUT.narrow;
+    mm.add({ wide: MQ.wide, tall: MQ.tall, motion: MQ.motion, still: MQ.still }, (ctx) => {
+      const { wide, tall, motion } = ctx.conditions as { wide: boolean; tall: boolean; motion: boolean };
+      const L = tall ? LAYOUT.tall : wide ? LAYOUT.wide : LAYOUT.narrow;
       const posters = gsap.utils.toArray<HTMLElement>('[data-poster]');
       const lifts = gsap.utils.toArray<HTMLElement>('[data-lift]');
       const tokens = gsap.utils.toArray<HTMLElement>('[data-token]');
@@ -142,17 +144,18 @@ export function Pick() {
 
   return (
     <section ref={root} id="how" className="relative">
-      <div data-shelf className="relative flex h-[100svh] flex-col overflow-hidden pb-5 pt-[clamp(76px,11svh,120px)]">
+      {/* On upright tablets the heading, the shelf and the message stay together in the middle, instead of leaving the lower half empty. */}
+      <div data-shelf className="relative flex h-[100svh] flex-col overflow-hidden pb-5 pt-[clamp(76px,11svh,120px)] md:portrait:justify-center md:portrait:pt-16">
         <SectionHead n="01" kicker="the shelf" title="Everyone’s films, one shared shelf.">
           The films on each friend’s computer show up in the room. Everyone votes, and the room picks together.
         </SectionHead>
 
         {/* The room talking it over: beside the heading on wide screens, one line at a time under the shelf on small ones. */}
-        <div className="pointer-events-none absolute top-[clamp(84px,12svh,132px)] z-30 hidden flex-col items-end gap-2 lg:flex" style={{ right: 'calc(max(0px, (100vw - 1200px) / 2) + clamp(20px, 4vw, 48px))' }}>
+        <div className="pointer-events-none absolute top-[clamp(84px,12svh,132px)] z-30 hidden flex-col items-end gap-2 lg:landscape:flex" style={{ right: 'calc(max(0px, (100vw - 1200px) / 2) + clamp(20px, 4vw, 48px))' }}>
           {SAY.map((s, n) => <p key={n} data-say className="bubble invisible opacity-0">{bubble(s)}</p>)}
         </div>
 
-        <div data-stage className="relative mt-[clamp(14px,3svh,36px)] min-h-0 flex-1">
+        <div data-stage className="relative mt-[clamp(14px,3svh,36px)] min-h-0 flex-1 md:portrait:mt-[5svh] md:portrait:h-[calc(100vw*500/966)] md:portrait:max-h-[560px] md:portrait:flex-initial">
           <div data-scene className="absolute left-1/2 top-0 w-0">
             {WHO.map((w) => (
               <div key={w} data-voter className="absolute left-0 top-0">
@@ -182,7 +185,7 @@ export function Pick() {
           </div>
         </div>
 
-        <div className="pointer-events-none grid h-[52px] shrink-0 place-items-center lg:hidden">
+        <div className="pointer-events-none grid h-[52px] shrink-0 place-items-center md:portrait:mt-6 lg:landscape:hidden">
           {SAY.map((s, n) => <p key={n} data-say-small className="bubble invisible opacity-0 [grid-area:1/1]">{bubble(s)}</p>)}
         </div>
       </div>
