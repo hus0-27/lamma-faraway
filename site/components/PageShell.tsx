@@ -7,7 +7,7 @@ export function PageShell({ children, cta = true }: { children: React.ReactNode;
   return (
     <div className="min-h-screen">
       <header className="relative z-20 mx-auto flex h-20 max-w-[1200px] items-center justify-between px-[clamp(20px,4vw,48px)]">
-        <Link href="/" className="tap flex items-center gap-2.5 text-[18px] font-semibold tracking-tight"><LogoMark size={30} color="#FFB547" /> Lamma</Link>
+        <Link href="/" prefetch={false} className="tap flex items-center gap-2.5 text-[18px] font-semibold tracking-tight"><LogoMark size={30} color="#FFB547" /> Lamma</Link>
         <nav className="flex items-center gap-1 text-[14px] font-medium text-mist">
           <Link href="/party" className="tap press rounded-full px-3.5 py-2.5 hover:text-cream">Party guide</Link>
           <Link href="/terms" className="tap press hidden rounded-full px-3.5 py-2.5 hover:text-cream sm:block">Terms</Link>
