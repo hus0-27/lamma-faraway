@@ -319,6 +319,11 @@ impl Player {
         let _ = self.mpv.set_property("force-media-title", download.name.as_str());
         *FETCHING.lock().unwrap() = Some(download);
         let _ = self.mpv.set_property("cache", "yes");
+        // Everything that has arrived is on this disk already, so mpv needs only a little of
+        // it in memory: some seconds ahead, and enough behind for a short step back. (Left to
+        // itself it keeps 150 MB ahead and 50 MB behind.)
+        let _ = self.mpv.set_property("demuxer-max-bytes", 32 * 1024 * 1024_i64);
+        let _ = self.mpv.set_property("demuxer-max-back-bytes", 8 * 1024 * 1024_i64);
         let _ = self.mpv.set_property("pause", !play);
         let _ = self.mpv.command("loadfile", &["lamma://movie", "replace"]);
     }
