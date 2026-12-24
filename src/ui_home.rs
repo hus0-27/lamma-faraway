@@ -12,6 +12,9 @@ fn weekday(unix_seconds: i64) -> String {
     chrono::DateTime::from_timestamp(unix_seconds, 0).map(|t| t.with_timezone(&chrono::Local).format("%a %-d %b").to_string()).unwrap_or_default()
 }
 
+/// How wide, in pixels, the library keeps its posters.
+const POSTER_W: u32 = 216;
+
 fn here_path(path: &str) -> bool {
     std::path::Path::new(path).exists()
 }
@@ -49,6 +52,9 @@ impl App {
             let missing: Vec<String> = self.history.movies.iter().filter_map(|m| m.poster.clone()).filter(|p| !self.history_posters.contains_key(p)).take(2).collect();
             for path in missing {
                 let texture = std::fs::read(history::poster_file(folder, &path)).ok().and_then(|bytes| image::load_from_memory(&bytes).ok()).map(|picture| {
+                    // Shown 54 points wide: a copy of 216 pixels is sharp on any screen. The full
+                    // poster took 2 MB of memory for each film ever watched.
+                    let picture = if picture.width() > POSTER_W { picture.resize(POSTER_W, u32::MAX, image::imageops::FilterType::Triangle) } else { picture };
                     let rgba = picture.to_rgba8();
                     let pixels = egui::ColorImage::from_rgba_unmultiplied([rgba.width() as usize, rgba.height() as usize], &rgba);
                     ui.ctx().load_texture(format!("history{path}"), pixels, egui::TextureOptions::LINEAR)
