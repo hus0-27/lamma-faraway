@@ -187,7 +187,7 @@ export function Pick() {
                 <Face kind={CAST[w].kind} mood={w === 'rania' ? 'adore' : 'happy'} size={22} className="rounded-full ring-2 ring-night max-md:!h-5 max-md:!w-5" />
               </div>
             ))}
-            <p data-status data-won="0" className="tc absolute left-0 top-0 whitespace-nowrap transition-colors duration-200 data-[won=1]:text-amber">the room is voting</p>
+            <p data-status data-won="0" className="tc absolute left-0 top-0 whitespace-nowrap transition-colors duration-200 data-[won=1]:!text-amber">the room is voting</p>
           </div>
         </div>
 

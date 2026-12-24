@@ -14,7 +14,7 @@ const START = 41 * 60 + 12;
 function Screen({ className = '', portrait = false }: { className?: string; portrait?: boolean }) {
   const bar = (
     <div className={portrait ? 'flex items-center gap-2 px-2.5 pt-2' : 'absolute inset-x-2 bottom-2 flex items-center gap-2'}>
-      <span data-sync className="tc rounded bg-black/55 px-1.5 py-0.5 text-[10px] text-cream">{hms(START)}</span>
+      <span data-sync className="tc rounded bg-black/55 px-1.5 py-0.5 !text-cream">{hms(START)}</span>
       <span className="h-[3px] flex-1 overflow-hidden rounded-full bg-white/25"><span data-sync-bar className="block h-full origin-left rounded-full bg-amber" style={{ transform: `scaleX(${START / FILM.length})` }} /></span>
     </div>
   );
