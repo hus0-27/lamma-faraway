@@ -130,6 +130,15 @@ To try a room alone, open two windows:
 
 Press ? in the app for the keyboard shortcuts.
 
+### When something goes wrong
+
+- **Ctrl+Shift+D** (Cmd+Shift+D on a Mac) shows a panel with numbers: the graphics card, the
+  screen's rate, who decodes the film, dropped and late frames, drift, memory. Hidden by default.
+- **`lamma-log.txt`** in Lamma's data folder (Windows: `%APPDATA%\Lamma Faraway`; Mac:
+  `~/Library/Application Support/Lamma Faraway`) lists the steps, and where a crash happened.
+  No film, name, message or invite code is in it, and nothing sends it anywhere.
+- `docs/WINDOWS-TEST.md` is a ten-step test to send to a friend on Windows.
+
 To see the design system by itself:
 
     cd design && cargo run --release --example gallery
@@ -142,7 +151,9 @@ macOS, on your own Mac (an app with its icon, plus a .dmg):
     bash scripts/make-mac-app.sh             (packs mpv inside, to share; needs `brew install dylibbundler`)
 
 Windows and macOS installers are built by GitHub (`.github/workflows/build.yml`)
-on every push; they appear on the repository's Releases page, under "Latest build".
+on every push to main; they appear on the repository's Releases page, under "Latest build".
+A test build of the Windows app: on GitHub, Actions → Build apps → Run workflow → pick a branch.
+The installer is then on that run's page under "Artifacts", and the Releases page stays as it is.
 Neither is signed by a paid developer certificate, so each system warns once
 on first open.
 
@@ -157,6 +168,12 @@ A `tmdb-key.txt` in Lamma's data folder still wins over the built-in one.
 
 Runs two room members on one machine and checks chat, reactions and ping.
 Also fetches a file between two apps and checks the copy is identical.
+
+    lamma --check-rooms 5 [FILM]
+
+opens the real window, watches with a stand-in friend, leaves, and repeats; it must still be
+in the library at the end. It prints how smoothly the film ran and what it cost. `cargo test`
+runs it too where there is a screen (elsewhere: set `LAMMA_WINDOW_TESTS=1`).
 
 ## Layout
 

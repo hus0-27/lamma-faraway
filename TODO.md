@@ -1,5 +1,35 @@
 # Lamma to-do
 
+## Windows fixes, 24 December (branch fix/windows)
+
+What a friend saw on Windows: leaving a room closed the app, playback was a bit jittery, and
+it used about 400 MB.
+
+**Should be fixed, needs a test on his PC** (`docs/WINDOWS-TEST.md`):
+- The library unpacked characters' pictures again on every frame, in a new thread each time,
+  as soon as there was one friend in the list, so right after leaving a first film together.
+  Very likely the reason for the crash, and for part of the memory. A Mac was fast enough to
+  hide it.
+- One frame refused by the graphics driver closed the app without a word (in eframe, the window
+  library). Now it is drawn again. Our copy with the fix is in `vendor/eframe`.
+- If Lamma does crash on Windows, it opens again in the library, and `lamma-log.txt` says where.
+- The window was drawn flat out all the time, even in an idle library, because its title was
+  sent on every frame. Over the film it is now drawn once per film frame.
+- The frosted glass is blurred only while a glass control is on screen.
+- Less memory: a film being fetched (150 MB ahead, now 32), and the library's posters.
+
+**New**: Ctrl+Shift+D (Cmd+Shift+D on a Mac) shows the diagnostics panel. `lamma --check-rooms 5`
+enters and leaves rooms by itself. A test build of the Windows app can be made from any branch.
+
+**Left to look at, once there are numbers from a real PC**:
+- Hardware decoding copies each frame back through the processor (`auto-copy-safe`). For 4K a
+  direct way may be better on some graphics cards; it needs testing on each kind.
+- Saving the history every ten seconds happens between two frames. The log says if it is slow.
+- When Lamma moves to a newer eframe, delete `vendor/eframe` (see `LAMMA.md` there).
+
+**For the Android branch when it merges main**: `Player::render` now returns whether the picture
+changed, and `GlassBlur::update_if_seen` can replace `update`. Both old calls still work.
+
 ## Done on 17 December (desktop and website)
 
 ### Invitations as a cinematic screen: desktop done, Android to do
