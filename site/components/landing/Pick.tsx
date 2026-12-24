@@ -2,7 +2,8 @@
 import { useRef } from 'react';
 import { CAST, type Mood, type Who } from '@/lib/faces';
 import { Face } from '../Face';
-import { gsap, MQ, useGSAP } from './gsap';
+import { gsap, MQ, ScrollTrigger, useGSAP } from './gsap';
+import { playhead } from './playhead';
 import { SectionHead } from './SectionHead';
 
 const POSTERS = [
@@ -23,6 +24,10 @@ const FIRST: Record<Who, number> = { hussam: 2, yacine: 0, rania: 3, amine: 1, l
 const VOTE_AT = WHO.map((_, k) => 0.8 + k * 0.7);
 const ROUND = 5.9; // …then the others come round…
 const WON = 8.3; //  …and the film is chosen.
+// Where the story may rest when the scroll does, never with a vote in the air:
+// so what we watching? · two votes · four votes · all six · the room has come round · chosen
+const RESTS = [0.7, 2.2, 3.6, 5.6, 8.28, 9.9];
+const PACE = 1.25; // how much quicker than the evening it plays: a vote takes about a second
 const SAY: { who: Who; text: string; mood?: Mood; at: number }[] = [
   { who: 'yacine', text: 'so what we watching?', at: 0.15 },
   { who: 'amine', text: 'Glow. trust me', at: 3.0 },
@@ -102,7 +107,8 @@ export function Pick() {
         .to(posters, { x: (i) => fan(i).x, y: (i) => fan(i).y, rotation: (i) => fan(i).rotation, autoAlpha: 1, duration: 1.1, ease: 'expo.out', stagger: { each: 0.06, from: 'center' } }, 0.1)
         .from(status, { autoAlpha: 0, duration: 0.4 }, 0.9);
 
-      // Held on screen: the scroll plays the vote, forwards and back.
+      // Held on screen while the vote plays, forwards and back.
+      const hold = ScrollTrigger.create({ trigger: shelf, start: 'top top', end: '+=190%', pin: true, anticipatePin: 1 });
       let told = '';
       const tell = () => {
         const t = tl.time();
@@ -111,10 +117,7 @@ export function Pick() {
         if (text === told) return;
         told = text; status.textContent = text; status.dataset.won = t >= WON + 0.3 ? '1' : '0';
       };
-      const tl = gsap.timeline({
-        defaults: { ease: 'power2.inOut' }, onUpdate: tell,
-        scrollTrigger: { trigger: shelf, start: 'top top', end: '+=190%', scrub: 0.6, pin: true, anticipatePin: 1 },
-      });
+      const tl = gsap.timeline({ defaults: { ease: 'power2.inOut' }, onUpdate: tell });
       WHO.forEach((_, k) => {
         tl.to(faces[k], { keyframes: { scale: [1, 1.3, 1] }, duration: 0.5, ease: 'power1.inOut' }, VOTE_AT[k] - 0.1)
           .to(tokens[k], { autoAlpha: 1, duration: 0.1, ease: 'none' }, VOTE_AT[k])
@@ -132,9 +135,12 @@ export function Pick() {
         .to(lifts[WIN], { scale: 1.07, y: -8, duration: 0.7, ease: 'back.out(1.6)' }, WON)
         .to(tokens, { y: '+=6', duration: 0.5 }, WON)
         .fromTo('[data-winner]', { autoAlpha: 0 }, { autoAlpha: 1, duration: 0.4, ease: 'none' }, WON + 0.25)
-        .to({}, { duration: 0.9 });
+        .to({}, { duration: RESTS[RESTS.length - 1] - WON - 0.7 });
 
-      return () => window.removeEventListener('resize', fit);
+      // Each beat is asked for a little early, so the film is chosen before the shelf scrolls away.
+      const reel = gsap.timeline({ paused: true }).add(tl.timeScale(PACE));
+      const stop = playhead(reel, RESTS.map((t) => t / PACE), () => Math.min(1, hold.progress * 1.2));
+      return () => { stop(); window.removeEventListener('resize', fit); };
     });
   }, { scope: root });
 

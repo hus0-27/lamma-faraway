@@ -2,11 +2,15 @@
 import { useRef } from 'react';
 import { CAST } from '@/lib/faces';
 import { Face } from '../Face';
-import { gsap, MQ, useGSAP } from './gsap';
+import { gsap, MQ, ScrollTrigger, useGSAP } from './gsap';
+import { playhead } from './playhead';
 
 // The painting is 1527 × 647: Hussam's hut on the left, Rania's cabin on the right.
 const ARC = 'M150 468 C 430 60, 1120 40, 1414 486';
 const SIZE = 2.1; // GB
+// Where the story may rest when the scroll does, never with the film in the air: both have spoken · it has landed · checked
+const RESTS = [0.2, 0.86, 1.02];
+const PACE = 1 / 7; // the story below is written from 0 to 1; this gives it the evening's clock
 
 export function Send() {
   const root = useRef<HTMLElement>(null);
@@ -15,10 +19,8 @@ export function Send() {
     const pct = root.current!.querySelector<HTMLElement>('[data-pct]')!;
     const mm = gsap.matchMedia();
     mm.add(MQ.motion, () => {
-      const tl = gsap.timeline({
-        defaults: { ease: 'none' },
-        scrollTrigger: { trigger: root.current, start: 'top top', end: '+=170%', scrub: 0.6, pin: '[data-pin]', anticipatePin: 1 },
-      });
+      const hold = ScrollTrigger.create({ trigger: root.current, start: 'top top', end: '+=170%', pin: '[data-pin]', anticipatePin: 1 });
+      const tl = gsap.timeline({ defaults: { ease: 'none' } });
       const bubble = { autoAlpha: 1, y: 0, scale: 1, duration: 0.06, ease: 'back.out(1.6)' };
       const progress = { p: 0 };
       tl.fromTo('[data-say="rania"]', { autoAlpha: 0, y: 10, scale: 0.96 }, bubble, 0.04)
@@ -33,6 +35,9 @@ export function Send() {
         .fromTo('[data-glow]', { autoAlpha: 0 }, { autoAlpha: 1, duration: 0.08 }, 0.82)
         .fromTo('[data-done]', { autoAlpha: 0, y: 12, scale: 0.96 }, { autoAlpha: 1, y: 0, scale: 1, duration: 0.08, ease: 'back.out(1.6)' }, 0.88)
         .to({}, { duration: 0.06 });
+      // Once sent, the film flies the whole way by itself. Asked for a little early, so it lands before the scene scrolls away.
+      const reel = gsap.timeline({ paused: true }).add(tl.timeScale(PACE));
+      return playhead(reel, RESTS.map((t) => t / PACE), () => Math.min(1, hold.progress * 1.2));
     });
     mm.add(MQ.still, () => {
       gsap.set('[data-say], [data-done], [data-glow]', { autoAlpha: 1 });
