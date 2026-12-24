@@ -92,7 +92,7 @@ export function Guide({ android }: { android: boolean }) {
           <span className="text-[15px] text-dim">I’m on</span>
           <div role="radiogroup" aria-label="Your device" className="inline-flex rounded-full bg-ink p-1 ring-1 ring-white/10">
             {(['mac', 'windows', 'android'] as OsName[]).map((d) => (
-              <button key={d} type="button" role="radio" aria-checked={os === d} onClick={() => setOs(d)} className={`press inline-flex min-h-[44px] items-center gap-2 rounded-full px-4 text-[15px] font-medium ${os === d ? 'bg-cream text-ink' : 'text-mist hover:text-cream'}`}>
+              <button key={d} type="button" role="radio" aria-checked={os === d} onClick={() => setOs(d)} className={`press inline-flex min-h-[44px] items-center gap-2 rounded-full px-4 max-[400px]:gap-1.5 max-[400px]:px-3 max-[350px]:[&>svg]:hidden text-[15px] font-medium ${os === d ? 'bg-cream text-ink' : 'text-mist hover:text-cream'}`}>
                 <OsLogo os={d} size={20} />{d === 'mac' ? 'Mac' : OS_NAMES[d]}
               </button>
             ))}
