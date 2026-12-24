@@ -261,7 +261,7 @@ export function Seat({ dl }: { dl: Download }) {
         <div className="relative z-10 mx-auto mt-20 flex max-w-[1240px] flex-col items-center gap-3 px-6 text-center">
           <p className="max-w-[40ch] text-[clamp(18px,1.7vw,24px)] font-medium leading-snug text-cream">{mine ? 'Your seat’s saved. Bring the film.' : 'Take the empty seat, then bring your friends.'}</p>
           <a href={href} onClick={start} className="press btn-amber mt-2 inline-flex h-[54px] items-center gap-2.5 rounded-full px-7 text-[16px] font-semibold"><DownloadGlyph />{label}</a>
-          <DownloadNote dl={dl} className="text-balance" />
+          <DownloadNote dl={dl} />
         </div>
       </div>
 
