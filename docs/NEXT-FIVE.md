@@ -1,7 +1,8 @@
 # The next five tasks
 
 24 December 2026. Each block is one prompt: paste it into a new session. They come from `TODO.md` and, on the branch `android`, `android/TODO.md`.
-`CLAUDE.md` is read by itself. No task pushes to `main` or merges: a push to `main` builds the installers and deploys the website.
+`CLAUDE.md` is read by itself only on a branch that holds it: merge `docs/pro-ready` first, or add to each prompt "first read the rules: `git show origin/docs/pro-ready:CLAUDE.md`" (the branches
+`android` and `landing-polish` need that line until they take in `main`). No task pushes to `main` or merges: a push to `main` builds the installers and deploys the website.
 
 | No. | Task | Needs |
 |---|---|---|
@@ -29,7 +30,7 @@ Stop: push to landing-polish and tell him it is ready. Do not merge; the merge p
 Repository hus0-27/lamma-faraway. Start from origin/android on a new branch check/android-into-main. Do not merge into main.
 Read: android/README.md, android/TODO.md, and git diff origin/main...origin/android -- core design src TODO.md. Do not read the phone screens in android/rust one by one.
 Question: does anything in core/ or design/ change what the desktop app does or how it looks? The message list Body in core/src/net.rs must be untouched, or only longer at the end.
-Run: LAMMA_NO_RELAY=1 cargo test -p lamma_core; cd design && cargo test; cd android/rust && cargo test. On Linux first: apt-get update && apt-get install libmpv-dev.
+Run, each from the top folder: LAMMA_NO_RELAY=1 cargo test -p lamma_core; (cd design && cargo test); (cd android/rust && cargo test). On Linux first: apt-get update && apt-get install libmpv-dev.
 Write docs/android-into-main.md, at most 40 lines: each shared file that changed, what it means for the desktop in plain words, what to look at on the Mac (the icons for 10 seconds and send), and the test counts.
 Proof: the three test commands with their counts, or the exact reason one could not run.
 Stop: push the branch, open a draft pull request into android, and stop. Hussam looks at the desktop app on his Mac and decides about the merge.
