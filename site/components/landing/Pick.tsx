@@ -165,7 +165,8 @@ export function Pick() {
                   <div className="relative h-full w-full transition-[translate] duration-200 ease-[cubic-bezier(.23,1,.32,1)] group-hover:-translate-y-2.5">
                     <div className="relative h-full w-full overflow-hidden rounded-[12px] bg-ink shadow-[0_24px_60px_-20px_rgba(0,0,0,.8)] ring-1 ring-white/10 md:rounded-[18px]">
                       <img src={`/art/p-${p.id}.webp`} alt={`Poster for ${p.title}`} className="h-full w-full object-cover" loading="lazy" />
-                      <figcaption className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/80 to-transparent px-2 pb-2 pt-8 text-[10px] font-semibold tracking-tight md:px-3 md:pb-2.5 md:text-[13px]">{p.title}</figcaption>
+                      {/* On the edge its neighbours leave uncovered. */}
+                      <figcaption className={`absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/80 to-transparent px-2 pb-2 pt-8 text-[10px] font-semibold tracking-tight md:px-3 md:pb-2.5 md:text-[13px] ${i > WIN ? 'text-right max-md:pl-[50%] max-md:pr-1 max-md:leading-[1.15] max-md:[word-spacing:9em]' : ''}`}>{p.title}</figcaption>
                     </div>
                     {i === WIN && <span data-winner className="pointer-events-none invisible absolute inset-0 rounded-[12px] opacity-0 shadow-[0_0_0_3px_#FFB547,0_0_70px_rgba(255,181,71,.5)] md:rounded-[18px]" />}
                   </div>
