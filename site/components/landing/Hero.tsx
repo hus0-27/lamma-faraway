@@ -65,6 +65,7 @@ export function Hero({ dl }: { dl: Download }) {
     const world = root.current!.querySelector<HTMLElement>('[data-world]')!;
 
     // Cover the window with the painting, keeping the TV in view on any shape of screen.
+    // .hero-world in globals.css says the same in CSS, so the painting is in place before any script: change both together.
     const place = () => {
       const vw = stage.clientWidth, vh = stage.clientHeight;
       const s = Math.max(vw / W, vh / H);
@@ -140,7 +141,7 @@ export function Hero({ dl }: { dl: Download }) {
   return (
     <section ref={root} id="top" className="relative" aria-label="A small planet with friends’ homes, each with a lit window, all watching the same floating TV">
       <div data-stage className="relative h-[100svh] w-full overflow-hidden bg-[#0C0A11]">
-        <div data-world className="absolute left-0 top-0 will-change-transform" style={{ width: W, height: H }}>
+        <div data-world className="hero-world absolute left-0 top-0 will-change-transform" style={{ width: W, height: H }}>
           {/* The TV's picture sits behind the painting and shows through its cut-out screen. */}
           <div data-screen className="absolute overflow-hidden bg-[#0B0A12]" style={{ left: SCREEN.x - 5, top: SCREEN.y - 5, width: SCREEN.w + 10, height: SCREEN.h + 10 }}>
             {CHANNELS.map((c, i) => (

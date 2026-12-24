@@ -99,6 +99,17 @@ body { font-family: var(--font-sans); -webkit-font-smoothing: antialiased; text-
 .kbd { display: inline-flex; align-items: center; justify-content: center; min-width: 30px; height: 28px; padding: 0 8px; border-radius: 8px; background: var(--color-ink); color: var(--color-cream); font-family: var(--font-mono); font-size: 12.5px; font-weight: 500; box-shadow: inset 0 -2px 0 rgba(255,255,255,.12); }
 .chip { display: inline-flex; align-items: center; gap: 8px; min-height: 36px; padding: 0 14px; border-radius: 18px; background: #fff; color: var(--color-ink); font-size: 14px; font-weight: 500; box-shadow: 0 6px 18px -10px rgba(0,0,0,.35); }
 
+/* The hero's painting covers the window from the first paint (Hero.tsx takes over with the same sums).
+   tan(atan2(a, b)) is a / b without the units; browsers too old for it wait for the script, as before. */
+@property --vw { syntax: '<length>'; inherits: true; initial-value: 0px; }
+@property --vh { syntax: '<length>'; inherits: true; initial-value: 0px; }
+.hero-world {
+  --vw: 100vw; --vh: 100svh;
+  --s: max(tan(atan2(var(--vw), 1412px)), tan(atan2(var(--vh), 789px)));
+  transform-origin: 0 0;
+  transform: translate(calc((var(--vw) - 1412px * var(--s)) / 2), min(0px, (var(--vh) - 789px * var(--s)) * .55)) scale(var(--s));
+}
+
 /* Hero words: on wide screens they fit the sky between the page edge and the TV, whatever the window's shape. */
 .hero-words { container-type: inline-size; }
 .hero-words h1 { font-size: clamp(44px, 12.5vw, 76px); }
@@ -122,8 +133,11 @@ html[data-held] .story-sheet { margin-top: -100svh; }
 .splash { position: fixed; inset: 0; z-index: 70; display: grid; place-items: center; background: var(--color-night); animation: splash-out .4s ease 7s forwards; }
 .splash-set { display: grid; justify-items: center; gap: 26px; animation: splash-in .5s var(--ease-out-soft) .22s both; }
 .splash-set svg { animation: splash-hum 2.4s ease-in-out infinite; }
-.splash-bar { width: 132px; height: 3px; border-radius: 3px; overflow: hidden; background: rgba(242,235,221,.14); }
-.splash-bar > span { display: block; height: 100%; border-radius: 3px; background: linear-gradient(90deg, #FFB547, #FF9ACB); transform: scaleX(0); transform-origin: left; transition: transform .4s var(--ease-out-soft); }
+.splash-bar { width: 132px; height: 3px; border-radius: 3px; overflow: hidden; background: linear-gradient(90deg, #FFB547, #FF9ACB); }
+/* The empty part slides off the bar: a third of the way by itself, from the first paint, and the rest as the pictures arrive. */
+.splash-bar > span { display: block; height: 100%; animation: splash-creep 6s cubic-bezier(.2, .6, .4, 1) .3s both; }
+.splash-bar > span > span { display: block; height: 100%; background: #2E2C2E; transition: transform .4s var(--ease-out-soft); }
+@keyframes splash-creep { to { transform: translateX(34%) } }
 .splash[data-state=leaving] { opacity: 0; pointer-events: none; transition: opacity .42s ease; animation: none; }
 .splash[data-state=leaving] .splash-set { transform: scale(1.12); transition: transform .42s var(--ease-out-soft); }
 @keyframes splash-in { from { opacity: 0; scale: .94 } to { opacity: 1; scale: 1 } }

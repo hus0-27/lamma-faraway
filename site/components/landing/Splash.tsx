@@ -28,7 +28,7 @@ export function Splash() {
     const pictures = Array.from(document.querySelectorAll<HTMLImageElement>('img[data-first]'));
     const waits: Promise<unknown>[] = [document.fonts.ready, ...pictures.map((p) => p.decode().catch(() => {}))];
     let here = 0;
-    waits.forEach((w) => w.then(() => { here++; if (bar.current) bar.current.style.transform = `scaleX(${here / waits.length})`; }));
+    waits.forEach((w) => w.then(() => { here++; if (bar.current) bar.current.style.transform = `translateX(${(here / waits.length) * 66}%)`; }));
     Promise.all(waits).then(leave);
     timers.push(setTimeout(leave, LONGEST));
     return () => timers.forEach(clearTimeout);
@@ -39,7 +39,7 @@ export function Splash() {
     <div className="splash" data-state={state} role="status" aria-label="Loading">
       <div className="splash-set">
         <LogoMark size={104} color="#FFB547" />
-        <span className="splash-bar"><span ref={bar} /></span>
+        <span className="splash-bar"><span><span ref={bar} /></span></span>
       </div>
     </div>
   );
