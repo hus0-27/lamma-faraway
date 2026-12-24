@@ -153,7 +153,8 @@ macOS, on your own Mac (an app with its icon, plus a .dmg):
 Windows and macOS installers are built by GitHub (`.github/workflows/build.yml`)
 on every push to main; they appear on the repository's Releases page, under "Latest build".
 A test build of the Windows app: on GitHub, Actions → Build apps → Run workflow → pick a branch.
-The installer is then on that run's page under "Artifacts", and the Releases page stays as it is.
+The app is then on that run's page under "Artifacts" for three days (unless the account's
+storage there is full), and the Releases page stays as it is.
 Neither is signed by a paid developer certificate, so each system warns once
 on first open.
 

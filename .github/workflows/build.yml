@@ -1,7 +1,7 @@
 # Builds the installable apps on real Windows and macOS machines.
 # From main: the results go to the repository's Releases page, under "Latest build".
 # Started by hand on another branch: a test build of the Windows app only. It is kept on that
-# run's own page (under "Artifacts") for two weeks and never touches the Releases page.
+# run's own page (under "Artifacts") for three days and never touches the Releases page.
 name: Build apps
 on:
   push:
@@ -78,12 +78,13 @@ jobs:
           if ($app.ExitCode -ne 0) { throw "the room check did not pass" }
       - name: Keep the test build on this page
         if: github.ref != 'refs/heads/main'
+        # Refused when the account's storage for such files is full; the checks above still count.
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: Lamma-Faraway-Windows-test
-          path: |
-            dist/Lamma-Faraway-Setup.exe
-          retention-days: 14
+          path: "dist/Lamma Faraway/"
+          retention-days: 3
       - name: Publish to the repository's Releases page
         if: github.ref == 'refs/heads/main'
         shell: pwsh

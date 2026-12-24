@@ -15,6 +15,7 @@ it used about 400 MB.
 - If Lamma does crash on Windows, it opens again in the library, and `lamma-log.txt` says where.
 - The window was drawn flat out all the time, even in an idle library, because its title was
   sent on every frame. Over the film it is now drawn once per film frame.
+- Each frame waited for sixteen answers from mpv, 30 ms on a busy Windows machine; now four.
 - The frosted glass is blurred only while a glass control is on screen.
 - Less memory: a film being fetched (150 MB ahead, now 32), and the library's posters.
 
