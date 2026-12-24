@@ -197,7 +197,9 @@ impl Player {
         let flag = frame_ready.clone();
         let callback: Box<dyn Fn() + Send + Sync> = Box::new(move || {
             flag.store(true, Ordering::Release);
-            ctx.request_repaint();
+            // "In a moment" rather than "now": egui answers "now" with two window frames, and
+            // the second one would only show the same film frame again.
+            ctx.request_repaint_after(Duration::from_micros(1));
         });
         // Lives as long as the app, like the render context itself.
         let callback = Box::into_raw(Box::new(callback));

@@ -205,7 +205,8 @@ impl App {
         // The picture is scaled into the area instead, which costs nothing.
         let screen = ctx.screen_rect();
         let started = Instant::now();
-        if p.render([(screen.width() * ppp).round() as i32, (screen.height() * ppp).round() as i32]) {
+        let new_picture = p.render([(screen.width() * ppp).round() as i32, (screen.height() * ppp).round() as i32]);
+        if new_picture {
             let period = p.get_f64("container-fps").filter(|fps| *fps > 1.0).map(|fps| (1000.0 / fps) as f32);
             self.diag.film_drawn(started.elapsed(), period);
         }
@@ -253,8 +254,9 @@ impl App {
         let buffering = p.buffering();
         if let Some(blur) = &mut self.blur {
             let started = Instant::now();
-            blur.update(film, film_size);
-            self.diag.blur.add(started.elapsed().as_secs_f32() * 1000.0);
+            if blur.update_if_seen(film, film_size, new_picture) {
+                self.diag.blur.add(started.elapsed().as_secs_f32() * 1000.0);
+            }
         }
         // While the picture is hidden, the frosted controls must not show it blurred either.
         let backdrop = if hidden.is_some() { Backdrop::None } else { self.blur.as_ref().map_or(Backdrop::None, |b| Backdrop::film(b, frame)) };
