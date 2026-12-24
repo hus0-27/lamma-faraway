@@ -187,13 +187,13 @@ export function Hero({ dl }: { dl: Download }) {
           <p className="mt-5 max-w-[34ch] text-[clamp(16px,1.4vw,19px)] leading-[1.45] text-mist lg:[@media(max-height:680px)]:hidden">
             Your own films, with friends far away. Same second, everyone on their own screen.
           </p>
-          <div className="mt-7 flex flex-wrap items-center gap-3">
+          <div className="mt-7 flex flex-wrap items-center gap-3 [@media(max-height:700px)]:mt-5">
             <a href={dl.href} onClick={dl.start} className="press btn-amber inline-flex h-[54px] items-center gap-2.5 rounded-full px-7 text-[16px] font-semibold">
               <DownloadGlyph /> {dl.label}
             </a>
             <a href="#how" className="hero-ghost press btn-ghost inline-flex h-[54px] items-center rounded-full px-6 text-[16px] font-medium">See an evening</a>
           </div>
-          <DownloadNote dl={dl} className={`mt-4 ${dl.help ? '' : '[@media(max-height:820px)]:hidden'}`} />
+          <DownloadNote dl={dl} className="mt-4" />
           </div>
         </div>
 

@@ -27,15 +27,16 @@ export function useDownload(release: PublicRelease | null) {
   const [intel, setIntel] = useState(false);
   const [started, setStarted] = useState(false);
   useEffect(() => { setOs(detectOs()); isIntelMac().then(setIntel); }, []);
-  const kind: Kind | null = os === 'mac' ? (intel ? 'mac-intel' : 'mac-arm') : os === 'windows' ? 'windows' : null;
+  const kind: Kind | null = os === 'mac' ? (intel ? 'mac-intel' : 'mac-arm') : os === 'windows' || os === 'android' ? os : null;
   const file = kind && release?.files[kind];
   const chip = !release?.files['mac-intel'] ? APPLE_ONLY : intel ? 'Intel' : 'Apple chip';
-  const label = os === 'mac' && (file || !intel) ? 'Download for macOS' : os === 'windows' ? 'Download for Windows' : 'Get Lamma';
+  const label = os === 'mac' && (file || !intel) ? 'Download for macOS' : os === 'windows' ? 'Download for Windows' : os === 'android' && file ? 'Download for Android' : 'Get Lamma';
   const href = file ? `/get/${kind}` : '/download';
   const meta = file
-    ? [release?.version, mb(file.size), os === 'mac' ? `macOS ${release?.macMin}+, ${chip}` : 'Windows 10 and 11'].filter(Boolean).join(' · ')
+    ? [release?.version, mb(file.size), os === 'mac' ? `macOS ${release?.macMin}+, ${chip}` : os === 'windows' ? 'Windows 10 and 11' : 'Android'].filter(Boolean).join(' · ')
     : intel ? `Mac: ${APPLE_ONLY}`
-    : os === 'android' || os === 'ios' ? 'Lamma runs on Mac and Windows. Android is on the way.' : 'Free for Mac and Windows';
+    : os !== 'android' && os !== 'ios' ? 'Free for Mac and Windows'
+    : release?.files.android ? 'For Mac, Windows and Android' : 'For Mac and Windows. Android soon.';
   return { os, href, label, meta, help: (started && file && FIRST_OPEN[os]) || null, start: () => setStarted(true) };
 }
 export type Download = ReturnType<typeof useDownload>;
