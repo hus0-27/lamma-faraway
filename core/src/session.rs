@@ -1693,6 +1693,7 @@ impl Session {
                         // The cancelled try has wound down; nothing of ours to tidy.
                         continue;
                     }
+                    crate::report::note("left the room");
                     self.room = RoomSettings { controller: None, ..self.prefs.room.clone() };
                     self.link = Link::Solo;
                     self.members.clear();
@@ -2489,6 +2490,7 @@ impl Session {
     }
 
     pub fn leave_room(&mut self) {
+        crate::report::note("leaving the room");
         self.record_history();
         // Where we stopped stays on the film for everyone, until we leave again.
         if let (Some(at), true) = (self.my_position(), self.file.is_some()) {

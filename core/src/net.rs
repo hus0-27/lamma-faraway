@@ -581,7 +581,8 @@ async fn room(invite: Option<String>, cmds: &mut mpsc::UnboundedReceiver<Cmd>, o
     for task in fetches {
         task.abort();
     }
-    broadcast(&sender, me, rand::random(), Body::Bye).await;
+    // Say goodbye, but never keep someone who is leaving waiting for the network.
+    let _ = tokio::time::timeout(Duration::from_secs(1), broadcast(&sender, me, rand::random(), Body::Bye)).await;
     tokio::time::sleep(Duration::from_millis(150)).await;
     Ok(())
 }

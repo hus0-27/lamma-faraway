@@ -22,7 +22,7 @@ mod ui_waits;
 
 use eframe::egui;
 use lamma_core::session::{Act, Link, Message, Page, Session, Stage, clock};
-use lamma_core::{diag, emoji_sets, history, media, net, player, settings, shows, subs, tmdb};
+use lamma_core::{diag, emoji_sets, history, media, net, player, report, settings, shows, subs, tmdb};
 use lamma_design as ld;
 use ld::identity::Identity;
 use net::Cmd;
@@ -38,6 +38,10 @@ fn opening_size() -> [f32; 2] {
 
 fn main() -> eframe::Result {
     let check_folder = room_check::prepare();
+    let opened = Instant::now();
+    if let Some(folder) = check_folder.clone().or_else(|| history::data_folder(profile_asked().as_deref())) {
+        report::start(&folder, &build_name());
+    }
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("Lamma Faraway")
@@ -48,7 +52,50 @@ fn main() -> eframe::Result {
         renderer: eframe::Renderer::Glow,
         ..Default::default()
     };
-    eframe::run_native("Lamma Faraway", options, Box::new(|cc| Ok(Box::new(App::new(cc, check_folder)))))
+    let run = std::panic::AssertUnwindSafe(|| eframe::run_native("Lamma Faraway", options, Box::new(|cc| Ok(Box::new(App::new(cc, check_folder))))));
+    let ended = std::panic::catch_unwind(run);
+    match &ended {
+        Ok(Ok(())) => {
+            report::closed();
+            return Ok(());
+        }
+        Ok(Err(error)) => report::note(&format!("CRASH: the window was lost: {}", report::clean(&error.to_string()))),
+        Err(_) => {} // the crash itself is already in the log
+    }
+    // Rather than vanish, come back in the library. Not when it fails right after opening:
+    // that would only go round and round. (The Mac keeps its own way of handling a crash.)
+    if !cfg!(target_os = "macos") && room_check::asked().is_none() && opened.elapsed() > Duration::from_secs(20) && open_again() {
+        report::note("opened again after the problem");
+        std::process::exit(1);
+    }
+    match ended {
+        Ok(result) => result,
+        Err(crash) => std::panic::resume_unwind(crash),
+    }
+}
+
+/// `--profile NAME`: a separate name, history and saved chat.
+fn profile_asked() -> Option<String> {
+    std::env::args().skip_while(|a| a != "--profile").nth(1)
+}
+
+/// Which Lamma this is: the version, and the exact code it was built from when GitHub built it.
+pub(crate) fn build_name() -> String {
+    let code = option_env!("GITHUB_SHA").and_then(|sha| sha.get(..7)).unwrap_or("own build");
+    format!("{} ({code})", env!("CARGO_PKG_VERSION"))
+}
+
+/// Set for the Lamma that opens after one that crashed.
+const REOPENED: &str = "LAMMA_REOPENED";
+
+/// Start Lamma afresh, as the same person, in the library.
+fn open_again() -> bool {
+    let Ok(me) = std::env::current_exe() else { return false };
+    let mut fresh = std::process::Command::new(me);
+    if let Some(profile) = profile_asked() {
+        fresh.args(["--profile", &profile]);
+    }
+    fresh.env(REOPENED, "1").spawn().is_ok()
 }
 
 struct App {
@@ -140,6 +187,8 @@ struct App {
     tray_hold: Option<(usize, Instant, bool)>,
     /// How the app is running: frames, costs, memory.
     diag: diag::Diag,
+    /// The graphics card and its driver, by name.
+    graphics: String,
     /// `--check-rooms`: a test that enters and leaves rooms by itself.
     room_check: Option<room_check::RoomCheck>,
 }
@@ -176,12 +225,20 @@ impl App {
             Ok(p) => (Some(p), None),
             Err(e) => (None, Some(e)),
         };
+        // The graphics card and its driver: most trouble on Windows starts there.
+        let graphics = cc.gl.as_ref().map(|gl| {
+            use eframe::glow::HasContext as _;
+            // SAFETY: plain questions to the drawing context that was just made.
+            unsafe { format!("{} · {}", gl.get_parameter_string(eframe::glow::RENDERER), gl.get_parameter_string(eframe::glow::VERSION)) }
+        });
+        report::note(&format!("graphics: {}", graphics.as_deref().unwrap_or("none")));
+        if error.is_some() {
+            report::note("the video player could not start");
+        }
 
         // lamma [--profile NAME] [--name NAME] [--create | --join CODE] [--sub SUBTITLES] [FILE]
         // `--profile NAME` keeps a separate name, history and saved chat.
-        let all_args: Vec<String> = std::env::args().collect();
-        let profile = all_args.iter().position(|a| a == "--profile").and_then(|i| all_args.get(i + 1)).cloned();
-        let data_folder = check_folder.or_else(|| history::data_folder(profile.as_deref()));
+        let data_folder = check_folder.or_else(|| history::data_folder(profile_asked().as_deref()));
         let mut session = Session::new(cc.egui_ctx.clone(), player, data_folder);
         let prefs = &mut session.prefs;
         prefs.ui_scale = prefs.ui_scale.clamp(0.8, 1.5);
@@ -218,7 +275,12 @@ impl App {
             }
         }
 
+        if std::env::var_os(REOPENED).is_some() {
+            session.toast("Lamma had a problem and opened again. Rejoin takes you back to the room.".into());
+        }
+
         Self {
+            graphics: graphics.unwrap_or_default(),
             session,
             quit_ask: None,
             calling_shown: None,
@@ -283,14 +345,14 @@ impl App {
     }
 
     fn skips_dialog(&mut self) {
-        let picked = rfd::FileDialog::new().add_filter("Skip files", &["mcf", "skp"]).pick_file();
+        let picked = report::waiting(|| rfd::FileDialog::new().add_filter("Skip files", &["mcf", "skp"]).pick_file());
         if let Some(path) = picked {
             self.share_skips(&path.to_string_lossy());
         }
     }
 
     fn subtitle_dialog(&mut self) {
-        let picked = rfd::FileDialog::new().add_filter("Subtitles", &["srt", "ass", "ssa", "vtt", "sub"]).pick_file();
+        let picked = report::waiting(|| rfd::FileDialog::new().add_filter("Subtitles", &["srt", "ass", "ssa", "vtt", "sub"]).pick_file());
         if let Some(path) = picked {
             self.share_subtitle(&path.to_string_lossy());
         }
@@ -336,7 +398,7 @@ impl App {
     }
 
     fn open_dialog(&mut self) {
-        let picked = rfd::FileDialog::new().add_filter("Video", &["mkv", "mp4", "avi", "mov", "webm", "m4v"]).pick_file();
+        let picked = report::waiting(|| rfd::FileDialog::new().add_filter("Video", &["mkv", "mp4", "avi", "mov", "webm", "m4v"]).pick_file());
         if let Some(path) = picked {
             self.open_path(&path.to_string_lossy());
         }
@@ -424,6 +486,10 @@ impl App {
 
 impl eframe::App for App {
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        let (refused, why) = eframe::missed_frames();
+        if refused > 0 {
+            report::note(&format!("the graphics card refused {refused} frames, lastly: {}", report::clean(&why.unwrap_or_default())));
+        }
         self.record_history();
         if let Some(blur) = &self.blur {
             blur.destroy();
@@ -432,6 +498,7 @@ impl eframe::App for App {
 
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         self.diag.frame_started();
+        report::busy(true);
         self.mind_room_check(ctx);
         if let (Some(tex), Some(p)) = (self.pending_texture.take(), &mut self.player) {
             p.texture_id = frame.register_native_glow_texture(tex);
@@ -534,6 +601,7 @@ impl eframe::App for App {
             Page::Main => 5,
         };
         if key != self.screen_key {
+            report::note(["", "in settings", "in the identity page", "in the lobby", "in the library", "in the film"][usize::from(key)]);
             self.screen_key = key;
             self.screen_since = Instant::now();
         }
@@ -574,6 +642,7 @@ impl eframe::App for App {
         }
         let asked = self.player.as_ref().map(Player::take_asked).unwrap_or_default();
         self.diag.frame_done(asked);
+        report::busy(false);
     }
 }
 
