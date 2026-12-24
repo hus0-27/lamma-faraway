@@ -33,7 +33,7 @@ export function Landing({ release }: { release: PublicRelease | null }) {
           <Spine />
           <Pick />
           <Send />
-          <Devices />
+          <Devices android={!!release?.files.android} />
           <Evening />
           <Moments />
           <Invite />
