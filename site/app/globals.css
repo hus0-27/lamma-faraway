@@ -28,6 +28,9 @@ body { font-family: var(--font-sans); -webkit-font-smoothing: antialiased; text-
 /* Press feedback that feels physical: quick, small, ease-out. */
 .press { transition: transform 160ms var(--ease-out-soft), background-color 200ms ease, box-shadow 200ms ease, color 200ms ease; }
 .press:active { transform: scale(.97); }
+/* Small to look at, never smaller than a fingertip to press. */
+.tap, .hesoken-mark, .hesoken-links a { position: relative; }
+.tap::before, .hesoken-mark::before, .hesoken-links a::before { content: ''; position: absolute; inset: min(0px, (100% - var(--tap, 44px)) / 2); }
 :focus-visible { outline: 2px solid var(--color-amber); outline-offset: 3px; border-radius: 999px; }
 
 .btn-amber { background: var(--color-amber); color: var(--color-ink); box-shadow: 0 0 0 0 rgba(255,181,71,0), 0 10px 30px -10px rgba(255,181,71,.55); }

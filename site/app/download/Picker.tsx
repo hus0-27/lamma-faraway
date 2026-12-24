@@ -88,7 +88,7 @@ export function Picker({ release, os: guess, soon, error }: { release: PublicRel
         {os === 'mac' && intelToo && (
           <div role="radiogroup" aria-label="Which Mac" className="mt-4 inline-flex rounded-full bg-white/6 p-1">
             {(['arm', 'intel'] as Chip[]).map((c) => (
-              <button key={c} type="button" role="radio" aria-checked={chip === c} onClick={() => setChip(c)} className={`press min-h-[36px] rounded-full px-3.5 text-[13px] font-medium ${chip === c ? 'bg-cream text-ink' : 'text-mist hover:text-cream'}`}>{c === 'arm' ? 'Apple chip' : 'Intel'}</button>
+              <button key={c} type="button" role="radio" aria-checked={chip === c} onClick={() => setChip(c)} className={`press min-h-[44px] rounded-full px-3.5 text-[13px] font-medium ${chip === c ? 'bg-cream text-ink' : 'text-mist hover:text-cream'}`}>{c === 'arm' ? 'Apple chip' : 'Intel'}</button>
             ))}
           </div>
         )}
@@ -150,7 +150,7 @@ export function Picker({ release, os: guess, soon, error }: { release: PublicRel
             <h2 className="text-[28px] font-semibold tracking-tight">Opening it the first time</h2>
             <div role="tablist" aria-label="System" className="inline-flex rounded-full bg-ink p-1 ring-1 ring-white/8">
               {(['mac', 'windows'] as const).map((t) => (
-                <button key={t} role="tab" aria-selected={tab === t} onClick={() => setTab(t)} className={`press inline-flex min-h-[40px] items-center gap-2 rounded-full px-4 text-[14px] font-medium ${tab === t ? 'bg-cream text-ink' : 'text-mist hover:text-cream'}`}><OsLogo os={t} size={20} />{OS_NAMES[t]}</button>
+                <button key={t} role="tab" aria-selected={tab === t} onClick={() => setTab(t)} className={`press inline-flex min-h-[44px] items-center gap-2 rounded-full px-4 text-[14px] font-medium ${tab === t ? 'bg-cream text-ink' : 'text-mist hover:text-cream'}`}><OsLogo os={t} size={20} />{OS_NAMES[t]}</button>
               ))}
             </div>
           </div>
@@ -186,7 +186,7 @@ export function Picker({ release, os: guess, soon, error }: { release: PublicRel
               <a href={REPO_URL} className="inline-flex min-h-[44px] items-center text-[15px] font-semibold">Source code</a>
             </li>
           </ul>
-          <p className="tc mt-5">{release?.version ? `Version ${release.version} · ` : ''}<a href={`${REPO_URL}/releases`}>all releases</a></p>
+          <p className="tc mt-5">{release?.version ? `Version ${release.version} · ` : ''}<a href={`${REPO_URL}/releases`} className="inline-flex min-h-[44px] items-center underline underline-offset-4">all releases</a></p>
         </section>
       </div>
     </main>

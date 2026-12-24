@@ -179,12 +179,12 @@ export function Seat({ dl }: { dl: Download }) {
       <span className="relative z-10 rounded-t-[12px] bg-gradient-to-b from-[#6A3148] to-[#2B1420] shadow-[inset_0_1px_0_rgba(255,255,255,.12)]" style={{ width: size * 1.12, height: size * 0.5 }} />
     </div>
   ) : (
-    <div key="you" className="relative flex flex-col items-center">
+    <div key="you" className="relative z-20 flex flex-col items-center">
       {!mine && !open && <span className="absolute bottom-[calc(100%+14px)] left-1/2 z-30 -translate-x-1/2 max-md:hidden"><span className="bubble bubble-cream font-medium"><Face kind="llama" mood="love" size={36} />we saved you a seat</span></span>}
       <button
         ref={seatRef} type="button" data-seat="you" onClick={() => setOpen((o) => !o)} aria-expanded={open} aria-haspopup="dialog"
         aria-label={mine ? 'Change your face' : 'Take the empty seat: pick your face'}
-        className="press relative z-0 -mb-[24%] flex items-center justify-center rounded-full"
+        className="tap press relative z-0 -mb-[24%] flex items-center justify-center rounded-full max-md:[--tap:90px]" // the rows are drawn at half size on phones
         style={{ width: size, height: size }}
       >
         {mine
@@ -226,7 +226,7 @@ export function Seat({ dl }: { dl: Download }) {
                   <h2 className="text-[26px] font-semibold leading-[.98] tracking-[-0.035em] lg:text-[clamp(18px,2.2vw,40px)]">{OPTIONS[won].title} it is.</h2>
                   <p className="text-[13px] text-[#5C5566] lg:text-[clamp(10px,.9vw,15px)]">{votes[won].length} of {TOTAL} votes. Yours settled it.</p>
                   <a href={href} onClick={start} className="press inline-flex h-11 items-center gap-2 rounded-full bg-ink px-5 text-[14px] font-semibold text-cream shadow-[0_10px_30px_-10px_rgba(0,0,0,.6)] hover:bg-[#241F2C] lg:h-[clamp(34px,3vw,48px)] lg:px-[clamp(12px,1.4vw,24px)] lg:text-[clamp(11px,1vw,15px)]"><DownloadGlyph />{label}</a>
-                  <button type="button" onClick={again} className="press text-[12px] font-medium text-[#5C5566] underline underline-offset-4 hover:text-ink lg:text-[clamp(10px,.8vw,13px)]">Vote again</button>
+                  <button type="button" onClick={again} className="press text-[12px] max-lg:-my-1.5 max-lg:min-h-[44px] font-medium text-[#5C5566] underline underline-offset-4 hover:text-ink lg:text-[clamp(10px,.8vw,13px)]">Vote again</button>
                 </div>
               </div>
             ) : (
