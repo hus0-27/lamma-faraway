@@ -1,0 +1,65 @@
+# Builds only the Windows installer, around a stand-in for Lamma, walks through it on a real Windows desktop
+# and photographs every page. The pictures are kept on the run's own page for three days. Publishes nothing.
+name: Photograph the installer
+on:
+  push:
+    branches: [installers]
+    paths: ["packaging/**", "scripts/photograph-installer.py", ".github/workflows/installer.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        percent: [100, 150]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Make it
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download --repo shinchiro/mpv-winbuild-cmake --pattern "mpv-dev-x86_64-2*.7z" --dir mpv-dl
+          7z e (Get-ChildItem mpv-dl\*.7z)[0].FullName -ompv libmpv-2.dll -r | Out-Null
+          $lamma = "dist\Lamma Faraway"
+          New-Item -ItemType Directory -Force $lamma | Out-Null
+          Copy-Item mpv\libmpv-2.dll $lamma
+          Copy-Item C:\Windows\System32\PING.EXE "$lamma\Lamma Faraway.exe"
+          Copy-Item packaging\windows-readme.txt "$lamma\Read me first.txt"
+          Copy-Item LICENSE "$lamma\Licence.txt"
+          Copy-Item THIRD-PARTY.md "$lamma\Made with.txt"
+          $size = (Get-ChildItem $lamma -Recurse | Measure-Object Length -Sum).Sum
+          "Lamma is $size bytes"
+          iscc /Q "/DVersion=0.0.1" "/DSize=$size" packaging\windows.iss
+          if ($LASTEXITCODE -ne 0) { throw "the installer could not be made" }
+          foreach ($i in 1..10) { Copy-Item mpv\libmpv-2.dll "$lamma\again-$i.bin" }
+          iscc /Q "/DVersion=0.0.2" "/DSize=$size" packaging\windows.iss
+          if ($LASTEXITCODE -ne 0) { throw "the slow installer could not be made" }
+          Get-ChildItem dist\*.exe | Format-Table Name, Length
+      - name: Walk through it
+        shell: pwsh
+        run: |
+          pip install --quiet pillow
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          $steps = @{ 100 = 0; 125 = 1; 150 = 2 }[${{ matrix.percent }}]
+          Add-Type -Namespace Win -Name Screen -MemberDefinition '[DllImport("user32.dll")] public static extern bool SystemParametersInfo(uint a, int b, IntPtr c, uint d);'
+          [Win.Screen]::SystemParametersInfo(0x9F, $steps, [IntPtr]::Zero, 1)
+          Start-Sleep 3
+          python -c "import ctypes; ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4)); print('this screen is at', ctypes.windll.user32.GetDpiForSystem() * 100 // 96, '%')"
+          # A folder that refuses, and a disk that is too small.
+          New-Item -ItemType Directory -Force C:\locked | Out-Null
+          icacls C:\locked /deny "$($env:USERNAME):(WD,AD)" | Out-Null
+          "create vdisk file=C:\tiny.vhd maximum=40`nselect vdisk file=C:\tiny.vhd`nattach vdisk`ncreate partition primary`nformat fs=ntfs quick`nassign letter=T" | Set-Content tiny.txt
+          diskpart /s tiny.txt | Out-Null
+          $env:LOCKED = "C:\locked"; $env:TINY = "T:"
+          python scripts/photograph-installer.py dist\Lamma-Faraway-0.0.1-Setup.exe dist\Lamma-Faraway-0.0.2-Setup.exe pictures ${{ matrix.percent }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: installer-${{ matrix.percent }}
+          path: pictures
+          retention-days: 3

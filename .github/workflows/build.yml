@@ -62,7 +62,9 @@ jobs:
           Copy-Item THIRD-PARTY.md "dist\Lamma Faraway\Made with.txt"
           $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
           Compress-Archive -Path "dist\Lamma Faraway" -DestinationPath "dist\Lamma-Faraway-$version-Windows.zip"
-          iscc "/DVersion=$version" packaging\windows.iss
+          # The installer looks for this much room before it copies anything.
+          $size = (Get-ChildItem "dist\Lamma Faraway" -Recurse | Measure-Object Length -Sum).Sum
+          iscc "/DVersion=$version" "/DSize=$size" packaging\windows.iss
           if ($LASTEXITCODE -ne 0) { throw "the installer could not be made" }
       - name: Update an installed Lamma, and an unzipped one (test builds)
         if: github.ref != 'refs/heads/main'
