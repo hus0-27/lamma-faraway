@@ -155,6 +155,8 @@ jobs:
         run: |
           otool -L "dist/Lamma Faraway.app/Contents/MacOS/lamma" | grep -i mpv
           ! otool -L "dist/Lamma Faraway.app/Contents/MacOS/lamma" | grep -q /opt/homebrew
+          # Really start it: a library that can't be loaded only shows then.
+          "dist/Lamma Faraway.app/Contents/MacOS/lamma" --version
       - name: Update an installed Lamma (test builds)
         if: github.ref != 'refs/heads/main'
         env:

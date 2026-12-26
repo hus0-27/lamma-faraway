@@ -45,6 +45,16 @@ if [ "${1:-}" != "--local" ]; then
   fi
   # Copy libmpv and everything it needs into the app, so friends need nothing installed.
   dylibbundler -od -b -x "$APP/Contents/MacOS/lamma" -d "$APP/Contents/Frameworks/" -p @executable_path/../Frameworks/ >/dev/null
+  # dylibbundler writes its folder once for every one a library already had, and since macOS 15 an
+  # app with the same folder twice does not open at all. Leave it once in each file.
+  for file in "$APP/Contents/MacOS/lamma" "$APP"/Contents/Frameworks/*.dylib; do
+    otool -l "$file" | awk '$1=="path" && p=="LC_RPATH"{print $2} $1=="cmd"{p=$2}' | sort | uniq -d | while IFS= read -r path; do
+      while [ "$(otool -l "$file" | grep -cF "path $path (offset")" -gt 1 ]; do
+        install_name_tool -delete_rpath "$path" "$file" 2>/dev/null
+      done
+      otool -l "$file" | grep -qF "path $path (offset" || install_name_tool -add_rpath "$path" "$file" 2>/dev/null
+    done
+  done
 fi
 # Signed "ad hoc": not an Apple developer signature, but macOS needs one to run it at all.
 codesign --force --deep --sign - "$APP"

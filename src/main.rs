@@ -39,6 +39,11 @@ fn opening_size() -> [f32; 2] {
 }
 
 fn main() -> eframe::Result {
+    // Enough to know that the app and its video library load (the build asks).
+    if std::env::args().any(|a| a == "--version") {
+        println!("Lamma {}", build_name());
+        return Ok(());
+    }
     if let Some(code) = ui_updates::update_now() {
         std::process::exit(code);
     }

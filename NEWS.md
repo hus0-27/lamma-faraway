@@ -7,3 +7,4 @@ lines, no technical words. The heading must be the version in `Cargo.toml` (a te
 - Lamma updates itself: press Update and it opens again as the new version
 - Smoother films on Windows, with less memory used
 - Leaving a room on Windows goes back to your library
+- The Mac download opens again
