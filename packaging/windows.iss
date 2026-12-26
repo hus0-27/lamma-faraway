@@ -40,9 +40,11 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 
 [Messages]
-SetupWindowTitle=Set up %1
-ButtonBack=&Back
-ButtonWizardBrowse=C&hange
+SetupWindowTitle=Set up Lamma Faraway
+ButtonInstall=Install
+ButtonBack=Back
+ButtonFinish=Finish
+ButtonWizardBrowse=Change
 ExitSetupTitle=Leave before the film?
 ExitSetupMessage=Lamma isn’t installed yet. You can start again any time.
 ; A file that will not copy. Its name comes first, and Windows' own reason last.
@@ -195,6 +197,15 @@ begin
   end;
 end;
 
+{ What was chosen the last time Lamma was installed here. }
+function NoShortcutLastTime: Boolean;
+var
+  Unticked: String;
+begin
+  Result := RegQueryStringValue(HKA, 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{B6B2B3D0-5C1E-4E0B-9C55-4C414D4D4101}_is1',
+    'Inno Setup: Deselected Tasks', Unticked) and (Pos('desktopicon', Unticked) > 0);
+end;
+
 { Tried before anything is copied, so that "Nothing was installed" is true. }
 function WhatIsWrong(const Dir: String): String;
 var
@@ -220,16 +231,17 @@ end;
 
 function ShouldSkipPage(PageID: Integer): Boolean;
 begin
-  { Its one question is on the first page. }
+  { Its one question is on the first page. Inno fills in the tasks just before it asks this, so the answer
+    goes in now: any earlier and it would be lost. }
   Result := PageID = wpSelectTasks;
+  if not Result or WizardSilent then Exit;
+  if Shortcut.Checked then WizardSelectTasks('desktopicon') else WizardSelectTasks('!desktopicon');
 end;
 
 function NextButtonClick(CurPageID: Integer): Boolean;
 begin
   Result := True;
-  if WizardSilent or (CurPageID <> wpSelectDir) then Exit;
-  if Shortcut.Checked then WizardSelectTasks('desktopicon') else WizardSelectTasks('!desktopicon');
-  Trouble := WhatIsWrong(WizardDirValue);
+  if not WizardSilent and (CurPageID = wpSelectDir) then Trouble := WhatIsWrong(WizardDirValue);
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
@@ -266,12 +278,15 @@ begin
     Dress(SelectDirLabel, 13, '#CFC8D8');
     SelectDirLabel.Caption := 'Lamma will live here';
     Put(SelectDirLabel, 24, 286 - PageTop, 300, 18);
-    Put(DirEdit, 24, 307 - PageTop, 448, 28);
     Put(DirBrowseButton, 480, 307 - PageTop, 92, 28);
+    { The box is as high as its words. Higher, and they would hang from its top. }
+    DirEdit.Font.Height := -ScaleY(13);
+    Put(DirEdit, 24, 307 - PageTop, 448, 28);
+    DirEdit.Top := DirBrowseButton.Top + (DirBrowseButton.Height - DirEdit.Height) div 2;
     Shortcut := TNewCheckBox.Create(WizardForm);
     Shortcut.Parent := SelectDirPage;
     Shortcut.Caption := 'Create a desktop shortcut';
-    Shortcut.Checked := WizardIsTaskSelected('desktopicon');
+    Shortcut.Checked := not NoShortcutLastTime;
     Shortcut.Font.Height := -ScaleY(14);
     Put(Shortcut, 24, 348 - PageTop, 400, 20);
 
@@ -320,6 +335,7 @@ begin
       wpSelectDir: begin
         Scene('back-ready', 'Ready when you are', 'One click, and the bear lets everyone in.');
         NextButton.Caption := SetupMessage(msgButtonInstall);
+        ActiveControl := NextButton;
       end;
       wpPreparing: begin
         PreparingErrorBitmapImage.Hide;

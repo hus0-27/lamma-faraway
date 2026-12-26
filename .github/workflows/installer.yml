@@ -36,7 +36,7 @@ jobs:
           "Lamma is $size bytes"
           iscc /Q "/DVersion=0.0.1" "/DSize=$size" packaging\windows.iss
           if ($LASTEXITCODE -ne 0) { throw "the installer could not be made" }
-          foreach ($i in 1..10) { Copy-Item mpv\libmpv-2.dll "$lamma\again-$i.bin" }
+          foreach ($i in 1..6) { Copy-Item mpv\libmpv-2.dll "$lamma\again-$i.bin" }
           iscc /Q "/DVersion=0.0.2" "/DSize=$size" packaging\windows.iss
           if ($LASTEXITCODE -ne 0) { throw "the slow installer could not be made" }
           Get-ChildItem dist\*.exe | Format-Table Name, Length
