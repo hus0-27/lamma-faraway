@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { CAST, type Who } from '@/lib/faces';
 import { FILM, hms } from '@/lib/site';
 import { Face } from '../Face';
@@ -14,7 +14,7 @@ const START = 41 * 60 + 12;
 function Screen({ className = '', portrait = false }: { className?: string; portrait?: boolean }) {
   const bar = (
     <div className={portrait ? 'flex items-center gap-2 px-2.5 pt-2' : 'absolute inset-x-2 bottom-2 flex items-center gap-2'}>
-      <span data-sync className="tc rounded bg-black/55 px-1.5 py-0.5 text-[10px] text-cream">{hms(START)}</span>
+      <span data-sync className="tc rounded bg-black/55 px-1.5 py-0.5 !text-cream">{hms(START)}</span>
       <span className="h-[3px] flex-1 overflow-hidden rounded-full bg-white/25"><span data-sync-bar className="block h-full origin-left rounded-full bg-amber" style={{ transform: `scaleX(${START / FILM.length})` }} /></span>
     </div>
   );
@@ -30,19 +30,24 @@ function Screen({ className = '', portrait = false }: { className?: string; port
   );
 }
 
-function Tag({ who, className = '' }: { who: Who; className?: string }) {
+// The scene shrinks with the window; the names grow back by `grow` to stay readable. On phones the name is enough.
+function Tag({ who, grow, className = '', children }: { who: Who; grow: number; className?: string; children?: ReactNode }) {
   const c = CAST[who];
   return (
-    <p data-tag className={`bubble bubble-light absolute ${className}`}>
-      <Face kind={c.kind} size={36} /><b>{c.name}</b><span className="text-[#6A6375]">{c.device} · {c.city}</span>
-    </p>
+    <div className={`absolute ${className}`} style={{ transform: `scale(${grow})` }}>
+      <p data-tag className="bubble bubble-light">
+        <Face kind={c.kind} size={36} /><b>{c.name}</b><span className="text-[#6A6375] max-md:hidden">{c.device} · {c.city}</span>
+      </p>
+      {children}
+    </div>
   );
 }
 
-export function Devices() {
+export function Devices({ android }: { android: boolean }) {
   const root = useRef<HTMLElement>(null);
   const fitRef = useRef<HTMLDivElement>(null);
   const [scale, setScale] = useState(1);
+  const grow = Math.max(1, 0.8 / scale); // 12 px at the smallest
   const [playing, setPlaying] = useState(true);
   const playingRef = useRef(true);
 
@@ -61,16 +66,16 @@ export function Devices() {
     let t = START, last = performance.now(), raf = 0, visible = false;
     const els = root.current!.querySelectorAll<HTMLElement>('[data-sync]');
     const bars = root.current!.querySelectorAll<HTMLElement>('[data-sync-bar]');
-    const drift = root.current!.querySelector<HTMLElement>('[data-drift]')!;
+
     const io = new IntersectionObserver(([e]) => { visible = e.isIntersecting; if (visible) { last = performance.now(); raf = requestAnimationFrame(tick); } else cancelAnimationFrame(raf); });
-    let lastDrift = 0;
+
     function tick(now: number) {
       if (playingRef.current) t += (now - last) / 1000;
       last = now;
       const text = hms(t), k = `scaleX(${(t / FILM.length).toFixed(4)})`;
       els.forEach((e) => { if (e.textContent !== text) e.textContent = text; });
       bars.forEach((b) => { b.style.transform = k; });
-      if (now - lastDrift > 900) { lastDrift = now; drift.textContent = playingRef.current ? `${(0.02 + Math.random() * 0.05).toFixed(2)} s apart` : 'paused together'; }
+
       if (visible) raf = requestAnimationFrame(tick);
     }
     io.observe(root.current!);
@@ -98,7 +103,7 @@ export function Devices() {
   }, { scope: root });
 
   return (
-    <section ref={root} className="relative pt-[16vh]">
+    <section ref={root} className="relative pt-[16vh] overflow-x-clip">
       <SectionHead n="03" kicker="any screen" title="Everyone on their own screen, on the same second.">
         A MacBook in Kuala Lumpur, an old PC in Constantine, a phone in Montréal. Lamma keeps every picture on the same frame, and one pause pauses everyone.
       </SectionHead>
@@ -113,23 +118,25 @@ export function Devices() {
             <div className="rounded-[14px] bg-[#1F1C26] p-2.5 shadow-[0_40px_80px_-30px_rgba(0,0,0,.9)] ring-1 ring-white/10"><Screen className="h-[268px] w-[460px] rounded-[6px]" /></div>
             <div className="mx-auto h-12 w-16 bg-gradient-to-b from-[#2A2632] to-[#1A1720]" />
             <div className="mx-auto h-2.5 w-40 rounded-full bg-[#2A2632]" />
-            <Tag who="yacine" className="-top-4 right-4" />
+            <Tag who="yacine" grow={grow} className="-top-4 right-4 origin-bottom-right" />
           </div>
           {/* MacBook, in front */}
           <div data-device className="absolute left-[150px] top-[160px] z-10">
             <div className="rounded-t-[16px] bg-[#2B2833] p-3 pb-4 ring-1 ring-white/10"><Screen className="h-[290px] w-[468px] rounded-[6px]" /></div>
             <div className="relative -mx-10 h-4 rounded-b-[14px] bg-gradient-to-b from-[#3A3644] to-[#24212B] shadow-[0_40px_60px_-20px_rgba(0,0,0,.9)]"><div className="mx-auto h-1.5 w-24 rounded-b-lg bg-[#1A1720]" /></div>
-            <Tag who="hussam" className="-bottom-14 left-0" />
+            <Tag who="hussam" grow={grow} className="left-[200px] top-full mt-3 origin-top-left md:left-16" />
           </div>
           {/* Android tablet */}
           <div data-device className="absolute left-[700px] top-[320px] z-20">
             <div className="rounded-[18px] bg-[#1F1C26] p-2.5 shadow-[0_40px_80px_-30px_rgba(0,0,0,.9)] ring-1 ring-white/10"><Screen className="h-[200px] w-[310px] rounded-[10px]" /></div>
-            <Tag who="amine" className="-bottom-12 right-0" />
+            <Tag who="amine" grow={grow} className="right-0 top-full mt-1 origin-top-right">
+              {!android && <p className="mt-2 pr-4 text-right font-mono text-[12px] text-[#4A4553]">Android soon</p>}
+            </Tag>
           </div>
           {/* Android phone */}
           <div data-device className="absolute left-[30px] top-[250px] z-30">
             <div className="rounded-[28px] bg-[#1F1C26] p-2 shadow-[0_40px_80px_-30px_rgba(0,0,0,.9)] ring-1 ring-white/10"><Screen portrait className="h-[300px] w-[146px] rounded-[22px]" /></div>
-            <Tag who="rania" className="-bottom-12 left-0" />
+            <Tag who="rania" grow={grow} className="left-0 top-full mt-1 origin-top-left" />
           </div>
         </div>
       </div>
@@ -144,7 +151,7 @@ export function Devices() {
                 ? <><svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1" /><rect x="14" y="5" width="4" height="14" rx="1" /></svg> Pause for everyone</>
                 : <><svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4.5v15l13-7.5z" /></svg> Play for everyone</>}
             </button>
-            <span className="flex items-center gap-2 font-mono text-[12px] text-[#4A4553]"><span className={`h-2.5 w-2.5 rounded-full ${playing ? 'bg-[#1FA97A]' : 'bg-[#C77A12]'}`} /><span data-drift>0.04 s apart</span></span>
+            <span className="flex items-center gap-2 font-mono text-[12px] text-[#4A4553]"><span className={`h-2.5 w-2.5 rounded-full ${playing ? 'bg-[#1FA97A]' : 'bg-[#C77A12]'}`} />{playing ? 'in sync' : 'paused together'}</span>
           </div>
         </div>
       </div>

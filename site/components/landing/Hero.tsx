@@ -4,6 +4,8 @@ import homes from '@/lib/homes.json';
 import type { Kind } from '@/lib/faces';
 import { Face } from '../Face';
 import { gsap, MQ, SplitText, useGSAP } from './gsap';
+import { curtain } from './ready';
+import type { Download } from './useDownload';
 
 // The painting's own units: a 1412 × 789 stage, as on the design canvas.
 const W = 1412, H = 789;
@@ -34,13 +36,13 @@ function HomeOnPlanet({ name, theta, i }: { name: string; theta: number; i: numb
             </div>
           </div>
         )}
-        <img src={`/art/homes/${name}.webp`} alt="" className="absolute left-0 top-0 block select-none" style={{ width: m.w, height: m.h }} draggable={false} />
+        <img src={`/art/homes/${name}.webp`} alt="" data-first={Math.abs(theta) <= 23 ? '' : undefined} className="absolute left-0 top-0 block select-none" style={{ width: m.w, height: m.h }} draggable={false} />
       </div>
     </div>
   );
 }
 
-export function Hero({ href, label, meta }: { href: string; label: string; meta: string }) {
+export function Hero({ dl }: { dl: Download }) {
   const root = useRef<HTMLElement>(null);
   const [channel, setChannel] = useState(0);
   const [snow, setSnow] = useState(false);
@@ -63,6 +65,7 @@ export function Hero({ href, label, meta }: { href: string; label: string; meta:
     const world = root.current!.querySelector<HTMLElement>('[data-world]')!;
 
     // Cover the window with the painting, keeping the TV in view on any shape of screen.
+    // .hero-world in globals.css says the same in CSS, so the painting is in place before any script: change both together.
     const place = () => {
       const vw = stage.clientWidth, vh = stage.clientHeight;
       const s = Math.max(vw / W, vh / H);
@@ -75,16 +78,24 @@ export function Hero({ href, label, meta }: { href: string; label: string; meta:
     let reframe = () => {};
 
     const mm = gsap.matchMedia();
-    mm.add(MQ.motion, () => {
+    mm.add(MQ.motion, (ctx) => {
+      // From here on the opening is held on screen, so the story may tuck itself underneath (see .story-sheet).
+      document.documentElement.dataset.held = '';
+      let left = false;
       // The set switches on like an old TV: a bright line that opens into the picture.
-      const on = gsap.timeline({ delay: 0.25 });
+      const enter = () => {
+      const on = gsap.timeline({ delay: 0.1 });
       on.fromTo('[data-screen]', { scaleY: 0.015, scaleX: 0.6, filter: 'brightness(3)' }, { scaleY: 1, scaleX: 1, filter: 'brightness(1)', duration: 0.7, ease: 'expo.out' })
         .from('[data-home]', { autoAlpha: 0, duration: 0.9, ease: 'power2.out', stagger: { each: 0.07, from: 'center' } }, '-=0.4')
         .from('[data-planet]', { rotation: 9, duration: 1.8, ease: 'expo.out' }, '<');
 
       const split = SplitText.create('[data-title]', { type: 'chars, words', mask: 'chars' });
       on.from(split.chars, { yPercent: 110, duration: 0.9, ease: 'expo.out', stagger: 0.025 }, 0.35)
-        .from('[data-lede] > *:not([data-title])', { y: 16, autoAlpha: 0, duration: 0.8, stagger: 0.07 }, 0.7);
+        .from('[data-lede] > *:not([data-title])', { y: 16, autoAlpha: 0, duration: 0.8, stagger: 0.07 }, 0.7)
+        // Whole letters again: the masks they rose from trim the tail of the g.
+        .add(() => split.revert(), 1.9);
+      };
+      curtain.then(() => { if (!left && window.scrollY < 50) ctx.add(enter); });
 
       // Scrolling turns the little world, then walks you into the television.
       const cx = SCREEN.x + SCREEN.w / 2, cy = SCREEN.y + SCREEN.h / 2;
@@ -119,6 +130,7 @@ export function Hero({ href, label, meta }: { href: string; label: string; meta:
         .to('[data-dim]', { autoAlpha: 1, duration: 2 / 3, ease: 'none' }, 1)
         .to(cam, { d: 1, duration: 2 / 3, ease: 'none', onUpdate: frame }, 1)
         .to('[data-room]', { y: () => -fit.vh * 0.12, duration: 2 / 3, ease: 'none' }, 1);
+      return () => { left = true; delete document.documentElement.dataset.held; };
     });
 
     const onResize = () => { fit = place(); reframe(); };
@@ -129,19 +141,19 @@ export function Hero({ href, label, meta }: { href: string; label: string; meta:
   return (
     <section ref={root} id="top" className="relative" aria-label="A small planet with friends’ homes, each with a lit window, all watching the same floating TV">
       <div data-stage className="relative h-[100svh] w-full overflow-hidden bg-[#0C0A11]">
-        <div data-world className="absolute left-0 top-0 will-change-transform" style={{ width: W, height: H }}>
+        <div data-world className="hero-world absolute left-0 top-0 will-change-transform" style={{ width: W, height: H }}>
           {/* The TV's picture sits behind the painting and shows through its cut-out screen. */}
           <div data-screen className="absolute overflow-hidden bg-[#0B0A12]" style={{ left: SCREEN.x - 5, top: SCREEN.y - 5, width: SCREEN.w + 10, height: SCREEN.h + 10 }}>
             {CHANNELS.map((c, i) => (
-              <img key={c} src={`/art/p-${c}.webp`} alt="" className="absolute inset-0 h-full w-full object-cover" style={{ opacity: i === channel ? 1 : 0 }} />
+              <img key={c} src={`/art/p-${c}.webp`} alt="" data-first={i === 0 ? '' : undefined} fetchPriority={i === 0 ? 'high' : 'low'} className="absolute inset-0 h-full w-full object-cover" style={{ opacity: i === channel ? 1 : 0 }} />
             ))}
             <span className="tv-static absolute -inset-5" style={{ opacity: snow ? 0.95 : 0 }} />
-            <img data-tonight src="/art/still.webp" alt="" className="kb invisible absolute inset-0 h-full w-full object-cover opacity-0" />
+            <img data-tonight src="/art/still.webp" alt="" fetchPriority="low" className="kb invisible absolute inset-0 h-full w-full object-cover opacity-0" />
             <span data-vig className="absolute inset-0" style={{ boxShadow: 'inset 0 0 26px 8px rgba(8,6,12,.75)' }} />
             <span data-scan className="absolute inset-0" style={{ background: 'radial-gradient(ellipse at 40% 20%, rgba(255,255,255,.16), transparent 60%), linear-gradient(transparent 50%, rgba(0,0,0,.08) 50%) 0 0 / 100% 4px' }} />
           </div>
           <div data-ground className="absolute inset-0">
-            <img src="/b/ba5becd5490fc5a8e689162930c8b762.webp" alt="" className="absolute inset-0 block select-none" style={{ width: W, height: H }} draggable={false} />
+            <img src="/b/ba5becd5490fc5a8e689162930c8b762.webp" alt="" data-first="" fetchPriority="high" className="absolute inset-0 block select-none" style={{ width: W, height: H }} draggable={false} />
             <div data-planet className="absolute" style={{ left: CX - R, top: TOP, width: 2 * R, height: 2 * R }}>
               <div className="absolute inset-0 rounded-full" style={{ background: 'radial-gradient(circle at 50% 0%, #8A5D60 0%, #70505A 2.5%, #5E4352 6%, #48344A 11%, #2A1F33 22%)', boxShadow: '0 -1px 0 rgba(255,210,165,.6), 0 -24px 70px rgba(255,170,90,.22)' }} />
               {ORDER.map(([name, theta], i) => <HomeOnPlanet key={name} name={name} theta={theta} i={i} />)}
@@ -176,13 +188,13 @@ export function Hero({ href, label, meta }: { href: string; label: string; meta:
           <p className="mt-5 max-w-[34ch] text-[clamp(16px,1.4vw,19px)] leading-[1.45] text-mist lg:[@media(max-height:680px)]:hidden">
             Your own films, with friends far away. Same second, everyone on their own screen.
           </p>
-          <div className="mt-7 flex flex-wrap items-center gap-3">
-            <a href={href} className="press btn-amber inline-flex h-[54px] items-center gap-2.5 rounded-full px-7 text-[16px] font-semibold">
-              <DownloadGlyph /> {label}
+          <div className="mt-7 flex flex-wrap items-center gap-3 lg:w-max lg:flex-nowrap lg:gap-2.5 [@media(max-height:700px)]:mt-5">
+            <a href={dl.href} onClick={dl.start} className="press btn-amber inline-flex h-[54px] items-center gap-2.5 rounded-full px-7 text-[16px] font-semibold">
+              <DownloadGlyph /> {dl.label}
             </a>
-            <a href="#how" className="hero-ghost press btn-ghost inline-flex h-[54px] items-center rounded-full px-6 text-[16px] font-medium">See an evening</a>
+            <a href="#evening" className="hero-ghost press btn-ghost inline-flex h-[54px] items-center rounded-full px-6 text-[16px] font-medium">See an evening</a>
           </div>
-          <p className="tc mt-4 [@media(max-height:820px)]:hidden">{meta}</p>
+          <DownloadNote dl={dl} className="mt-4" />
           </div>
         </div>
 
@@ -191,6 +203,15 @@ export function Hero({ href, label, meta }: { href: string; label: string; meta:
         </a>
       </div>
     </section>
+  );
+}
+
+/** The small line under the button: what you get, then the one step the first opening may need. */
+export function DownloadNote({ dl, className = '' }: { dl: Download; className?: string }) {
+  return (
+    <p aria-live="polite" className={`tc text-balance ${className}`}>
+      {dl.help ? <span key="help" className="inline-block animate-[rise_300ms_cubic-bezier(.23,1,.32,1)] text-mist">{dl.help}</span> : dl.meta}
+    </p>
   );
 }
 

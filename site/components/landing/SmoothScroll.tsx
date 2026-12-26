@@ -22,7 +22,8 @@ export function SmoothScroll() {
       const target = document.querySelector(a.getAttribute('href') || '');
       if (!target) return;
       e.preventDefault();
-      lenis.scrollTo(target as HTMLElement, { duration: 1.6, easing: (x) => 1 - Math.pow(1 - x, 4) });
+      // All the way back up is a long way: give it a little longer.
+      lenis.scrollTo(target as HTMLElement, { duration: a.hash === '#top' ? 2.4 : 1.6, easing: (x) => 1 - Math.pow(1 - x, 4) });
     };
     document.addEventListener('click', onClick);
     return () => { document.removeEventListener('click', onClick); gsap.ticker.remove(tick); lenis.destroy(); };

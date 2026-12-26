@@ -2,15 +2,17 @@
 // five minutes), /api/release and /get/<kind>.
 // GITHUB_TOKEN (optional, a fine-grained token with read-only "Contents" access to the
 // repository) lets the site read releases while the repository is private.
+// The app itself reads /api/release too, to offer updates (core/src/updates.rs): keep `notes`, and
+// each file's `version`, `size` and `sha256`.
 
 export const REPO = process.env.LAMMA_REPO || 'hus0-27/lamma-faraway';
 export const MAC_MIN = process.env.MAC_MIN || '15';
 
 export type Kind = 'mac-arm' | 'mac-intel' | 'windows' | 'windows-zip' | 'android';
-export type ReleaseFile = { name: string; size: number; sha256: string | null; api: string; direct: string; updated: string };
-export type Release = { version: string; published: string | null; files: Partial<Record<Kind, ReleaseFile>> };
+export type ReleaseFile = { name: string; version: string | null; size: number; sha256: string | null; api: string; direct: string; updated: string };
+export type Release = { version: string; notes: string[]; published: string | null; files: Partial<Record<Kind, ReleaseFile>> };
 /** What the browser may see (no API addresses). */
-export type PublicRelease = { version: string; macMin: string; files: Partial<Record<Kind, { size: number; sha256: string | null }>> };
+export type PublicRelease = { version: string; notes: string[]; macMin: string; files: Partial<Record<Kind, { version: string | null; size: number; sha256: string | null }>> };
 
 function headers(extra?: Record<string, string>) {
   const h: Record<string, string> = { 'User-Agent': 'lamma-site', Accept: 'application/vnd.github+json', ...extra };
@@ -33,26 +35,32 @@ export async function latest(): Promise<Release> {
   const rel = await r.json();
   const files: Release['files'] = {};
   let version = '';
+  const newer = (a: string, b: string) => a.localeCompare(b, 'en', { numeric: true }) > 0;
   for (const a of rel.assets || []) {
     const kind = kindOf(a.name);
     if (!kind) continue;
     const m = String(a.name).match(/(\d+\.\d+\.\d+)/);
-    if (m && !version) version = m[1];
+    if (m && (!version || newer(m[1], version))) version = m[1];
+    // While a release is going out, the old file can still be there beside the new one.
+    const had = files[kind]?.version;
+    if (had && !(m && newer(m[1], had))) continue;
     files[kind] = {
-      name: a.name, size: a.size, updated: a.updated_at,
+      name: a.name, version: m ? m[1] : null, size: a.size, updated: a.updated_at,
       sha256: typeof a.digest === 'string' && a.digest.startsWith('sha256:') ? a.digest.slice(7) : null,
       api: a.url, direct: a.browser_download_url,
     };
   }
-  return { version: version ? 'v' + version : '', published: rel.published_at ?? null, files };
+  // What's new: the lines of NEWS.md, which the build puts in the release's text.
+  const notes = String(rel.body || '').split(/\r?\n/).filter((l) => l.startsWith('- ')).map((l) => l.slice(2).trim());
+  return { version: version ? 'v' + version : '', notes, published: rel.published_at ?? null, files };
 }
 
 export async function publicRelease(): Promise<PublicRelease | null> {
   try {
     const rel = await latest();
     const files: PublicRelease['files'] = {};
-    for (const [k, f] of Object.entries(rel.files)) if (f) files[k as Kind] = { size: f.size, sha256: f.sha256 };
-    return { version: rel.version, macMin: MAC_MIN, files };
+    for (const [k, f] of Object.entries(rel.files)) if (f) files[k as Kind] = { version: f.version, size: f.size, sha256: f.sha256 };
+    return { version: rel.version, notes: rel.notes, macMin: MAC_MIN, files };
   } catch {
     return null;
   }

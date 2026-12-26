@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 import { PageShell } from '@/components/PageShell';
+import { publicRelease } from '@/lib/release';
 import { Guide } from './Guide';
 
 export const metadata: Metadata = {
@@ -7,10 +8,13 @@ export const metadata: Metadata = {
   description: 'One room, everyone on their own screen: how to watch together on Mac, Windows and Android with Lamma.',
 };
 
-export default function Party() {
+export const revalidate = 300;
+
+export default async function Party() {
+  const release = await publicRelease();
   return (
     <PageShell>
-      <Guide />
+      <Guide android={!!release?.files.android} />
     </PageShell>
   );
 }

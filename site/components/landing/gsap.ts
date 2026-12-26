@@ -17,7 +17,7 @@ if (typeof window !== 'undefined') {
 export const MQ = {
   motion: '(prefers-reduced-motion: no-preference)',
   still: '(prefers-reduced-motion: reduce)',
-  wide: '(min-width: 768px)',
+  wide: '(min-width: 768px)', tall: '(min-width: 768px) and (orientation: portrait)',
 };
 
 export { gsap, ScrollTrigger, SplitText, Flip, useGSAP };
