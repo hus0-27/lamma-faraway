@@ -2,6 +2,7 @@
 name = "lamma"
 version = "0.2.0"
 edition = "2024"
+license = "GPL-3.0-or-later"
 
 # Plain `cargo build` and `cargo test` cover the app and the shared core. The design system
 # stays on its own: run its tests and gallery from inside `design/`.

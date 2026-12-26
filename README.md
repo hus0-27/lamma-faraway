@@ -81,8 +81,7 @@ plugs in).
   shared and the newest change wins.
 - Keys: Space, arrows, M, S, C, R, 1 to 6, F, I, Esc, and ? for the list.
 
-Not yet: Windows build, a friends list (it would need a service that
-knows who is online), short invite codes.
+Not yet: the Android app (it is on the branch `android`), short invite codes.
 
 Film details come from TMDB. This product uses the TMDB API but is not
 endorsed or certified by TMDB. Fonts: IBM Plex, SIL Open Font License.
@@ -220,3 +219,8 @@ runs it too where there is a screen (elsewhere: set `LAMMA_WINDOW_TESTS=1`).
 - `core/src/settings.rs` room settings, personal settings, saved chat
 - `core/src/sync.rs`     the Sync now rules
 - `core/src/fetch.rs`    fetching the movie file from friends in the room
+
+## Licence
+
+The code is under the GNU GPL, version 3 or later (`LICENSE`). Lamma's name, characters and pictures
+are not: see `THIRD-PARTY.md`, which also lists what others made.

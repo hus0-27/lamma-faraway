@@ -18,13 +18,12 @@ explain choices in plain words. Every feature is described in `README.md`; what 
 
 ## Branches
 
-| Branch | For | State on 24 Dec 2026 |
+| Branch | For | State on 26 Dec 2026 |
 |---|---|---|
-| `main` | What friends and visitors get. A push builds the Mac and Windows installers into the release `latest`, and deploys the website | Newest commit 17 Dec |
-| `android` | The phone app, and small changes to `core/` and `design/` | 22 commits ahead of `main`, not merged |
-| `landing-polish` | The website's December polish | 4 commits ahead of `main`, not merged |
+| `main` | What friends and visitors get. A push deploys the website; a push that touches the app builds it, and publishes it **only when `version` in `Cargo.toml` went up** (its lines in `NEWS.md` are what friends read) | 0.2.0: updates itself, Windows fixes, the December website |
+| `android` | The phone app, and small changes to `core/` and `design/` | Not merged; no signed installer yet |
 
-So work on a branch, and ask him before anything goes to `main`. Starting "Build apps" by hand on a branch also replaces the files of `latest`; do not do it.
+So work on a branch, and ask him before anything goes to `main`. Starting "Build apps" by hand on a branch makes a test build and never touches the release.
 
 ## Build and test
 
@@ -67,10 +66,9 @@ struct inside one (`Identity`, `FileInfo`, `RoomSettings`, `MovieCard`, `ShowCar
 - Trying it: two real computers over the internet, the Mac download on macOS 15 or newer, the phone list in `android/TODO.md` (branch `android`).
 - Relay: an Oracle account, `server/relay/setup.sh`, then the GitHub variable `LAMMA_RELAY_URL`. Check whether it is set; it cannot be seen from the code.
 - Vercel: `GITHUB_TOKEN`, so downloads work while the repository is private. Check whether it is set.
-- The website's terms: licence, minimum age and email are still placeholders in `site/app/terms/page.tsx`.
 - The Android release key, and with it the website's `assetlinks.json`.
 
 ## Older text to read with care
 
 `ANDROID_BRIEF.md` was written before the split: its `src/net.rs`, `src/sync.rs` and similar are now under `core/src/`. `README.md` still says "Not yet: Windows
-build, a friends list"; both exist. The Mac's lowest version is 15 (the GitHub build); `packaging/mac-readme.txt` says 26 and the app script says 12.
+build, a friends list"; both exist. The Mac's lowest version is 15 (the GitHub build); a build on your own Mac allows older ones.

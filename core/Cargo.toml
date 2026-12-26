@@ -2,6 +2,7 @@
 name = "lamma_core"
 version = "0.1.0"
 edition = "2024"
+license = "GPL-3.0-or-later"
 description = "Everything in Lamma Faraway that draws nothing: rooms, syncing, fetching, history, settings and the mpv player. Shared by Mac, Windows and Android."
 
 [dependencies]

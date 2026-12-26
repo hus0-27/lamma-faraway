@@ -58,6 +58,8 @@ jobs:
           Copy-Item target\release\lamma.exe "dist\Lamma Faraway\Lamma Faraway.exe"
           Copy-Item "$env:MPV_DIR\libmpv-2.dll" "dist\Lamma Faraway\"
           Copy-Item packaging\windows-readme.txt "dist\Lamma Faraway\Read me first.txt"
+          Copy-Item LICENSE "dist\Lamma Faraway\Licence.txt"
+          Copy-Item THIRD-PARTY.md "dist\Lamma Faraway\Made with.txt"
           $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
           Compress-Archive -Path "dist\Lamma Faraway" -DestinationPath "dist\Lamma-Faraway-$version-Windows.zip"
           iscc "/DVersion=$version" packaging\windows.iss

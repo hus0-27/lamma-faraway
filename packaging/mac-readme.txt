@@ -17,4 +17,4 @@ Lamma Faraway for Mac — read me first
 
    xattr -dr com.apple.quarantine "/Applications/Lamma Faraway.app"
 
-Needs a Mac with Apple Silicon (M1 or newer) and macOS 26 or newer.
+Needs a Mac with Apple Silicon (M1 or newer) and macOS 15 or newer.

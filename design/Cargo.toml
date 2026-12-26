@@ -3,7 +3,7 @@ name = "lamma_design"
 version = "0.1.0"
 edition = "2024"
 description = "Lamma Faraway design system for the egui player: tokens, theme, glass, avatars, identity, motion, keys, toasts."
-license = "MIT"
+license = "GPL-3.0-or-later" # the code; the pictures are not (see ../THIRD-PARTY.md)
 
 [dependencies]
 ar-reshaper = "1.5"
