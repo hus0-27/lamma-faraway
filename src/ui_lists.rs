@@ -134,7 +134,7 @@ impl App {
             let field = ui.add(
                 egui::TextEdit::singleline(&mut self.lists_ui.paste)
                     .id(Id::new("list-paste"))
-                    .hint_text("Paste a title, a TikTok or YouTube link, or an IMDb page…")
+                    .hint_text("Paste a title, a YouTube link, or an IMDb page…")
                     .font(theme::body(text::BODY))
                     .margin(vec2(14.0, 11.0))
                     .desired_width(width),

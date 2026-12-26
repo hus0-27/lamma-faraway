@@ -22,6 +22,6 @@ android {
 }
 
 dependencies {
-    // Reads the words on a shared screenshot. The model is inside the app: no picture leaves the phone.
-    implementation("com.google.mlkit:text-recognition:16.0.1")
+    // FileProvider only: hands a downloaded update to Android's installer.
+    implementation("androidx.core:core:1.9.0")
 }

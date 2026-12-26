@@ -7,7 +7,7 @@ What is left for the Android app, with what Hussam has already decided about it.
 
 Tried on 2026-12-17 with a test friend on the Mac, and working: a stored film and "Continue"; friends'
 status, invitations both ways, hiding yourself; the cover; skip files picked, and a skipped scene;
-watch lists (an IMDb link, a screenshot, posters, votes); the relay's check; an invite link opening
+watch lists (an IMDb link, posters, votes); the relay's check; an invite link opening
 Join; the You page; the film upright and sideways (controls, double tap, the timeline, hold and slide,
 side chat, lock, subtitles); sound in the background, the notification, swiping Lamma away; "Lost touch";
 getting a small film from a friend, start to end; holding a reaction to pin it; the catch-up button; the
@@ -49,15 +49,15 @@ Seen once or twice, not explained:
   looks like the same kind of slowness as above. The desktop app could have it too.
 - [ ] An invite link that started Lamma fills in Join once more when Android reopens it after an update.
 
+## Not built
+
+- [ ] **Library** (guides 1b, 1c) and **History** (guide 4c). Both tabs only say "This screen isn't built yet",
+  and "See all" beside "Continue" on Home leads to that. The core keeps the history already.
+
 ## Not decided
 
 - [ ] Headphones pulled out: the film goes on through the speaker now. Pausing would stop it for everyone.
 - [ ] The next episode of a film picked on the phone is not found: Android gives one file, not its folder. It needs a folder to be chosen once.
-- [ ] ML Kit is Google's and not free software, while FFmpeg in the same APK is under the GPL, version 3.
-  Lamma may not be allowed to pass the two on together. Only reading words from a screenshot needs it.
-- [ ] TikTok no longer gives out a video's caption, so its links find nothing, on the desktop too. Hussam:
-  typing the name is enough. The words in both apps still promise TikTok.
-- [ ] ML Kit brings Google's data transport services. The picture is read on the phone; what else it reports was not looked into. It reads Latin letters only.
 
 ## Later
 
@@ -65,3 +65,10 @@ Seen once or twice, not explained:
 - [ ] Guide 4b's "Skip intros by itself": core's `Prefs` has no such setting.
 - [ ] The guide shows the room's name and how many are inside before joining. It would need a change in `core/`.
 - [ ] TalkBack, larger text sizes, other phones and Android versions.
+
+## Taken out
+
+- Reading a film's name from a shared screenshot (26 December). It used Google's ML Kit, which is not free
+  software, beside FFmpeg under the GPL.
+- The word TikTok in both apps: its public service no longer gives a video's caption. Typing the name is
+  enough for Hussam.

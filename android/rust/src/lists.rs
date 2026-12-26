@@ -1,5 +1,5 @@
 //! Watch lists with friends: on Home, the sheets for finding a film, voting on one and making
-//! a list, and whatever another app shares with Lamma (a reel, a link, words on a screenshot).
+//! a list, and whatever another app shares with Lamma (a link, a title).
 
 use crate::app::{App, Ask};
 use crate::field::Writing;
@@ -134,9 +134,6 @@ impl App {
         self.typing.close(&mut self.asks);
         self.join.open = false;
         let words = worth_finding(words).to_string();
-        if words.is_empty() {
-            self.session.toasts.info("No words to read in that picture. Type the film's name instead.");
-        }
         self.open_find(&words);
     }
 
@@ -257,7 +254,7 @@ impl App {
         // --- The films ---
         let entries = in_order(&list);
         if entries.is_empty() {
-            let words = p.layout("Nothing here yet. In TikTok, YouTube or IMDb, press Share and choose Lamma.".into(), theme::body(text::SMALL), color::TEXT_3, right - left);
+            let words = p.layout("Nothing here yet. In YouTube or IMDb, press Share and choose Lamma.".into(), theme::body(text::SMALL), color::TEXT_3, right - left);
             p.galley(pos2(left, y), words.clone(), color::TEXT_3);
             return y + words.size().y + 8.0;
         }
@@ -378,7 +375,7 @@ impl App {
             y + words.size().y
         };
         let end = match self.session.matching.as_ref().map(|m| m.found.clone()) {
-            None => say("You can also press Share in TikTok, YouTube, IMDb or Letterboxd and choose Lamma, or share a screenshot.".into(), color::TEXT_3),
+            None => say("You can also press Share in YouTube, IMDb or Letterboxd and choose Lamma.".into(), color::TEXT_3),
             Some(None) => say("Looking…".into(), color::TEXT_2),
             Some(Some(Err(error))) => say(error, color::WARN),
             Some(Some(Ok(found))) if found.is_empty() => say("Nothing matches. Try the film's name.".into(), color::WARN),

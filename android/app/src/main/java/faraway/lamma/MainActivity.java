@@ -43,18 +43,10 @@ import android.widget.FrameLayout;
 import android.window.OnBackInvokedCallback;
 import android.window.OnBackInvokedDispatcher;
 import androidx.core.content.FileProvider;
-import com.google.mlkit.vision.common.InputImage;
-import com.google.mlkit.vision.text.Text;
-import com.google.mlkit.vision.text.TextRecognition;
-import com.google.mlkit.vision.text.TextRecognizer;
-import com.google.mlkit.vision.text.latin.TextRecognizerOptions;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
-import java.util.ArrayList;
-import java.util.Comparator;
-import java.util.List;
 import javax.microedition.khronos.egl.EGLConfig;
 import javax.microedition.khronos.opengles.GL10;
 
@@ -141,9 +133,8 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
         if (Intent.ACTION_VIEW.equals(intent.getAction()) && intent.getData() != null) Native.invite(intent.getDataString());
         if (Intent.ACTION_SEND.equals(intent.getAction())) {
             Uri shared = intent.getParcelableExtra(Intent.EXTRA_STREAM);
-            String words = intent.getStringExtra(Intent.EXTRA_TEXT), kind = intent.getType();
-            if (shared != null && kind != null && kind.startsWith("image/")) readPicture(shared);
-            else if (shared != null) new Thread(() -> bringFile(shared)).start();
+            String words = intent.getStringExtra(Intent.EXTRA_TEXT);
+            if (shared != null) new Thread(() -> bringFile(shared)).start();
             else if (words != null) Native.shared(words);
         }
     }
@@ -493,42 +484,6 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
             return;
         }
         Native.file(to.getPath());
-    }
-
-    /** Reads the words on a shared picture, here on the phone, and looks the film up by them. */
-    private void readPicture(Uri picture) {
-        TextRecognizer reader = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS);
-        new Thread(() -> {
-            try {
-                reader.process(InputImage.fromFilePath(this, picture))
-                    .addOnSuccessListener(text -> Native.shared(biggestFirst(text)))
-                    .addOnFailureListener(e -> { Log.w("Lamma", "could not read a picture: " + e.getClass().getSimpleName()); Native.shared(""); })
-                    .addOnCompleteListener(done -> reader.close());
-            } catch (Exception e) {
-                Log.w("Lamma", "could not open a shared picture: " + e.getClass().getSimpleName());
-                reader.close();
-                Native.shared("");
-            }
-        }).start();
-    }
-
-    /** A title is usually the biggest thing on a picture: those words come first, one piece a line. */
-    private static String biggestFirst(Text text) {
-        List<Text.TextBlock> blocks = new ArrayList<>(text.getTextBlocks());
-        blocks.sort(Comparator.comparingInt((Text.TextBlock b) -> -height(b)));
-        StringBuilder out = new StringBuilder();
-        for (Text.TextBlock block : blocks) {
-            String words = block.getText().replace('\n', ' ');
-            // The clock, a battery level, a count of likes: no film is called that.
-            if (words.chars().filter(Character::isLetter).count() >= 3) out.append(words).append('\n');
-        }
-        return out.toString();
-    }
-
-    private static int height(Text.TextBlock block) {
-        int tallest = 0;
-        for (Text.Line line : block.getLines()) if (line.getBoundingBox() != null) tallest = Math.max(tallest, line.getBoundingBox().height());
-        return tallest;
     }
 
     private void paste() {
