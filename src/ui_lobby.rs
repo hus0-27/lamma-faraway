@@ -181,12 +181,15 @@ impl App {
         let fade = self.fade_in();
         egui::CentralPanel::default().frame(egui::Frame::new()).show(ctx, |ui| {
             ui.multiply_opacity(fade);
-            // A click beside the buttons closes the chat.
-            let ground = ui.interact(ui.max_rect(), egui::Id::new("lobby-ground"), Sense::CLICK);
-            common::page(ui, 1400.0, |ui| self.lobby(ui));
-            if ground.clicked() && self.press_free {
-                self.chat_open = false;
-            }
+            common::page(ui, 1400.0, |ui| {
+                // A click beside the buttons closes the chat. Inside the page: one too long for the
+                // window can be dragged, and that would take the clicks from anything under it.
+                let ground = ui.interact(ui.clip_rect(), egui::Id::new("lobby-ground"), Sense::CLICK);
+                self.lobby(ui);
+                if ground.clicked() && self.press_free {
+                    self.chat_open = false;
+                }
+            });
         });
         self.lobby_line(ctx, fade);
         self.film_going_back(ctx);
