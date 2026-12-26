@@ -1,5 +1,14 @@
 # Lamma to-do
 
+## Lamma updates itself, 26 December (branch in-app-updates, on top of fix/windows)
+
+Done for Windows and Mac; see "Lamma updates itself" in `README.md`. Left:
+- Try it for real once: install 0.2.0 on two computers, publish 0.2.1, press Update on both.
+- The updates are checked against GitHub's own checksum, not signed with a key of ours. Whoever
+  can publish to the repository or the website can send an update, so keep both accounts on
+  two-step sign-in. A signing key is the next step if Lamma goes beyond friends.
+- Android: `updates::look` can be shared, but the phone must ask its owner to install the file.
+
 ## Windows fixes, 24 December (branch fix/windows)
 
 What a friend saw on Windows: leaving a room closed the app, playback was a bit jittery, and

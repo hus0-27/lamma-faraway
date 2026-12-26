@@ -1,6 +1,6 @@
 [package]
 name = "lamma"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 
 # Plain `cargo build` and `cargo test` cover the app and the shared core. The design system

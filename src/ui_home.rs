@@ -120,6 +120,9 @@ impl App {
         common::label(ui, format!("{}, {}", greeting(), self.name), theme::semibold(text::DISPLAY), color::WOOL);
         ui.add_space(22.0);
 
+        // --- A new version, when there is one ---
+        self.update_card(ui);
+
         // --- Start or join ---
         let half = (ui.available_width() - 20.0) / 2.0;
         ui.horizontal_top(|ui| {

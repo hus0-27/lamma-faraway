@@ -1,12 +1,20 @@
 # Builds the installable apps on real Windows and macOS machines.
-# From main: the results go to the repository's Releases page, under "Latest build".
+# From main: a new version (Cargo.toml) goes to the repository's Releases page, tag "latest", and
+# friends' apps offer it. With the version unchanged, the build only checks that all is well.
 # Started by hand on another branch: a test build of the Windows app only. It is kept on that
 # run's own page (under "Artifacts") for three days and never touches the Releases page.
 name: Build apps
 on:
   push:
     branches: [main]
+    # Not for the website or the notes: they don't change the app.
+    paths-ignore: ["site/**", "docs/**", "server/**", "README.md", "TODO.md", "CLAUDE.md", "ANDROID_BRIEF.md"]
   workflow_dispatch:
+    inputs:
+      mac:
+        description: "Test the Mac app too (Mac minutes count ten times)"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -50,8 +58,40 @@ jobs:
           Copy-Item target\release\lamma.exe "dist\Lamma Faraway\Lamma Faraway.exe"
           Copy-Item "$env:MPV_DIR\libmpv-2.dll" "dist\Lamma Faraway\"
           Copy-Item packaging\windows-readme.txt "dist\Lamma Faraway\Read me first.txt"
-          Compress-Archive -Path "dist\Lamma Faraway" -DestinationPath dist\Lamma-Faraway-Windows.zip
-          iscc packaging\windows.iss
+          $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+          Compress-Archive -Path "dist\Lamma Faraway" -DestinationPath "dist\Lamma-Faraway-$version-Windows.zip"
+          iscc "/DVersion=$version" packaging\windows.iss
+          if ($LASTEXITCODE -ne 0) { throw "the installer could not be made" }
+      - name: Update an installed Lamma, and an unzipped one (test builds)
+        if: github.ref != 'refs/heads/main'
+        shell: pwsh
+        env:
+          LAMMA_UPDATES: http://127.0.0.1:8899
+          LAMMA_CHECK_LOG: ${{ github.workspace }}\update-check.txt
+        run: |
+          $setup = (Get-ChildItem dist\*-Setup.exe)[0].FullName
+          $site = Start-Process python -ArgumentList "scripts/pretend-site.py", "windows", "`"$setup`"" -PassThru
+          Start-Process $setup -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" -Wait
+          $installed = "$env:LOCALAPPDATA\Programs\Lamma Faraway"
+          $unzipped = "$env:RUNNER_TEMP\My films\Lamma Faraway"
+          Copy-Item "dist\Lamma Faraway" $unzipped -Recurse
+          foreach ($place in $installed, $unzipped) {
+            "--- $place"
+            Get-Process "Lamma Faraway" -ErrorAction SilentlyContinue | Stop-Process -Force
+            Start-Sleep 2
+            if (-not (Test-Path "$place\Lamma Faraway.exe")) { throw "Lamma is not there to begin with" }
+            # Missing before, back after: the update really wrote this folder.
+            Remove-Item "$place\Read me first.txt"
+            Remove-Item "$env:APPDATA\Lamma Faraway\lamma-log.txt" -ErrorAction SilentlyContinue
+            $app = Start-Process "$place\Lamma Faraway.exe" -ArgumentList "--update-now" -PassThru -Wait
+            Get-Content $env:LAMMA_CHECK_LOG; Remove-Item $env:LAMMA_CHECK_LOG
+            if ($app.ExitCode -ne 0) { throw "the app could not start the update" }
+            foreach ($i in 1..60) { if (Test-Path "$env:APPDATA\Lamma Faraway\lamma-log.txt") { break }; Start-Sleep 1 }
+            if (-not (Test-Path "$place\Read me first.txt")) { throw "the update did not replace the app" }
+            # The log is written when the window is about to open, so Lamma did come back.
+            Get-Content "$env:APPDATA\Lamma Faraway\lamma-log.txt"
+          }
+          $site.Kill()
       - name: Enter and leave rooms in the real window (test builds)
         if: github.ref != 'refs/heads/main'
         # What it finds is for reading: a machine without a graphics card is not a friend's PC.
@@ -87,15 +127,13 @@ jobs:
           retention-days: 3
       - name: Publish to the repository's Releases page
         if: github.ref == 'refs/heads/main'
-        shell: pwsh
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release view latest 2>$null; if ($LASTEXITCODE -ne 0) { gh release create latest --prerelease --title "Latest build" --notes "Built from the newest code. Not signed: Windows and macOS warn once on first open." }
-          gh release upload latest dist/Lamma-Faraway-Setup.exe dist/Lamma-Faraway-Windows.zip --clobber
+        run: scripts/publish-release.sh dist/*-Setup.exe dist/*-Windows.zip
 
   mac:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' || inputs.mac
     # macos-15, not macos-latest: Homebrew's mpv libraries only run on the macOS they were
     # built on and newer, and macos-latest (macOS 26) made the app need macOS 26.
     # (GitHub no longer offers macos-14.)
@@ -117,9 +155,27 @@ jobs:
         run: |
           otool -L "dist/Lamma Faraway.app/Contents/MacOS/lamma" | grep -i mpv
           ! otool -L "dist/Lamma Faraway.app/Contents/MacOS/lamma" | grep -q /opt/homebrew
+      - name: Update an installed Lamma (test builds)
+        if: github.ref != 'refs/heads/main'
+        env:
+          LAMMA_UPDATES: http://127.0.0.1:8899
+        run: |
+          python3 scripts/pretend-site.py mac-arm dist/*.dmg & site=$!
+          app="/Applications/Lamma Faraway.app"
+          log="$HOME/Library/Application Support/Lamma Faraway/lamma-log.txt"
+          cp -R "dist/Lamma Faraway.app" "$app"
+          rm "$app/Contents/Resources/lamma.icns"   # missing before, back after
+          rm -f "$log"; sleep 2
+          "$app/Contents/MacOS/lamma" --update-now
+          for i in $(seq 60); do [ -f "$log" ] && break; sleep 1; done
+          ls -la "$app/Contents/Resources"
+          test -f "$app/Contents/Resources/lamma.icns" || { echo "the update did not replace the app"; exit 1; }
+          codesign --verify --deep "$app"
+          # Written when the window is about to open, so Lamma did come back.
+          cat "$log"
+          kill $site
       - name: Publish to the repository's Releases page
+        if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release view latest >/dev/null 2>&1 || gh release create latest --prerelease --title "Latest build" --notes "Built from the newest code. Not signed: Windows and macOS warn once on first open." || true
-          gh release upload latest dist/*.dmg --clobber
+        run: scripts/publish-release.sh dist/*.dmg

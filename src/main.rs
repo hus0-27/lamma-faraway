@@ -19,6 +19,7 @@ mod ui_invite;
 mod ui_lobby;
 mod ui_player;
 mod ui_settings;
+mod ui_updates;
 mod ui_waits;
 
 use eframe::egui;
@@ -38,6 +39,9 @@ fn opening_size() -> [f32; 2] {
 }
 
 fn main() -> eframe::Result {
+    if let Some(code) = ui_updates::update_now() {
+        std::process::exit(code);
+    }
     let check_folder = room_check::prepare();
     let opened = Instant::now();
     if let Some(folder) = check_folder.clone().or_else(|| history::data_folder(profile_asked().as_deref())) {
@@ -194,6 +198,8 @@ struct App {
     graphics: String,
     /// The hidden panel that shows those numbers.
     panel: ui_diag::Panel,
+    /// Whether there is a newer Lamma, and how far getting it is.
+    updates: ui_updates::Updates,
     /// `--check-rooms`: a test that enters and leaves rooms by itself.
     room_check: Option<room_check::RoomCheck>,
 }
@@ -286,7 +292,7 @@ impl App {
             session.toast("Lamma had a problem and opened again. Rejoin takes you back to the room.".into());
         }
 
-        Self {
+        let mut app = Self {
             graphics: graphics.unwrap_or_default(),
             window_title: "Lamma Faraway".into(),
             session,
@@ -349,8 +355,11 @@ impl App {
             tray_hold: None,
             diag: diag::Diag::default(),
             panel: Default::default(),
+            updates: Default::default(),
             room_check: room_check::asked().map(room_check::RoomCheck::new),
-        }
+        };
+        app.welcome_after_update();
+        app
     }
 
     fn skips_dialog(&mut self) {
@@ -512,6 +521,7 @@ impl eframe::App for App {
         self.diag.frame_started();
         report::busy(true);
         self.mind_room_check(ctx);
+        self.mind_updates(ctx);
         if let (Some(tex), Some(p)) = (self.pending_texture.take(), &mut self.player) {
             p.texture_id = frame.register_native_glow_texture(tex);
         }

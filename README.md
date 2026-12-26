@@ -151,7 +151,26 @@ macOS, on your own Mac (an app with its icon, plus a .dmg):
     bash scripts/make-mac-app.sh             (packs mpv inside, to share; needs `brew install dylibbundler`)
 
 Windows and macOS installers are built by GitHub (`.github/workflows/build.yml`)
-on every push to main; they appear on the repository's Releases page, under "Latest build".
+on every push to main that touches the app. **A new version reaches friends only when its number
+goes up**: raise `version` in `Cargo.toml`, write its lines at the top of `NEWS.md`, and push to
+main. The installers then go to the repository's Releases page. With the same number, the build
+only checks that everything works.
+
+### Lamma updates itself
+
+A few seconds after opening, and every six hours, Lamma asks the website (`/api/release`) for the
+newest version. If there is one, a card in the library shows what is new (from `NEWS.md`), with
+"Update" and "Later"; it is also in Settings → Updates, where the asking can be switched off.
+"Update" fetches the installer from the website and checks its SHA-256 against the one GitHub
+published. "Restart now" closes Lamma, changes it over and opens it again. Nothing of this shows
+in a room. The code is `core/src/updates.rs` and `src/ui_updates.rs`; `scripts/pretend-site.py`
+stands in for the website in tests.
+
+- The website must be able to read the releases: a public repository, or `GITHUB_TOKEN` in Vercel.
+- Versions before 0.2.0 can't update themselves: those friends install 0.2.0 by hand, once.
+
+### Test builds
+
 A test build of the Windows app: on GitHub, Actions → Build apps → Run workflow → pick a branch.
 The app is then on that run's page under "Artifacts" for three days (unless the account's
 storage there is full), and the Releases page stays as it is.
