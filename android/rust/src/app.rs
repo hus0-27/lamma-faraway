@@ -40,6 +40,8 @@ pub enum Ask {
     Share(String),
     /// How much room there is, and whether the connection counts data.
     Phone,
+    /// Hand a new version of Lamma to Android's own installer.
+    Install(PathBuf),
     /// Choose a small file for the room: subtitles, or scenes to skip.
     PickFile,
     /// Open a web address in whatever app takes it.
@@ -115,6 +117,7 @@ pub struct App {
     pub watch: Watch,
     pub behind: Behind,
     pub invite: Invite,
+    pub updates: crate::updates::Updates,
     awake: bool,
     full: bool,
     /// The screen behind a sheet, blurred. A sheet about to open wants a new one, and waits
@@ -155,7 +158,7 @@ impl App {
         if let Some(error) = error {
             session.toasts.error("player", format!("Films can't play here: {error}"));
         }
-        Self {
+        let mut app = Self {
             session,
             folder,
             tab: Tab::Home,
@@ -178,6 +181,7 @@ impl App {
             watch: Watch::default(),
             behind: Behind::default(),
             invite: Invite::default(),
+            updates: Default::default(),
             awake: false,
             full: false,
             veil: None,
@@ -187,7 +191,9 @@ impl App {
             keyboard_was_up: false,
             #[cfg(feature = "check")]
             check: Default::default(),
-        }
+        };
+        app.welcome_after_update();
+        app
     }
 
     /// Android threw the drawing surface away, with every picture on it. Load them again.
@@ -217,6 +223,7 @@ impl App {
         }
         self.session.tick(ctx);
         self.mind_drift();
+        self.mind_updates(ctx);
         // The core only looks at connections while in a room, so a notice about someone we lost
         // touch with would stay up after leaving. Looking once more takes it down.
         if !self.session.in_room() && !self.session.troubled.is_empty() {
@@ -381,7 +388,7 @@ impl App {
         }
     }
 
-    fn in_or_entering(&self) -> bool {
+    pub fn in_or_entering(&self) -> bool {
         !matches!(self.session.link, Link::Solo)
     }
 

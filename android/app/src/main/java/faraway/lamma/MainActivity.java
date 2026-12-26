@@ -42,6 +42,7 @@ import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.window.OnBackInvokedCallback;
 import android.window.OnBackInvokedDispatcher;
+import androidx.core.content.FileProvider;
 import com.google.mlkit.vision.common.InputImage;
 import com.google.mlkit.vision.text.Text;
 import com.google.mlkit.vision.text.TextRecognition;
@@ -247,6 +248,7 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
             case 13 -> full(how != 0);
             case 14 -> turn(how);
             case 15 -> Invitation.over(this, how);
+            case 16 -> install(text);
             default -> Log.w("Lamma", "unknown request " + what);
         }
     }
@@ -295,6 +297,16 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
             startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(link)).addCategory(Intent.CATEGORY_BROWSABLE));
         } catch (ActivityNotFoundException e) {
             Log.w("Lamma", "nothing here opens web pages");
+        }
+    }
+
+    /** A new version of Lamma, fetched and checked. Android asks the person, and takes only a file signed with our key. */
+    private void install(String file) {
+        Uri apk = FileProvider.getUriForFile(this, "faraway.lamma.update", new File(file));
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW).setDataAndType(apk, "application/vnd.android.package-archive").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION));
+        } catch (ActivityNotFoundException e) {
+            Log.w("Lamma", "nothing here installs apps");
         }
     }
 

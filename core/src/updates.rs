@@ -6,7 +6,7 @@
 //!
 //! Nothing is replaced while Lamma runs. `Ready::install` is called on the way out: it starts a
 //! small helper (the Windows installer, or a few lines of shell on a Mac) that waits for Lamma to
-//! close, swaps the app and opens it again.
+//! close, swaps the app and opens it again. On a phone Android itself installs `Ready::file`.
 
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -40,6 +40,8 @@ pub fn kind() -> Option<&'static str> {
         Some("mac-arm")
     } else if cfg!(all(target_os = "macos", target_arch = "x86_64")) {
         Some("mac-intel")
+    } else if cfg!(all(target_os = "android", target_arch = "aarch64")) {
+        Some("android")
     } else if cfg!(target_os = "linux") && std::env::var_os("LAMMA_UPDATES").is_some() {
         Some("windows") // only to look at the screens in a test
     } else {
@@ -111,6 +113,7 @@ fn explain(error: ureq::Error) -> String {
 }
 
 /// Where downloads wait. Not in the data folder: this can be thrown away at any time.
+/// (The phone app says where its cache is with XDG_CACHE_HOME.)
 fn folder() -> Result<PathBuf, String> {
     let folder = match std::env::var_os("LAMMA_DATA") {
         Some(data) => PathBuf::from(data),
@@ -138,10 +141,21 @@ pub struct Ready {
     unpacked: Option<PathBuf>,
 }
 
+impl Ready {
+    /// The checked file, for a system that installs it itself (Android).
+    pub fn file(&self) -> &Path {
+        &self.file
+    }
+}
+
 /// Fetch `update`, telling `progress` how far it is (0 to 1). Call it from a thread.
 pub fn fetch(update: &Update, progress: impl Fn(f32)) -> Result<Ready, String> {
     can_replace()?;
-    let name = if update.kind == "windows" { "Lamma-Faraway-Setup.exe" } else { "Lamma-Faraway.dmg" };
+    let name = match update.kind {
+        "windows" => "Lamma-Faraway-Setup.exe",
+        "android" => "Lamma-Faraway.apk",
+        _ => "Lamma-Faraway.dmg",
+    };
     let file = folder()?.join(name);
     // No limit on the whole download, which can be slow; only on silence.
     let agent = ureq::AgentBuilder::new().timeout_connect(Duration::from_secs(15)).timeout_read(Duration::from_secs(30)).redirects(5).build();

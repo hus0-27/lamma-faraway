@@ -160,6 +160,10 @@ fn ask(env: &mut JNIEnv, density: f32, ask: Ask) {
         }
         Ask::Phone => 9,
         Ask::PickFile => 10,
+        Ask::Install(file) => {
+            words = file.to_string_lossy().into_owned();
+            16
+        }
         Ask::Open(link) => {
             words = link;
             12
@@ -269,6 +273,10 @@ pub extern "system" fn Java_faraway_lamma_Native_init(mut env: JNIEnv, class: JC
         Ok(fonts) => unsafe { std::env::set_var("LAMMA_MPV", format!("sub-font-provider=none,sub-fonts-dir={},sub-font=IBM Plex Sans Arabic", fonts.display())) },
         Err(error) => log(&format!("could not write the fonts: {error}")),
     }
+    // Where a new version of Lamma waits to be installed (res/xml/update.xml names the same place).
+    unsafe { std::env::set_var("XDG_CACHE_HOME", files.with_file_name("cache")) };
+    #[cfg(feature = "check")]
+    unsafe { std::env::set_var("LAMMA_UPDATES", "http://127.0.0.1:8899") }; // scripts/pretend-site.py
     lamma_core::media::open_addresses_with(open_film);
     let _ = SETUP.set(Setup { vm, native, _context: context, files });
 }

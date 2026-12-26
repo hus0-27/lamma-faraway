@@ -17,7 +17,7 @@ use lamma_design::{bidi, theme, tokens::color, tokens::radius};
 use std::sync::Arc;
 
 /// The edge of cards on the dark ground, and the top of the first card's slope.
-const CARD_EDGE: Color32 = Color32::from_rgb(0x2C, 0x28, 0x33);
+pub const CARD_EDGE: Color32 = Color32::from_rgb(0x2C, 0x28, 0x33);
 const CARD_TOP: Color32 = Color32::from_rgb(0x22, 0x1C, 0x2B);
 
 const FILM: Vec2 = vec2(148.0, 84.0);
@@ -188,7 +188,9 @@ impl App {
         }
 
         // --- Start or join ---
-        let card = Rect::from_min_max(pos2(left, page.top() + 60.0), pos2(right, page.top() + 264.0));
+        let mut top = page.top() + 60.0;
+        top += self.update_card(ui, Rect::from_min_max(pos2(left, top), pos2(right, top)));
+        let card = Rect::from_min_max(pos2(left, top), pos2(right, top + 204.0));
         let shade = self.home.slope.get_or_insert_with(|| slope(ui, "lamma-home-card", CARD_TOP, color::NIGHT_2, 0.36));
         p.add(RectShape::filled(card, radius::PANEL, Color32::WHITE).with_texture(shade.id(), whole()));
         p.rect_stroke(card, radius::PANEL, Stroke::new(1.0_f32, CARD_EDGE), StrokeKind::Inside);

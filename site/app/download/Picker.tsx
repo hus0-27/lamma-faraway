@@ -14,15 +14,16 @@ const W = 1412, SCREEN = { x: 616, y: 148, w: 149, h: 120 };
 const ANTENNA = 62, HEADER = 96; // where the antennas start in the painting, and the room the header needs above them
 type Chip = 'arm' | 'intel';
 
-const STEPS: Record<'mac' | 'windows', string[]> = {
+const STEPS: Record<OsName, string[]> = {
   mac: ['Open the file and drag Lamma into Applications.', 'Open Lamma.', 'First time only: if macOS stops it, go to System Settings › Privacy & Security › Open Anyway.'],
   windows: ['Run the installer.', 'First time only: if Windows shows “Windows protected your PC”, press More info, then Run anyway.', 'Open Lamma. Allow it on private networks when Windows asks, so friends can reach your room.'],
+  android: ['Open the file when it has arrived.', 'First time only: if Android says your browser can’t install unknown apps, press Settings, allow it, and go back.', 'Press Install, then open Lamma. It tells you itself when there is a new version.'],
 };
 
 export function Picker({ release, os: guess, soon, error }: { release: PublicRelease | null; os: Os; soon?: string; error: boolean }) {
   const [found, setFound] = useState<Os>(guess);
   const [chip, setChip] = useState<Chip>('arm');
-  const [tab, setTab] = useState<'mac' | 'windows'>('mac');
+  const [tab, setTab] = useState<OsName>('mac');
   const [tuned, setTuned] = useState(false);   // the TV has landed on your system's channel
   const [going, setGoing] = useState<string | null>(null);
   const [scale, setScale] = useState(1);
@@ -32,7 +33,7 @@ export function Picker({ release, os: guess, soon, error }: { release: PublicRel
   useEffect(() => {
     const os = detectOs();
     setFound(os);
-    if (os === 'windows') setTab('windows');
+    if (os === 'windows' || (os === 'android' && release?.files.android)) setTab(os);
     isIntelMac().then((intel) => { if (intel) setChip('intel'); });
     const t = setTimeout(() => setTuned(true), 900);
     const fit = () => {
@@ -149,7 +150,7 @@ export function Picker({ release, os: guess, soon, error }: { release: PublicRel
           <div className="flex flex-wrap items-center justify-between gap-4">
             <h2 className="text-[28px] font-semibold tracking-tight">Opening it the first time</h2>
             <div role="tablist" aria-label="System" className="inline-flex rounded-full bg-ink p-1 ring-1 ring-white/8">
-              {(['mac', 'windows'] as const).map((t) => (
+              {(['mac', 'windows', ...(file('android') ? ['android'] : [])] as OsName[]).map((t) => (
                 <button key={t} role="tab" aria-selected={tab === t} onClick={() => setTab(t)} className={`press inline-flex min-h-[44px] items-center gap-2 rounded-full px-4 text-[14px] font-medium ${tab === t ? 'bg-cream text-ink' : 'text-mist hover:text-cream'}`}><OsLogo os={t} size={20} />{OS_NAMES[t]}</button>
               ))}
             </div>
@@ -162,7 +163,7 @@ export function Picker({ release, os: guess, soon, error }: { release: PublicRel
               </li>
             ))}
           </ol>
-          <p className="mt-5 max-w-[80ch] text-[13.5px] leading-relaxed text-dim">The extra step is there because Lamma is a small free project that isn’t signed by Apple or Microsoft yet. Nothing is wrong with your computer.</p>
+          <p className="mt-5 max-w-[80ch] text-[13.5px] leading-relaxed text-dim">The extra step is there because Lamma is a small free project that isn’t signed by Apple or Microsoft yet, or in Google’s store. Nothing is wrong with your {tab === 'android' ? 'phone' : 'computer'}.</p>
         </section>
 
         <section id="all" className="mx-auto mt-20 max-w-[980px]">

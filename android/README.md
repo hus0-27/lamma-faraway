@@ -3,10 +3,13 @@
 The phone's own screens over the shared parts: rooms, syncing, history and the film player
 come from `../core`, colours, characters and phone controls from `../design`.
 
-    ./build.sh          # app/build/outputs/apk/debug/app-debug.apk
-    ./build.sh check    # the same, with a page under "You" that tries typing and films
+    ./build.sh            # to try on a phone: app/build/outputs/apk/debug/app-debug.apk
+    ./build.sh release    # for friends, signed: dist/Lamma-Faraway-<version>-Android.apk
+    ./build.sh check      # to try, with a page under "You" that tries typing and films
 
-`build.sh` lists what it needs and where it looks. The tests run on a computer:
+`build.sh` lists what it needs and where it looks. The version is the one in the main
+`Cargo.toml`; Android's own number is made from it (0.2.0 is 2000), so it goes up with it.
+The tests run on a computer:
 
     cd rust && cargo test
 
@@ -27,6 +30,7 @@ come from `../core`, colours, characters and phone controls from `../design`.
 | `rust/src/me.rs` | your name, character, colour and face |
 | `rust/src/you.rs` | the settings |
 | `rust/src/relay.rs` | a relay of one's own |
+| `rust/src/updates.rs` | new versions: the card on Home, and Settings → Updates |
 | `rust/src/field.rs` | a text box; Android's own box sits over it while someone types |
 | `rust/src/friends.rs` | friends on Home, the sheet about one, asking them over |
 | `rust/src/invite.rs` | a friend's invitation: the full-screen scene, and ringing while Lamma is off the screen |
@@ -56,17 +60,55 @@ the lock first; "Not now" goes back behind it. One that nobody answers makes way
 like a missed call, until Lamma is opened. Google Play allows full-screen intents only to calls
 and alarms without asking, so a version there would have to ask for it in Android's settings.
 
+## The key
+
+Android replaces an app only by one signed with the same key. **Without this key nobody who has
+Lamma can ever update it**, so it is kept in two more places than this Mac (a USB stick, a password
+manager), together with its password. It is made once, by hand, in the Terminal app; it lives
+outside the project and is never committed.
+
+    mkdir -p ~/lamma-keys && chmod 700 ~/lamma-keys
+    /opt/homebrew/opt/openjdk@21/bin/keytool -genkeypair -keystore ~/lamma-keys/lamma-android.p12 -storetype PKCS12 -alias lamma -keyalg RSA -keysize 4096 -validity 10950 -dname "CN=Lamma Faraway"
+    security add-generic-password -a "$USER" -s lamma-android-key -w
+
+The second line asks for a new password, twice; the third asks for the same one, twice, and puts it
+in the Mac's keychain, where `build.sh release` takes it from without showing it. On another Mac:
+copy the key file to the same place and run the third line.
+
+## Updates
+
+As on the desktop ("Lamma updates itself" in the main README), with the kind `android`: a card on
+Home and Settings → Updates, never in a room. "Update" fetches the APK from the website, checks its
+SHA-256, and hands it to Android's own installer. The first time, Android asks whether Lamma may
+install apps. Android itself refuses a file that is not signed with the key above.
+
+To send a new version to friends: raise `version` in the main `Cargo.toml`, write its lines in
+`NEWS.md`, and once the Mac and Windows files of that version are out:
+
+    ./build.sh release && ../scripts/publish-release.sh android/dist/Lamma-Faraway-<version>-Android.apk
+
+GitHub does not build the APK: the key would have to be there.
+
+To try an update on a phone with a cable, without publishing anything: set a lower `version` for a
+moment, `./build.sh release check`, install that one, put `version` back, `./build.sh release`, then
+
+    adb reverse tcp:8899 tcp:8899
+    python3 ../scripts/pretend-site.py android dist/Lamma-Faraway-<version>-Android.apk <version>
+
+Only a `check` build asks the pretend website; the version it becomes is the real one.
+
 ## Invite links
 
 `https://lamma-faraway.vercel.app/join/<code>` opens Join with the code filled in. Android does
 that without asking only if the website says the app is its own, in a file served at
-`/.well-known/assetlinks.json` (not there yet):
+`/.well-known/assetlinks.json` (`site/public/.well-known/assetlinks.json`):
 
     [{"relation": ["delegate_permission/common.handle_all_urls"],
       "target": {"namespace": "android_app", "package_name": "faraway.lamma",
                  "sha256_cert_fingerprints": ["<the release key's SHA-256>"]}}]
 
-`keytool -list -v -keystore <release key>` prints the fingerprint, which is not a secret. Until
-then links open the web page, or Lamma if the person allows it in Android's settings for the app.
+`build.sh release` prints the key's fingerprint, which is not a secret. Android looks at that file
+when Lamma is installed or updated. A build signed with another key, or a phone that couldn't reach
+the website then, opens the web page, or Lamma if the person allows it in Android's settings.
 
 The app draws only when something changes. Signing keys are never committed.

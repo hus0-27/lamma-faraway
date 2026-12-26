@@ -41,7 +41,7 @@ impl Cards {
     /// A row with its words on the left, and what goes on the right laid out from the edge in.
     fn row(&mut self, ui: &mut Ui, title: &str, note: &str, right: f32) -> (Rect, Ui) {
         let p = ui.painter().clone();
-        let notes = if note.is_empty() { Vec::new() } else { broken(&p, note, &theme::body(12.5), self.right - self.left - 34.0 - right, 3) };
+        let notes = if note.is_empty() { Vec::new() } else { broken(&p, note, &theme::body(12.5), self.right - self.left - 34.0 - right, 3.max(2 * note.lines().count())) };
         let height = if notes.is_empty() { 73.0 } else { 46.0 + 17.0 * notes.len() as f32 };
         let rect = Rect::from_min_max(pos2(self.left, self.y), pos2(self.right, self.y + height));
         if !std::mem::take(&mut self.empty) {
@@ -149,6 +149,20 @@ impl App {
         let now = if self.session.prefs.relay.is_empty() { "Automatic".to_string() } else { broken(ui.painter(), crate::relay::shown(&self.session.prefs.relay), &theme::body(text::SMALL), 170.0, 1).join("") };
         if cards.opens(ui, "Relay", "", &now).clicked() {
             self.open_relay();
+        }
+
+        cards.card(ui, "Updates");
+        let (note, button) = self.update_note();
+        let (row, mut own) = cards.row(ui, &format!("Lamma {}", crate::updates::version()), &note, 116.0);
+        if let Some((label, press)) = button {
+            if widgets::button(&mut own, label, None, widgets::Kind::Secondary, Some(108.0), true).clicked() {
+                self.press_update(&ui.ctx().clone(), press);
+            }
+        }
+        self.update_bar(ui.painter(), Rect::from_center_size(pos2(row.right() - 65.0, row.center().y), vec2(100.0, 6.0)));
+        if let Some(on) = cards.switch(ui, "Tell me about new versions", "Lamma asks its website a few times a day. Nothing is installed until you press Update.", self.session.prefs.look_for_updates) {
+            self.session.prefs.look_for_updates = on;
+            self.session.save_prefs();
         }
 
         cards.card(ui, "This phone");

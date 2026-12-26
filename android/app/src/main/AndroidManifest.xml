@@ -9,6 +9,8 @@
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/>
   <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
   <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT"/>
+  <!-- "Update" hands the new version to Android's own installer. -->
+  <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
   <uses-feature android:glEsVersion="0x00030000" android:required="true"/>
   <!-- The network key, history and chat belong to this phone: no backups, no copying to a new one. -->
   <application android:label="@string/name" android:icon="@mipmap/icon" android:theme="@style/Lamma"
@@ -55,6 +57,10 @@
         <data android:mimeType="text/vtt"/>
       </intent-filter>
     </activity>
+    <!-- Lends the installer that one file. -->
+    <provider android:name="androidx.core.content.FileProvider" android:authorities="faraway.lamma.update" android:exported="false" android:grantUriPermissions="true">
+      <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/update"/>
+    </provider>
     <service android:name=".RoomService" android:exported="false" android:foregroundServiceType="mediaPlayback" android:stopWithTask="false"/>
     <service android:name=".WaitService" android:exported="false" android:foregroundServiceType="specialUse" android:stopWithTask="false">
       <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Friends reach each other directly, with no server in between, so Lamma listens for their invitations itself."/>

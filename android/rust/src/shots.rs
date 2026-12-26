@@ -295,6 +295,35 @@ fn shots() {
     camera.row("row-me");
 }
 
+/// A new version of Lamma: the card on Home and the page in the settings, at each step.
+#[test]
+#[ignore = "makes pictures, checks nothing"]
+fn shots_updates() {
+    use crate::updates::Stage;
+    let mut camera = Camera::new();
+    camera.app.session.toasts.resolve("player");
+    friends(&mut camera.app);
+    let update = lamma_core::updates::Update { version: "0.3.0".into(), notes: vec!["Lamma on Android: watch from your phone".into(), "Invitations ring like a call, also when Lamma is closed".into(), "Quicker to join a room".into()], size: 61_000_000, sha256: String::new(), kind: "android" };
+    let far = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(420));
+    let steps = [
+        ("found", Stage::Found(update.clone())),
+        ("fetching", Stage::Fetching(update.clone(), far)),
+        ("ready", Stage::Ready("0.3.0".into(), "x".into())),
+        ("trouble", Stage::Trouble("Couldn't reach Lamma's website. Check your internet and try again.".into(), Some(update))),
+        ("quiet", Stage::Quiet),
+    ];
+    for (name, stage) in steps {
+        camera.app.updates.stage = stage;
+        camera.app.tab = Tab::Home;
+        camera.size = SIZE;
+        camera.shoot(&format!("update-{name}"), online);
+        camera.app.tab = Tab::You;
+        camera.size = egui::vec2(360.0, 1400.0);
+        camera.shoot(&format!("update-{name}-settings"), |_| {});
+    }
+    camera.row("row-updates");
+}
+
 /// The invitation as it stands once everything has arrived (`LAMMA_SHOTS`, as above).
 #[test]
 #[ignore = "makes pictures, checks nothing"]

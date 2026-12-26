@@ -1,0 +1,4 @@
+<paths>
+  <!-- Where core/src/updates.rs keeps a download. -->
+  <cache-path name="update" path="Lamma Faraway/update/"/>
+</paths>

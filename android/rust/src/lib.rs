@@ -15,6 +15,7 @@
 //! * `watch`: the film, its room and its chat. `controls`: the buttons over it and the timeline.
 //!   `react`: reactions. `behind`: the room while Lamma isn't on the screen.
 //! * `skips`: the scenes a room skips.
+//! * `updates`: new versions of Lamma, on Home and in the settings.
 //! * `veil`: the blurred screen behind a sheet.
 //! * `field`: a text box. Android does the typing, so every keyboard works.
 //! * `friends`: the friends on Home, the sheet about one, and asking them over.
@@ -54,5 +55,6 @@ mod skips;
 mod watch;
 #[cfg(target_os = "android")]
 mod shell;
+mod updates;
 mod veil;
 mod you;
