@@ -151,7 +151,7 @@ like it now, on both apps (`design/src/icons.rs`).
 - Test two real computers over the internet, and YouTube link reading for lists.
 - TikTok links: its public service no longer gives a video's caption, so `read_link` finds nothing (seen
   26 December). Typing the name works, and neither app mentions TikTok any more.
-- Relay: sign up for Oracle, run server/relay/setup.sh, set the LAMMA_RELAY_URL variable.
+- Relay: rent a small server (Oracle refused the account), run server/relay/setup.sh, set the LAMMA_RELAY_URL variable.
 - Website: fill the terms'
   licence, minimum age and email; polish pass with impeccable / taste / ui-ux-pro-max /
   Emil Kowalski skills in Claude Code.

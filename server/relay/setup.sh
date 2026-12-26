@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Sets up Lamma's own relay on a fresh Ubuntu server (for example Oracle Cloud's free
-# Ampere machine). Run it on the server as a normal user with sudo:
+# Sets up Lamma's own relay on a fresh Ubuntu server, the smallest one any company rents
+# (512 MB of memory is enough). Run it on the server as root or a user with sudo:
 #
 #   curl -fsSL https://raw.githubusercontent.com/hus0-27/lamma-faraway/main/server/relay/setup.sh -o setup.sh
 #   bash setup.sh relay.example.duckdns.org you@example.com
@@ -21,18 +21,21 @@ VERSION="1.7.0"
 
 echo "== Packages"
 sudo apt-get update -y
-sudo apt-get install -y build-essential pkg-config curl ca-certificates iptables-persistent
+sudo DEBIAN_FRONTEND=noninteractive apt-get install -y curl ca-certificates iptables-persistent
 
-echo "== Rust (to build the relay)"
-if ! command -v cargo >/dev/null; then
-  curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal
-fi
-# shellcheck disable=SC1091
-source "$HOME/.cargo/env"
-
-echo "== The relay (iroh-relay $VERSION, takes a few minutes)"
-cargo install iroh-relay --version "$VERSION" --features server --locked
-sudo install -m 755 "$HOME/.cargo/bin/iroh-relay" /usr/local/bin/iroh-relay
+echo "== The relay (iroh-relay $VERSION, ready made by iroh)"
+# Ready made, because building it needs more memory than the smallest servers have. A file
+# that isn't exactly the one checked here is refused.
+case "$(uname -m)" in
+  x86_64) SUM="5bae9cb4a5cc08a727d2dc8cb1572908daf1311db60daff863b60cb021f53704" ;;
+  aarch64) SUM="20ce9b66f2f288e6c7ae7debd3db798c9ae0d3a6d2ed3d16d7ef825377062171" ;;
+  *) echo "No ready-made relay for a $(uname -m) machine."; exit 1 ;;
+esac
+WORK="$(mktemp -d)"
+curl -fsSL "https://github.com/n0-computer/iroh/releases/download/v$VERSION/iroh-relay-v$VERSION-$(uname -m)-unknown-linux-musl.tar.gz" -o "$WORK/relay.tar.gz"
+echo "$SUM  $WORK/relay.tar.gz" | sha256sum --check --quiet
+tar -xzf "$WORK/relay.tar.gz" -C "$WORK"
+sudo install -m 755 "$(find "$WORK" -type f -name iroh-relay | head -n 1)" /usr/local/bin/iroh-relay
 
 echo "== A user and a folder for it"
 sudo useradd --system --home /var/lib/lamma-relay --create-home --shell /usr/sbin/nologin lamma-relay 2>/dev/null || true
@@ -89,7 +92,7 @@ echo "== Open the ports on this machine (80, 443 TCP and 7842 UDP)"
 # (the "security list") must allow the same ports too: see README.md.
 for rule in "-p tcp --dport 80" "-p tcp --dport 443" "-p udp --dport 7842"; do
   # shellcheck disable=SC2086
-  sudo iptables -C INPUT $rule -j ACCEPT 2>/dev/null || sudo iptables -I INPUT 5 $rule -j ACCEPT
+  sudo iptables -C INPUT $rule -j ACCEPT 2>/dev/null || sudo iptables -I INPUT 1 $rule -j ACCEPT
 done
 sudo netfilter-persistent save
 

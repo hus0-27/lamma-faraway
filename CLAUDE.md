@@ -64,7 +64,7 @@ struct inside one (`Identity`, `FileInfo`, `RoomSettings`, `MovieCard`, `ShowCar
 ## By hand, only Hussam
 
 - Trying it: two real computers over the internet, the Mac download on macOS 15 or newer, the phone list in `android/TODO.md`.
-- Relay: an Oracle account, `server/relay/setup.sh`, then the GitHub variable `LAMMA_RELAY_URL`. Check whether it is set; it cannot be seen from the code.
+- Relay: a small server (any company; Oracle refused the account), `server/relay/setup.sh`, then the GitHub variable `LAMMA_RELAY_URL`. Check whether it is set; it cannot be seen from the code.
 - The Android release key: made on 26 Dec 2026, outside the project, with two backups (`android/README.md`, "The key").
 
 ## Older text to read with care
