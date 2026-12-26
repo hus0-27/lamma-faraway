@@ -1,5 +1,5 @@
-# Builds only the Windows installer, around a stand-in for Lamma, walks through it on a real Windows desktop
-# and photographs every page. The pictures are kept on the run's own page for three days. Publishes nothing.
+# Builds only the installers, around a stand-in for Lamma. On a real Windows desktop it walks through every
+# page and photographs it; on a real Mac it photographs the window of the .dmg, light and dark. The pictures are kept on the run's own page for three days. Publishes nothing.
 name: Photograph the installer
 on:
   push:
@@ -61,5 +61,36 @@ jobs:
         if: always()
         with:
           name: installer-${{ matrix.percent }}
+          path: pictures
+          retention-days: 3
+  mac:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Make it, open it, photograph it
+        run: |
+          app="dist/Lamma Faraway.app"
+          mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" pictures
+          cp design/assets/icon/lamma.icns "$app/Contents/Resources/lamma.icns"
+          printf '#!/bin/sh\n' > "$app/Contents/MacOS/lamma"; chmod +x "$app/Contents/MacOS/lamma"
+          plutil -create xml1 "$app/Contents/Info.plist"
+          for pair in CFBundleExecutable=lamma CFBundleIconFile=lamma CFBundleIdentifier=faraway.lamma.standin CFBundlePackageType=APPL; do
+            plutil -insert "${pair%%=*}" -string "${pair#*=}" "$app/Contents/Info.plist"
+          done
+          python3 -m venv tools && tools/bin/pip install --quiet "dmgbuild==1.6.7"
+          tools/bin/dmgbuild -s packaging/installer/dmg-settings.py -D app="$app" "Lamma Faraway" window.dmg
+          for look in light dark; do
+            [ $look = dark ] && defaults write -g AppleInterfaceStyle Dark || defaults delete -g AppleInterfaceStyle 2>/dev/null || true
+            killall Finder; sleep 4
+            open window.dmg; sleep 8
+            screencapture -x "pictures/mac-$look.png"
+            osascript -e 'tell application "Finder" to get bounds of front window' || true
+            hdiutil detach "/Volumes/Lamma Faraway" -force; sleep 2
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: installer-mac
           path: pictures
           retention-days: 3
