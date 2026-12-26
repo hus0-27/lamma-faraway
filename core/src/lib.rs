@@ -20,4 +20,5 @@ pub mod skips;
 pub mod subs;
 pub mod sync;
 pub mod tmdb;
+pub mod tonight;
 pub mod updates;

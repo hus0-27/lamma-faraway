@@ -16,6 +16,8 @@ use std::path::PathBuf;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
+mod evenings;
+
 const DIM: Color32 = color::TEXT_3;
 const GOOD: Color32 = color::GOOD;
 const WARN: Color32 = color::WARN;
@@ -94,6 +96,8 @@ pub struct Calling {
     pub from: String,
     pub name: String,
     pub identity: Identity,
+    /// "Rania is asking you over", or what an evening says when its time has come.
+    pub line: String,
     /// The film's title; empty when their room has no film yet.
     pub film: String,
     /// Names of the others already in the room.
@@ -290,6 +294,9 @@ pub struct Session {
     addr_hints: HashMap<String, String>,
     /// Watch lists shared with friends.
     pub lists: crate::lists::Lists,
+    /// Films set for tonight, and what is being done about them (see `session/evenings.rs`).
+    pub tonight: crate::tonight::Tonight,
+    pub doing: evenings::Doing,
     /// A paste being looked up for a watch list.
     pub matching: Option<Matching>,
     posters_asked: std::collections::HashSet<String>,
@@ -485,6 +492,8 @@ impl Session {
             invitations: HashMap::new(),
             calling_from: None,
             lists: data_folder.as_deref().map(crate::lists::Lists::load).unwrap_or_default(),
+            tonight: crate::tonight::Tonight::open(data_folder.as_deref()),
+            doing: Default::default(),
             matching: None,
             posters_asked: Default::default(),
             join_after_leave: None,
@@ -538,6 +547,7 @@ impl Session {
         self.poll_fetched();
         self.apply_subtitle();
         self.tend_fetch();
+        self.tend_tonight();
         // Only while there is something to learn from it.
         if let Some(p) = self.player.as_ref().filter(|_| !self.watched || self.pending_seek.is_some()) {
             let loaded = p.get_f64("duration").is_some();
@@ -629,8 +639,7 @@ impl Session {
         self.home = false;
         self.page = Page::Main;
         if let Some(old) = self.fetch.take() {
-            old.download.cancelled.store(true, std::sync::atomic::Ordering::Relaxed);
-            old.download.wake();
+            old.download.stop();
         }
         let file = match LocalFile::open(path) {
             Ok(file) => file,
@@ -718,9 +727,10 @@ impl Session {
         films.into_iter().map(|(p, b, partial, _)| (p, b, partial)).collect()
     }
 
-    /// Is this file the film open right now (it can't be deleted while it plays or is shared)?
+    /// Is this file the film open right now, or on its way for tonight (it can't be deleted
+    /// while it plays, is shared or arrives)?
     pub fn is_open_file(&self, path: &std::path::Path) -> bool {
-        self.file.as_ref().is_some_and(|f| std::path::Path::new(&f.path) == path)
+        self.file.as_ref().is_some_and(|f| std::path::Path::new(&f.path) == path) || self.is_coming_file(path)
     }
 
     /// Delete fetched films (never the one open now). Returns how many were deleted.
@@ -751,6 +761,11 @@ impl Session {
                 (f.download.clone(), f.providers.clone())
             }
             None => {
+                // On its way already for tonight: the room watches that same fetch fill up.
+                if let Some((download, providers)) = self.coming_by_itself(&info.fingerprint) {
+                    self.show_arriving(download, providers);
+                    return;
+                }
                 let folder = self.fetch_folder();
                 let download = match fetch::Download::create(&folder, &info.name, info.size, &info.fingerprint) {
                     Ok(download) => download,
@@ -759,39 +774,45 @@ impl Session {
                         return;
                     }
                 };
-                self.record_history();
-                self.watched = false;
-                if self.file.as_ref().is_some_and(|old| old.fingerprint != info.fingerprint) {
-                    self.messages.clear();
-                }
-                self.net.share.offer(None);
-                self.file = Some(LocalFile { path: download.path.to_string_lossy().into_owned(), name: download.name.clone(), size: info.size, fingerprint: info.fingerprint.clone() });
-                // A fetched episode is an episode like any other: its show, its place in the
-                // season, its intro. Keep the room's details if they are for this very episode.
-                self.episode = shows::parse(&download.path).or_else(|| shows::parse(std::path::Path::new(&download.name)));
-                let numbers = self.episode.as_ref().map(|e| (e.season, e.episode));
-                if self.show.as_ref().is_some_and(|s| numbers.is_none_or(|(season, episode)| season.is_some_and(|n| n != s.season) || (season.is_some() && episode != s.episode))) {
-                    self.show = None;
-                }
-                self.next_file = None;
-                self.intro_mark = None;
-                self.intro_skipped = false;
-                if let Some(p) = &self.player {
-                    p.load_fetching(download.clone(), !self.in_lobby());
-                }
-                if self.show.is_none() || self.movie.is_none() {
-                    self.look_up_movie();
-                }
-                self.ready = false;
-                self.load_saved_chat();
                 let providers = std::sync::Arc::new(std::sync::Mutex::new(ids));
-                self.fetch = Some(Fetching { download: download.clone(), providers: providers.clone(), finished: false });
+                self.show_arriving(download.clone(), providers.clone());
                 (download, providers)
             }
         };
         self.net.send(Cmd::Fetch { download, providers });
         let names: Vec<String> = from.into_iter().map(|(_, name)| name).collect();
         self.toast(format!("Fetching the film from {}", names.join(" and ")));
+        self.send_presence();
+    }
+
+    /// Make a film that is still arriving the open film.
+    fn show_arriving(&mut self, download: std::sync::Arc<fetch::Download>, providers: std::sync::Arc<std::sync::Mutex<Vec<iroh::EndpointId>>>) {
+        self.record_history();
+        self.watched = false;
+        if self.file.as_ref().is_some_and(|old| old.fingerprint != download.fingerprint) {
+            self.messages.clear();
+        }
+        self.net.share.offer(None);
+        self.file = Some(LocalFile { path: download.path.to_string_lossy().into_owned(), name: download.name.clone(), size: download.size, fingerprint: download.fingerprint.clone() });
+        // A fetched episode is an episode like any other: its show, its place in the
+        // season, its intro. Keep the room's details if they are for this very episode.
+        self.episode = shows::parse(&download.path).or_else(|| shows::parse(std::path::Path::new(&download.name)));
+        let numbers = self.episode.as_ref().map(|e| (e.season, e.episode));
+        if self.show.as_ref().is_some_and(|s| numbers.is_none_or(|(season, episode)| season.is_some_and(|n| n != s.season) || (season.is_some() && episode != s.episode))) {
+            self.show = None;
+        }
+        self.next_file = None;
+        self.intro_mark = None;
+        self.intro_skipped = false;
+        if let Some(p) = &self.player {
+            p.load_fetching(download.clone(), !self.in_lobby());
+        }
+        if self.show.is_none() || self.movie.is_none() {
+            self.look_up_movie();
+        }
+        self.ready = false;
+        self.load_saved_chat();
+        self.fetch = Some(Fetching { download, providers, finished: false });
         self.send_presence();
     }
 
@@ -809,8 +830,11 @@ impl Session {
         if f.finished {
             return;
         }
-        let holders: Vec<iroh::EndpointId> = self.members.iter().filter(|(_, m)| m.fresh() && m.file.as_ref().is_some_and(|file| file.fingerprint == f.download.fingerprint && file.fetching.is_none() && file.sharing)).filter_map(|(id, _)| id.parse().ok()).collect();
-        *f.providers.lock().unwrap() = holders;
+        // One that comes for tonight has its own people to ask (`tend_copy`).
+        if self.coming_by_itself(&f.download.fingerprint).is_none() {
+            let holders: Vec<iroh::EndpointId> = self.members.iter().filter(|(_, m)| m.fresh() && m.file.as_ref().is_some_and(|file| file.fingerprint == f.download.fingerprint && file.fetching.is_none() && file.sharing)).filter_map(|(id, _)| id.parse().ok()).collect();
+            *f.providers.lock().unwrap() = holders;
+        }
         if f.download.complete() {
             let path = f.download.path.clone();
             let whole = media::fingerprint(&path.to_string_lossy()).is_ok_and(|(_, found)| found == f.download.fingerprint);
@@ -936,12 +960,11 @@ impl Session {
 
     /// Which entries of each list we have a copy of (by title and year in the watch history).
     fn update_holdings(&mut self) {
-        let norm = |s: &str| s.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect::<String>();
-        let mine: Vec<(String, String)> = self.history.movies.iter().filter(|m| at_hand(&m.path)).map(|m| (norm(&m.title), m.year.clone())).collect();
+        let mine: Vec<(String, String)> = self.history.movies.iter().filter(|m| at_hand(&m.path)).map(|m| (m.title.clone(), m.year.clone())).collect();
         let me = self.me.clone();
         let now = chrono::Utc::now().timestamp();
         for list in &mut self.lists.all {
-            let have: Vec<String> = list.entries.iter().filter(|e| mine.iter().any(|(t, y)| *t == norm(&e.title) && (y.is_empty() || e.year.is_empty() || *y == e.year))).map(|e| e.id.clone()).collect();
+            let have: Vec<String> = list.entries.iter().filter(|e| mine.iter().any(|(t, y)| same_title(t, y, &e.title, &e.year))).map(|e| e.id.clone()).collect();
             if list.has.get(&me).is_none_or(|(old, _)| *old != have) {
                 list.has.insert(me.clone(), (have, now));
             }
@@ -1370,6 +1393,7 @@ impl Session {
                     self.load_saved_chat();
                     self.send_presence();
                     self.remember_room();
+                    self.enter_evening();
                 }
                 NetEvent::Linked => self.send_presence(),
                 NetEvent::Rtt { peer, ms } => {
@@ -1679,6 +1703,8 @@ impl Session {
                         self.net.send(Cmd::Knock { friends: vec![(from, hint)] });
                     }
                 }
+                NetEvent::Tonight { from, evenings } => self.hear_evenings(&from, evenings),
+                NetEvent::Measured { evening, found } => self.hear_measure(evening, found),
                 NetEvent::FriendStatus { id, status } => {
                     self.friend_status.insert(id, (status, Instant::now()));
                 }
@@ -2046,6 +2072,9 @@ impl Session {
             self.answer_calling(false);
             return None;
         }
+        if let Some(call) = self.evening_calling(&from, since) {
+            return call;
+        }
         let Some(friend) = self.friends.get(&from) else {
             self.calling_from = None;
             return None;
@@ -2054,14 +2083,16 @@ impl Session {
         let film = self.invitations.get(&from).map(|(film, _)| film.clone()).unwrap_or_default();
         // Who is already there, besides the friend who asked (their name comes first).
         let people = self.friend_now(&from).and_then(|s| s.room.as_ref()).map(|r| r.people.iter().skip(1).cloned().collect()).unwrap_or_default();
-        Some(Calling { from, name, identity, film, people, since })
+        let line = format!("{name} is asking you over");
+        Some(Calling { from, name, identity, line, film, people, since })
     }
 
     /// Answer the invitation on show: join the friend's room, or not now. "Not now" keeps the
     /// invitation as a notice that can still be pressed.
     pub fn answer_calling(&mut self, join: bool) {
         let Some((from, _)) = self.calling_from.take() else { return };
-        if join {
+        if self.answer_evening_call(&from, join).is_some() {
+        } else if join {
             self.join_friend(&from);
         } else if let (Some(friend), Some((film, _))) = (self.friends.get(&from), self.invitations.get(&from)) {
             let words = if film.is_empty() { format!("{}'s room is open. Press to join", friend.name) } else { format!("{} is watching {film}. Press to join", friend.name) };
@@ -2072,12 +2103,20 @@ impl Session {
 
     /// Go to a friend's room: theirs from an invitation, or the one they are in.
     pub fn join_friend(&mut self, id: &str) {
+        if self.answer_evening_call(id, true).is_some() {
+            return;
+        }
         let code = self.invitations.remove(id).map(|(_, code)| code).or_else(|| self.friend_now(id).and_then(|s| s.room.as_ref()).map(|r| r.invite.clone()));
         let Some(code) = code else { return };
         if self.calling_from.as_ref().is_some_and(|(who, _)| who == id) {
             self.calling_from = None;
         }
         self.toasts.resolve(&format!("invite-{id}"));
+        self.go_to_room(code);
+    }
+
+    /// Into the room this code leads to, out of the one we are in.
+    fn go_to_room(&mut self, code: String) {
         if self.in_room() {
             // The friend's room opens once this one has closed (one room at a time).
             self.join_after_leave = Some(code);
@@ -3127,6 +3166,12 @@ impl Session {
         // Lamma is for watching together: the film is only ever on screen inside a room.
         self.in_room() && self.stage != Stage::Lobby
     }
+}
+
+/// The same film by its title and, where both are known, its year.
+fn same_title(a: &str, a_year: &str, b: &str, b_year: &str) -> bool {
+    let norm = |s: &str| s.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect::<String>();
+    (a_year.is_empty() || b_year.is_empty() || a_year == b_year) && norm(a) == norm(b)
 }
 
 /// Whether a film we have watched is still here to open. On a phone a film is an address

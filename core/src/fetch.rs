@@ -7,7 +7,8 @@
 //! and seeking ahead simply changes what is fetched next.
 //!
 //! Pieces travel over direct, encrypted connections between room members
-//! (never through the chat messages), and only room members are served.
+//! (never through the chat messages), and only room members are served: them, and for an
+//! evening's film (see `tonight`) the people of that evening, with or without a room.
 
 use iroh::endpoint::Connection;
 use iroh::protocol::{AcceptError, ProtocolHandler};
@@ -26,8 +27,10 @@ pub const ALPN: &[u8] = b"lamma/file/1";
 pub const PIECE: u64 = 1024 * 1024;
 /// Requests in flight at once.
 const WORKERS: usize = 6;
-/// A piece asked for this long ago without arriving is asked for again.
+/// A piece that hasn't moved for this long is asked for again.
 const STALE: Duration = Duration::from_secs(20);
+/// A friend who sends nothing for this long has gone.
+const SILENCE: Duration = Duration::from_secs(30);
 
 #[derive(Serialize, Deserialize)]
 struct Request {
@@ -47,9 +50,36 @@ pub struct FileShare {
     allowed: AtomicBool,
     members: Mutex<HashSet<EndpointId>>,
     sent: Mutex<HashMap<String, u64>>,
+    evenings: Mutex<Vec<Given>>,
+}
+
+/// An evening's film: given to the people of that evening, in a room or not.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Given {
+    pub fingerprint: String,
+    pub path: PathBuf,
+    pub people: HashSet<EndpointId>,
 }
 
 impl FileShare {
+    /// The films we give for an evening, and to whom. Anyone or anything not named here gets
+    /// nothing more, from the next piece on.
+    pub fn set_evenings(&self, given: Vec<Given>) {
+        *self.evenings.lock().unwrap() = given;
+    }
+
+    /// Whether this person may ask us for anything at all.
+    fn knows(&self, id: &EndpointId) -> bool {
+        self.members.lock().unwrap().contains(id) || self.evenings.lock().unwrap().iter().any(|g| g.people.contains(id))
+    }
+
+    /// The file this person may have pieces of, if it is the one they ask for.
+    fn file_for(&self, id: &EndpointId, fingerprint: &str) -> Option<PathBuf> {
+        let in_room = self.members.lock().unwrap().contains(id) && self.allowed.load(Ordering::Relaxed);
+        let offered = self.offered.lock().unwrap().clone().filter(|(f, _)| in_room && f == fingerprint).map(|(_, path)| path);
+        offered.or_else(|| self.evenings.lock().unwrap().iter().find(|g| g.fingerprint == fingerprint && g.people.contains(id)).map(|g| g.path.clone()))
+    }
+
     /// The file we have open (fingerprint and path), or none.
     pub fn offer(&self, file: Option<(String, PathBuf)>) {
         *self.offered.lock().unwrap() = file;
@@ -81,7 +111,7 @@ pub struct FileServer(pub Arc<FileShare>);
 impl ProtocolHandler for FileServer {
     async fn accept(&self, connection: Connection) -> Result<(), AcceptError> {
         let remote = connection.remote_id();
-        if !self.0.members.lock().unwrap().contains(&remote) {
+        if !self.0.knows(&remote) {
             connection.close(1u32.into(), b"not in this room");
             return Ok(());
         }
@@ -100,15 +130,9 @@ async fn serve(share: Arc<FileShare>, remote: EndpointId, mut send: iroh::endpoi
     let request: Request = postcard::from_bytes(&bytes).map_err(|e| e.to_string())?;
     // Asked again for every piece: someone who was in the room earlier gets
     // nothing more once we have left it.
-    if !share.members.lock().unwrap().contains(&remote) {
-        return send.finish().map_err(|e| e.to_string());
-    }
-    let offered = share.offered.lock().unwrap().clone();
-    let path = match offered {
-        Some((fingerprint, path)) if fingerprint == request.fingerprint && share.allowed.load(Ordering::Relaxed) && u64::from(request.len) <= PIECE => path,
-        // Nothing to send: closing the stream empty tells the asker so.
-        _ => return send.finish().map_err(|e| e.to_string()),
-    };
+    let path = share.file_for(&remote, &request.fingerprint).filter(|_| u64::from(request.len) <= PIECE);
+    // Nothing to send: closing the stream empty tells the asker so.
+    let Some(path) = path else { return send.finish().map_err(|e| e.to_string()) };
     // Test only: serve slowly, to watch a fetch fill up.
     if let Some(ms) = std::env::var("LAMMA_SERVE_DELAY").ok().and_then(|v| v.parse::<u64>().ok()) {
         tokio::time::sleep(Duration::from_millis(ms)).await;
@@ -129,7 +153,9 @@ async fn serve(share: Arc<FileShare>, remote: EndpointId, mut send: iroh::endpoi
     }
     send.write_all(&data).await.map_err(|e| e.to_string())?;
     send.finish().map_err(|e| e.to_string())?;
-    *share.sent.lock().unwrap().entry(remote.to_string()).or_default() += data.len() as u64;
+    if share.members.lock().unwrap().contains(&remote) {
+        *share.sent.lock().unwrap().entry(remote.to_string()).or_default() += data.len() as u64;
+    }
     Ok(())
 }
 
@@ -157,6 +183,10 @@ pub struct Download {
     changed: Condvar,
     file: Mutex<File>,
     pub cancelled: AtomicBool,
+    /// It comes through a relay: the two homes can't connect directly.
+    pub slow: AtomicBool,
+    /// The disk is full.
+    pub no_room: AtomicBool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -178,10 +208,22 @@ impl Download {
     pub fn create(folder: &Path, name: &str, size: u64, fingerprint: &str) -> std::io::Result<Arc<Self>> {
         std::fs::create_dir_all(folder)?;
         let clean: String = name.rsplit(['/', '\\']).next().unwrap_or_default().chars().filter(|c| c.is_alphanumeric() || " .-_()[]'".contains(*c)).take(120).collect();
-        let path = folder.join(if clean.trim_matches('.').trim().is_empty() { "movie.mkv".to_string() } else { clean });
+        let named = folder.join(if clean.trim_matches('.').trim().is_empty() { "movie.mkv".to_string() } else { clean });
         let pieces = size.div_ceil(PIECE) as usize;
+        // A whole film of that name may be here already: this very one needs no fetching, and
+        // another one is left alone.
+        let whole = |path: &Path| path.exists() && !marker_path(path).exists();
+        let this_one = |path: &Path| crate::media::fingerprint(&path.to_string_lossy()).is_ok_and(|(bytes, found)| bytes == size && found == fingerprint);
+        let mut path = named.clone();
+        let mut n = 2;
+        while whole(&path) && !this_one(&path) {
+            let (stem, ending) = (named.file_stem().unwrap_or_default().to_string_lossy(), named.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default());
+            path = folder.join(format!("{stem} ({n}){ending}"));
+            n += 1;
+        }
         let marker: Option<Marker> = std::fs::read(marker_path(&path)).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok());
         let have = match marker {
+            None if path.exists() => vec![true; pieces],
             // Pick up where an earlier fetch of the same file stopped.
             Some(m) if m.fingerprint == fingerprint && m.size == size && m.have.len() == pieces && path.exists() => m.have,
             _ => vec![false; pieces],
@@ -203,13 +245,26 @@ impl Download {
             changed: Condvar::new(),
             file: Mutex::new(file),
             cancelled: AtomicBool::new(false),
+            slow: AtomicBool::new(false),
+            no_room: AtomicBool::new(false),
         });
         download.save_marker();
         Ok(download)
     }
 
+    /// Stop here. What has arrived stays, and `create` picks it up again.
+    pub fn stop(&self) {
+        self.save_marker();
+        self.cancelled.store(true, Ordering::Relaxed);
+        self.wake();
+    }
+
     fn save_marker(&self) {
         let state = self.state.lock().unwrap();
+        // Once stopped, another fetch may already have the file: the note is theirs now.
+        if self.cancelled.load(Ordering::Relaxed) {
+            return;
+        }
         if state.have.iter().all(|h| *h) {
             let _ = std::fs::remove_file(marker_path(&self.path));
         } else if let Ok(bytes) = serde_json::to_vec(&Marker { fingerprint: self.fingerprint.clone(), size: self.size, have: state.have.clone() }) {
@@ -254,6 +309,11 @@ impl Download {
         let piece = order.filter(|i| *i < n).find(|i| free(&state, *i))?;
         state.asked[piece] = Some(Instant::now());
         Some((piece, piece as u64 * PIECE, piece_len(self.size, piece) as u32))
+    }
+
+    /// Some of this piece just came in: slow, but on its way, so nobody else asks for it.
+    fn moving(&self, piece: usize) {
+        self.state.lock().unwrap().asked[piece] = Some(Instant::now());
     }
 
     /// A request failed; let the piece be asked for again.
@@ -351,12 +411,26 @@ pub async fn run(endpoint: Endpoint, download: Arc<Download>, providers: Arc<Mut
                     (!list.is_empty()).then(|| list[turn % list.len()])
                 };
                 turn += 1;
-                let (Some(provider), Some((piece, offset, len))) = (provider, download.next_piece()) else {
+                // Only with someone to ask: a piece taken for nobody stays taken for a while.
+                let Some((provider, (piece, offset, len))) = provider.and_then(|p| Some((p, download.next_piece()?))) else {
                     tokio::time::sleep(Duration::from_millis(300)).await;
                     continue;
                 };
-                match fetch_piece(&endpoint, &connections, provider, &download.fingerprint, offset, len).await {
-                    Ok(data) if download.store(piece, &data).is_ok() => {}
+                let moving = |connection: &Connection| {
+                    download.moving(piece);
+                    download.slow.store(through_a_relay(connection), Ordering::Relaxed);
+                };
+                let stored = match read_piece(&endpoint, &connections, provider, &download.fingerprint, offset, len, moving).await {
+                    Ok(data) => Some(download.store(piece, &data)),
+                    Err(_) => None,
+                };
+                match stored {
+                    Some(Ok(())) => {}
+                    Some(Err(error)) if error.kind() == std::io::ErrorKind::StorageFull => {
+                        download.release(piece);
+                        download.no_room.store(true, Ordering::Relaxed);
+                        tokio::time::sleep(Duration::from_secs(5)).await;
+                    }
                     _ => {
                         download.release(piece);
                         connections.lock().await.remove(&provider);
@@ -372,6 +446,34 @@ pub async fn run(endpoint: Endpoint, download: Arc<Download>, providers: Arc<Mut
     download.save_marker();
 }
 
+fn through_a_relay(connection: &Connection) -> bool {
+    connection.paths().iter().any(|p| p.is_selected() && p.is_relay())
+}
+
+/// How fast a film would come from this friend: bytes a second, and whether it goes through a
+/// relay. Tried with its first few pieces, which are thrown away; a few seconds at most.
+pub async fn measure(endpoint: &Endpoint, provider: EndpointId, fingerprint: &str, size: u64) -> Option<(f64, bool)> {
+    let (connections, bytes, slow) = (tokio::sync::Mutex::default(), std::sync::atomic::AtomicU64::new(0), AtomicBool::new(false));
+    let since = Mutex::new(None);
+    let tries = async {
+        for piece in 0..size.div_ceil(PIECE).min(4) as usize {
+            let heard = |connection: &Connection| {
+                since.lock().unwrap().get_or_insert_with(Instant::now);
+                slow.store(through_a_relay(connection), Ordering::Relaxed);
+            };
+            let data = read_piece(endpoint, &connections, provider, fingerprint, piece as u64 * PIECE, piece_len(size, piece) as u32, heard).await.ok()?;
+            bytes.fetch_add(data.len() as u64, Ordering::Relaxed);
+        }
+        Some(())
+    };
+    // On the slowest roads not even one piece arrives in this time: then we can't tell.
+    let _ = tokio::time::timeout(Duration::from_secs(25), tries).await;
+    let taken = since.into_inner().unwrap()?.elapsed().as_secs_f64().max(0.05);
+    let bytes = bytes.into_inner();
+    (bytes > 0).then(|| (bytes as f64 / taken, slow.into_inner()))
+}
+
+#[cfg(test)]
 async fn fetch_piece(
     endpoint: &Endpoint,
     connections: &tokio::sync::Mutex<HashMap<EndpointId, Connection>>,
@@ -379,6 +481,20 @@ async fn fetch_piece(
     fingerprint: &str,
     offset: u64,
     len: u32,
+) -> Result<Vec<u8>, String> {
+    read_piece(endpoint, connections, provider, fingerprint, offset, len, |_| {}).await
+}
+
+/// Ask one friend for one piece. `moving` hears of every part of it that comes in: on a slow
+/// road a piece may take minutes, and only silence means trouble.
+async fn read_piece(
+    endpoint: &Endpoint,
+    connections: &tokio::sync::Mutex<HashMap<EndpointId, Connection>>,
+    provider: EndpointId,
+    fingerprint: &str,
+    offset: u64,
+    len: u32,
+    moving: impl Fn(&Connection),
 ) -> Result<Vec<u8>, String> {
     let connection = {
         let mut open = connections.lock().await;
@@ -396,10 +512,19 @@ async fn fetch_piece(
         let (mut send, mut recv) = connection.open_bi().await.map_err(|e| e.to_string())?;
         send.write_all(&request).await.map_err(|e| e.to_string())?;
         send.finish().map_err(|e| e.to_string())?;
-        let data = recv.read_to_end(PIECE as usize).await.map_err(|e| e.to_string())?;
-        if data.len() == len as usize { Ok(data) } else { Err("the friend did not send this piece".to_string()) }
+        let mut data = vec![0u8; len as usize];
+        let mut filled = 0;
+        while filled < data.len() {
+            let part = tokio::time::timeout(SILENCE, recv.read(&mut data[filled..])).await.map_err(|_| "timed out")?;
+            match part.map_err(|e| e.to_string())? {
+                Some(n) => filled += n,
+                None => return Err("the friend did not send this piece".to_string()),
+            }
+            moving(&connection);
+        }
+        Ok(data)
     };
-    tokio::time::timeout(Duration::from_secs(60), exchange).await.map_err(|_| "timed out".to_string())?
+    exchange.await
 }
 
 #[cfg(windows)]
@@ -482,6 +607,88 @@ mod tests {
         share.set_allowed(true);
         share.leave_room();
         assert!(fetch_piece(&taker, &kept, giver.id(), &fingerprint, 0, 1024).await.is_err());
+        std::fs::remove_dir_all(&folder).ok();
+    }
+
+    /// Outside any room: the evening's people get the evening's film and nothing else, and
+    /// nothing more once it is no longer given.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_evenings_film_is_given_without_a_room_to_its_people_only() {
+        let folder = std::env::temp_dir().join(format!("lamma-evening-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let (film, other) = (folder.join("film.mkv"), folder.join("other.mkv"));
+        std::fs::write(&film, sample(PIECE as usize + 77)).unwrap();
+        std::fs::write(&other, sample(4096)).unwrap();
+        let giver = Endpoint::builder(presets::N0).relay_mode(RelayMode::Disabled).bind().await.unwrap();
+        let share = Arc::new(FileShare::default());
+        let _router = Router::builder(giver.clone()).accept(ALPN, FileServer(share.clone())).spawn();
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let lookup = iroh::address_lookup::memory::MemoryLookup::new();
+        lookup.add_endpoint_info(giver.addr());
+        let person = || async { Endpoint::builder(presets::N0).relay_mode(RelayMode::Disabled).address_lookup(lookup.clone()).bind().await.unwrap() };
+        let (friend, stranger) = (person().await, person().await);
+        let given = Given { fingerprint: "film".into(), path: film.clone(), people: HashSet::from([friend.id()]) };
+        share.set_evenings(vec![given]);
+        // A film open here, which only a room would offer.
+        share.offer(Some(("other".into(), other)));
+        share.set_allowed(true);
+
+        assert!(fetch_piece(&stranger, &Default::default(), giver.id(), "film", 0, 1024).await.is_err());
+        let kept = tokio::sync::Mutex::new(HashMap::new());
+        assert!(fetch_piece(&friend, &kept, giver.id(), "film", 0, 1024).await.is_ok());
+        assert!(fetch_piece(&friend, &kept, giver.id(), "other", 0, 1024).await.is_err());
+        let (rate, slow) = measure(&friend, giver.id(), "film", PIECE + 77).await.unwrap();
+        assert!(rate > 0.0 && !slow);
+        // Nobody to ask at first: once there is, every piece is asked for at once.
+        let (size, fingerprint) = crate::media::fingerprint(film.to_str().unwrap()).unwrap();
+        share.set_evenings(vec![Given { fingerprint: fingerprint.clone(), path: film.clone(), people: HashSet::from([friend.id()]) }]);
+        let download = Download::create(&folder.join("fetched"), "film.mkv", size, &fingerprint).unwrap();
+        let providers: Arc<Mutex<Vec<EndpointId>>> = Arc::default();
+        let coming = tokio::spawn(run(friend.clone(), download.clone(), providers.clone()));
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        providers.lock().unwrap().push(giver.id());
+        tokio::time::timeout(STALE / 2, coming).await.expect("no piece waits for nobody").unwrap();
+        assert!(download.complete());
+        share.set_evenings(vec![Given { fingerprint: "film".into(), path: film.clone(), people: HashSet::from([friend.id()]) }]);
+        // Leaving a room has nothing to do with it; no longer giving it does.
+        share.leave_room();
+        assert!(fetch_piece(&friend, &kept, giver.id(), "film", 0, 1024).await.is_ok());
+        share.set_evenings(Vec::new());
+        assert!(fetch_piece(&friend, &kept, giver.id(), "film", 0, 1024).await.is_err());
+        assert!(share.sent().is_empty(), "only the room's sending is announced");
+        std::fs::remove_dir_all(&folder).ok();
+    }
+
+    #[test]
+    fn a_film_that_is_here_already_is_never_written_over() {
+        let folder = std::env::temp_dir().join(format!("lamma-here-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let film = folder.join("film.mkv");
+        std::fs::write(&film, sample(5000)).unwrap();
+        let (size, fingerprint) = crate::media::fingerprint(film.to_str().unwrap()).unwrap();
+        let same = Download::create(&folder, "film.mkv", size, &fingerprint).unwrap();
+        assert!(same.complete() && same.path == film);
+        let other = Download::create(&folder, "film.mkv", 9000, "aaaa-bbbb").unwrap();
+        assert_eq!((other.name.as_str(), other.progress().0), ("film (2).mkv", 0));
+        assert_eq!(std::fs::read(&film).unwrap(), sample(5000));
+        // And the next time it goes on with its own.
+        assert_eq!(Download::create(&folder, "film.mkv", 9000, "aaaa-bbbb").unwrap().path, other.path);
+        std::fs::remove_dir_all(&folder).ok();
+    }
+
+    #[test]
+    fn a_fetch_that_was_stopped_leaves_the_file_to_the_next() {
+        let folder = std::env::temp_dir().join(format!("lamma-stop-{}", std::process::id()));
+        let size = 2 * PIECE;
+        let first = Download::create(&folder, "a.mkv", size, "aaaa-bbbb").unwrap();
+        first.store(0, &vec![7u8; PIECE as usize]).unwrap();
+        first.stop();
+        let next = Download::create(&folder, "a.mkv", size, "aaaa-bbbb").unwrap();
+        assert_eq!(next.progress().0, PIECE, "what had arrived was noted when it stopped");
+        next.store(1, &vec![7u8; PIECE as usize]).unwrap();
+        // The first one's last worker winds down only now.
+        first.save_marker();
+        assert!(next.complete() && !marker_path(&next.path).exists());
         std::fs::remove_dir_all(&folder).ok();
     }
 
