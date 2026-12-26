@@ -6,7 +6,8 @@ symlinks = {"Applications": "/Applications"}
 hide_extensions = ["Lamma Faraway.app", "Read me first.txt"]
 # The @2x picture beside it is found by itself.
 background = "packaging/installer/mac/mac-background.png"
-window_rect = ((200, 200), (720, 480))
+# 480 for the picture and 28 for the title bar, which macOS counts too.
+window_rect = ((200, 200), (720, 508))
 default_view = "icon-view"
 show_toolbar = show_sidebar = show_pathbar = show_status_bar = show_tab_view = False
 arrange_by = None

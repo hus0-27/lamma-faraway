@@ -81,8 +81,8 @@ jobs:
           python3 -m venv tools && tools/bin/pip install --quiet "dmgbuild==1.6.7"
           tools/bin/dmgbuild -s packaging/installer/dmg-settings.py -D app="$app" "Lamma Faraway" window.dmg
           for look in light dark; do
-            [ $look = dark ] && defaults write -g AppleInterfaceStyle Dark || defaults delete -g AppleInterfaceStyle 2>/dev/null || true
-            killall Finder; sleep 4
+            osascript -e "tell application \"System Events\" to tell appearance preferences to set dark mode to $([ $look = dark ] && echo true || echo false)"
+            sleep 4
             open window.dmg; sleep 8
             screencapture -x "pictures/mac-$look.png"
             osascript -e 'tell application "Finder" to get bounds of front window' || true
