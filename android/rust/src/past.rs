@@ -303,6 +303,10 @@ impl App {
         for print in prints {
             self.session.history.remove(print);
             settings::delete_chat(&self.folder, print);
+            // Still open after leaving its room, it would be written down again at once.
+            if self.session.file.as_ref().is_some_and(|f| f.fingerprint == *print) {
+                self.session.watched = false;
+            }
         }
         if self.session.history.save(&self.folder).is_err() {
             self.session.toasts.info("It couldn't be removed. Is the phone full?");

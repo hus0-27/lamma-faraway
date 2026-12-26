@@ -380,6 +380,9 @@ fn taps() {
     // History: the card opens its sheet, asks twice before it forgets, and forgets.
     camera.app.tab = Tab::History;
     camera.app.session.history.movies = vec![past("Harbour Lights", 1, 900.0, &[], None), past("The Long Ridge", 2, 900.0, &[], None)];
+    // Its film is still open from the room we left.
+    camera.app.session.file = Some(lamma_core::media::LocalFile { path: "/nowhere".into(), name: String::new(), size: 0, fingerprint: camera.app.session.history.movies[0].fingerprint.clone() });
+    camera.app.session.watched = true;
     camera.tap(pos2(200.0, 190.0), |_| {});
     assert_eq!(camera.app.overs.open, Some(Over::Past));
     camera.shoot("taps-history", |_| {});
@@ -389,6 +392,7 @@ fn taps() {
     camera.tap(pos2(180.0, 693.0), |_| {});
     assert_eq!(camera.app.session.history.movies.iter().map(|m| m.title.as_str()).collect::<Vec<_>>(), ["The Long Ridge"]);
     assert_eq!(camera.app.overs.open, None);
+    assert!(!camera.app.session.watched, "or it would be back in ten seconds");
 }
 
 fn past(title: &str, days: i64, at: f64, with: &[&str], episode: Option<(u32, u32)>) -> lamma_core::history::Movie {

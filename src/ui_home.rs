@@ -591,6 +591,10 @@ impl App {
 
         if let Some(fingerprint) = &remove {
             self.history.remove(fingerprint);
+            // Still open after leaving its room, it would be written down again at once.
+            if self.file.as_ref().is_some_and(|f| f.fingerprint == *fingerprint) {
+                self.watched = false;
+            }
             if let Some(folder) = &self.data_folder {
                 let _ = self.history.save(folder);
                 settings::delete_chat(folder, fingerprint);

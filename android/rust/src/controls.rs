@@ -441,7 +441,9 @@ impl App {
             let side = if ours { FACE_HERE } else { FACE_APART };
             // Towards the start of the film, unless the times are in the way there.
             let back = if *x - x0 > side * 1.6 { -1.0 } else { 1.0 };
-            self.pile(ui, pos2(*x, cy), side, back, &who, ours.then_some(accent), alpha);
+            // At the very ends a face would lie on the times beside the line.
+            let x = x.clamp(x0 + 6.0, (x1 - 6.0).max(x0 + 6.0));
+            self.pile(ui, pos2(x, cy), side, back, &who, ours.then_some(accent), alpha);
         }
         // The dot is for the finger, and for when nobody else is where we are.
         let held = ctx.animate_bool_with_time(resp.id.with("h"), resp.dragged(), 0.12);
