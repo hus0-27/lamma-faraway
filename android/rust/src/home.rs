@@ -27,7 +27,7 @@ const FACE: f32 = 50.0;
 pub struct Home {
     films: Shelf,
     people: Shelf,
-    scenes: Scenes,
+    pub scenes: Scenes,
     slope: Option<TextureHandle>,
     shade: Option<TextureHandle>,
 }
@@ -354,7 +354,7 @@ impl App {
     }
 
     /// One saved poster per frame, so a long list still opens at once.
-    fn load_a_poster(&mut self, ui: &Ui) {
+    pub fn load_a_poster(&mut self, ui: &Ui) {
         let Some(path) = self.session.history.movies.iter().filter_map(|m| m.poster.as_ref()).find(|p| !self.posters.contains_key(*p)).cloned() else { return };
         let poster = std::fs::read(history::poster_file(&self.folder, &path)).ok().and_then(|bytes| image::load_from_memory(&bytes).ok()).map(|picture| {
             let rgba = picture.to_rgba8();

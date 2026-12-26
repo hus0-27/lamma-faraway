@@ -188,7 +188,14 @@ pub enum Link {
     InRoom { invite: String },
 }
 
+/// Something a person did, not what their Lamma reports by itself.
+fn is_an_act(body: &Body) -> bool {
+    matches!(body, Body::Chat { .. } | Body::Reaction { .. } | Body::Moment { .. } | Body::Play | Body::Pause | Body::Seek { .. } | Body::SyncNow | Body::Settings(_) | Body::SkipIntro { .. } | Body::NextEpisode { .. } | Body::Cover { .. })
+}
+
 pub struct Session {
+    /// When each friend last did something in the room: pressed a control, wrote, reacted.
+    pub last_act: HashMap<String, Instant>,
     /// The person wants little movement; the app keeps this current.
     pub reduced_motion: bool,
     pub player: Option<Player>,
@@ -497,6 +504,7 @@ impl Session {
             room: RoomSettings { controller: None, ..prefs.room.clone() },
             prefs,
             creating: false,
+            last_act: HashMap::new(),
             chat_counts: HashMap::new(),
             fetch: None,
             sending_to: Vec::new(),
@@ -1311,6 +1319,11 @@ impl Session {
     /// Handle everything the network thread reported since the last frame.
     pub fn poll_net(&mut self) {
         while let Ok(event) = self.net.events.try_recv() {
+            if let NetEvent::Message { from, body, .. } = &event {
+                if is_an_act(body) {
+                    self.last_act.insert(from.clone(), Instant::now());
+                }
+            }
             match event {
                 NetEvent::Joined { .. } if self.ignore_join => {}
                 NetEvent::Joined { me, invite } => {
@@ -1704,6 +1717,7 @@ impl Session {
                     self.room = RoomSettings { controller: None, ..self.prefs.room.clone() };
                     self.link = Link::Solo;
                     self.members.clear();
+                    self.last_act.clear();
                     self.stage = Stage::Watching;
                     self.ready = false;
                     self.messages.clear();
@@ -2994,6 +3008,13 @@ impl Session {
         }
         let t = 1.0 - (1.0 - t).powi(3);
         self.accent_from.lerp_to_gamma(to, t)
+    }
+
+    /// Everyone watching right now, whoever last did something first. Coming in counts too.
+    pub fn watching_lately(&self) -> Vec<String> {
+        let mut all: Vec<(&String, Instant)> = self.members.iter().filter(|(_, m)| m.fresh() && m.watching).map(|(id, m)| (id, self.last_act.get(id).copied().map_or(m.joined, |at| at.max(m.joined)))).collect();
+        all.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
+        all.into_iter().map(|(id, _)| id.clone()).collect()
     }
 
     /// Is the player's colour still gliding (keep drawing)?

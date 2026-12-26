@@ -37,14 +37,16 @@ pub enum Over {
     Menu,
     /// The film's sound and subtitles, for this phone.
     Tracks,
+    /// One card of the history.
+    Past,
 }
 
 impl Over {
-    const ALL: [Over; 14] = [Over::Leave, Over::Settings, Over::Fetch, Over::Chat, Over::Invite, Over::Friend, Over::Overlay, Over::Find, Over::Entry, Over::NewList, Over::EditList, Over::Relay, Over::Menu, Over::Tracks];
+    const ALL: [Over; 15] = [Over::Leave, Over::Settings, Over::Fetch, Over::Chat, Over::Invite, Over::Friend, Over::Overlay, Over::Find, Over::Entry, Over::NewList, Over::EditList, Over::Relay, Over::Menu, Over::Tracks, Over::Past];
 
     /// Makes no sense without a room around it.
     fn needs_room(self) -> bool {
-        !matches!(self, Over::Friend | Over::Overlay | Over::Find | Over::Entry | Over::NewList | Over::EditList | Over::Relay)
+        !matches!(self, Over::Friend | Over::Overlay | Over::Find | Over::Entry | Over::NewList | Over::EditList | Over::Relay | Over::Past)
     }
 }
 
@@ -127,6 +129,7 @@ impl App {
                 Over::Relay => self.relay_inside(ui),
                 Over::Menu => self.menu_inside(ui),
                 Over::Tracks => self.sound_inside(ui, floor),
+                Over::Past => self.past_inside(ui),
             });
             self.overs.sheets[i].1 = sheet;
             if event == SheetEvent::Dismissed {

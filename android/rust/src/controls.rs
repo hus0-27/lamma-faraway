@@ -10,6 +10,7 @@ use lamma_core::session::{Act, Stage};
 use lamma_design::avatar::Source;
 use lamma_design::glass::{self, Backdrop, GlassKind};
 use lamma_design::icons::{self, Icon};
+use lamma_design::identity::Identity;
 use lamma_design::mobile::layout;
 use lamma_design::mobile::tokens::{PLAY, PLAY_SIDEWAYS, TOUCH, text};
 use lamma_design::motion::{ease_out_back, ease_out_cubic};
@@ -42,6 +43,26 @@ impl Intro {
             Intro::Skip => (Icon::SkipIntro, "Skip intro".into(), true),
         }
     }
+}
+
+/// The faces on the timeline: with us, and somewhere else in the film.
+const FACE_HERE: f32 = 25.0;
+const FACE_APART: f32 = 19.0;
+
+/// Which faces lie on each other, from where each is along the bar (most recently active first):
+/// (where the pile is, whose). The one at `here`, when anyone is, comes first.
+fn pile_up(here: f32, at: &[f32]) -> Vec<(f32, Vec<usize>)> {
+    let mut piles: Vec<(f32, Vec<usize>)> = vec![(here, Vec::new())];
+    for (i, x) in at.iter().enumerate() {
+        // Closer than this they would cover each other.
+        let near = piles.iter().position(|(px, _)| (px - x).abs() < if *px == here { FACE_HERE } else { FACE_APART });
+        match near {
+            Some(k) => piles[k].1.push(i),
+            None => piles.push((*x, vec![i])),
+        }
+    }
+    piles.retain(|(_, who)| !who.is_empty());
+    piles
 }
 
 impl App {
@@ -322,6 +343,8 @@ impl App {
     fn seek_bar(&mut self, ui: &mut Ui, row: Rect, alpha: f32) {
         let ctx = ui.ctx().clone();
         let (at, long) = (self.session.my_position().unwrap_or(0.0), self.session.my_duration());
+        #[cfg(test)]
+        let (at, long) = self.pretend.unwrap_or((at, long));
         let hours = long >= 3600.0;
         let shown = self.watch.seeking.unwrap_or(at);
         let cy = row.center().y;
@@ -400,15 +423,32 @@ impl App {
                     Sticker::Emoji(key) => self.watch.emoji.paint(&p, r, key, alpha),
                 }
             }
-            // A friend somewhere else in the film: their face where they are.
-            let margin = f64::from(self.session.room.margin);
-            let apart: Vec<_> = self.session.members.iter().filter(|(_, m)| m.fresh() && m.watching && self.session.offset_of(m).is_some_and(|d| d.abs() > margin)).filter_map(|(id, m)| Some((m.position_now()?, self.session.identity_of(id)))).collect();
-            for (at, who) in apart {
-                self.avatars.paint_identity(&p, face(x_of(at), cy - 12.0, 18.0), &who);
-            }
         }
+        // Friends ride the timeline where they are in the film. Whoever is where we are takes the
+        // place of the dot, in a pile with the one who last did something in front; whoever is
+        // somewhere else in the film has a pile of their own there.
+        let here = x_of(at);
+        let riders: Vec<(f32, Identity, String)> = self.session.watching_lately().into_iter().filter_map(|id| {
+            let m = self.session.members.get(&id)?;
+            let x = m.position_now().filter(|_| long > 0.0).map_or(here, x_of);
+            Some((x, self.session.identity_of(&id), id))
+        }).collect();
+        let piles = pile_up(here, &riders.iter().map(|r| r.0).collect::<Vec<_>>());
+        let with_us = piles.first().is_some_and(|(x, _)| *x == here);
+        for (x, who) in &piles {
+            let ours = *x == here;
+            let who: Vec<(&str, Identity)> = who.iter().map(|i| (riders[*i].2.as_str(), riders[*i].1)).collect();
+            let side = if ours { FACE_HERE } else { FACE_APART };
+            // Towards the start of the film, unless the times are in the way there.
+            let back = if *x - x0 > side * 1.6 { -1.0 } else { 1.0 };
+            self.pile(ui, pos2(*x, cy), side, back, &who, ours.then_some(accent), alpha);
+        }
+        // The dot is for the finger, and for when nobody else is where we are.
         let held = ctx.animate_bool_with_time(resp.id.with("h"), resp.dragged(), 0.12);
-        p.circle_filled(pos2(thumb, cy), 7.0 + 3.0 * held, fade(accent));
+        if !with_us || held > 0.0 || self.watch.seeking.is_some() {
+            let grown = if with_us { 10.0 * held } else { 7.0 + 3.0 * held };
+            p.circle_filled(pos2(thumb, cy), grown, fade(accent));
+        }
         if held > 0.0 {
             // Above the finger, which covers the thumb.
             let words = p.layout_no_wrap(clock(shown, hours), theme::mono_medium(text::SMALL), fade(color::WOOL).gamma_multiply(held));
@@ -417,10 +457,40 @@ impl App {
             p.rect_filled(bubble, radius::PILL, fade(color::NIGHT_2).gamma_multiply(held));
             p.galley(bubble.center() - words.size() / 2.0, words, color::WOOL);
         }
-        self.presser(ui, Slot::SeekBar, face(thumb, cy - 22.0, 26.0), alpha);
+        // Whoever jumped has just come to the front of the pile, when there is one.
+        if !with_us {
+            self.presser(ui, Slot::SeekBar, face(thumb, cy - 22.0, 26.0), alpha);
+        }
         if let Some(to) = go {
             self.session.act(Act::Seek(to));
             self.session.autohide.wake();
+        }
+    }
+
+    /// Faces on top of each other, the first in front in the middle of `at` and up to two more
+    /// looking out behind it, towards `back` (-1 left, 1 right). One that comes to the front slides
+    /// there. `ring`: the colour round the front one.
+    #[allow(clippy::too_many_arguments)]
+    fn pile(&mut self, ui: &Ui, at: Pos2, side: f32, back: f32, who: &[(&str, Identity)], ring: Option<Color32>, alpha: f32) {
+        const MOST: usize = 3;
+        let (p, ctx) = (ui.painter(), ui.ctx());
+        let ground = Color32::from_rgb(14, 13, 18).gamma_multiply(alpha);
+        let more = who.len().saturating_sub(MOST);
+        if more > 0 {
+            let words = p.layout_no_wrap(format!("+{more}"), theme::mono_medium(11.0), color::WOOL.gamma_multiply(alpha));
+            let x = at.x + back * (side * (0.5 + 0.56 * (MOST - 1) as f32) + 5.0 + words.size().x / 2.0);
+            let tag = Rect::from_center_size(pos2(x, at.y), words.size() + vec2(8.0, 3.0));
+            p.rect_filled(tag, radius::PILL, ground);
+            p.galley(tag.center() - words.size() / 2.0, words, color::WOOL);
+        }
+        for (place, (id, face)) in who.iter().enumerate().take(MOST).rev() {
+            let deep = ctx.animate_value_with_time(Id::new(("rider", *id)), place as f32, self.motion.fading(Duration::from_millis(240)).as_secs_f32());
+            let r = Rect::from_center_size(at + vec2(back * deep * side * 0.56, 0.0), Vec2::splat(side * (1.0 - 0.09 * deep)));
+            let edge = if place == 0 { ring.map_or(ground, |c| c.gamma_multiply(alpha)) } else { ground };
+            p.circle_filled(r.center(), r.width() / 2.0 + 3.0, ground);
+            p.circle_filled(r.center(), r.width() / 2.0 + 1.75, edge);
+            let shade = (255.0 - 42.0 * deep) as u8;
+            self.avatars.paint(p, r, face.character, face.face, Some(face.badge), Source::Auto, Color32::from_gray(shade).gamma_multiply(alpha));
         }
     }
 
@@ -483,6 +553,15 @@ mod tests {
         assert_eq!(clock(1784.0, true), "0:29:44");
         assert_eq!(clock(5384.0, false), "1:29:44");
         assert_eq!(clock(-3.0, false), "00:00");
+    }
+
+    #[test]
+    fn friends_at_the_same_place_share_a_pile() {
+        // Two with us, one far ahead with another beside them; the most recently active leads.
+        let piles = pile_up(100.0, &[104.0, 220.0, 96.0, 230.0]);
+        assert_eq!(piles, [(100.0, vec![0, 2]), (220.0, vec![1, 3])]);
+        assert_eq!(pile_up(100.0, &[200.0]), [(200.0, vec![0])], "nobody here: the dot stays");
+        assert!(pile_up(100.0, &[]).is_empty());
     }
 
     #[test]

@@ -38,6 +38,9 @@ struct Camera {
 
 fn look(image: &egui::ColorImage, u: f32, v: f32) -> [f32; 4] {
     let [w, h] = image.size;
+    // A pattern (the doodles behind the You page) goes on past its edges, as on the phone.
+    let on = |at: f32| if (-0.01..=1.01).contains(&at) { at } else { at.rem_euclid(1.0) };
+    let (u, v) = (on(u), on(v));
     let (x, y) = ((u * w as f32 - 0.5).clamp(0.0, w as f32 - 1.0), (v * h as f32 - 0.5).clamp(0.0, h as f32 - 1.0));
     let (x0, y0) = (x as usize, y as usize);
     let (x1, y1) = ((x0 + 1).min(w - 1), (y0 + 1).min(h - 1));
@@ -97,6 +100,25 @@ impl Camera {
         Self { ctx, app, textures: HashMap::new(), time: 0.0, size: SIZE, folder: out, row: Vec::new() }
     }
 
+    fn keep(&mut self, new: egui::TexturesDelta) {
+        for (id, delta) in new.set {
+            let image = match &delta.image {
+                ImageData::Color(image) => (**image).clone(),
+                ImageData::Font(font) => egui::ColorImage { size: font.size, pixels: font.srgba_pixels(None).collect() },
+            };
+            match delta.pos {
+                None => drop(self.textures.insert(id, image)),
+                Some([x, y]) => {
+                    let whole = self.textures.get_mut(&id).unwrap();
+                    for row in 0..image.size[1] {
+                        let to = (y + row) * whole.size[0] + x;
+                        whole.pixels[to..to + image.size[0]].copy_from_slice(&image.pixels[row * image.size[0]..(row + 1) * image.size[0]]);
+                    }
+                }
+            }
+        }
+    }
+
     /// Let a second pass, then take the picture.
     fn shoot(&mut self, name: &str, mut stage: impl FnMut(&mut App)) {
         let mut last = None;
@@ -109,22 +131,7 @@ impl Camera {
             let insets = if self.size.x > self.size.y { Insets::from_pixels(0.0, 0.0, 80.0, 0.0, DENSITY) } else { Insets::from_pixels(64.0, 48.0, 0.0, 0.0, DENSITY) };
             let mut news = Some(News { insets, ..Default::default() });
             let out = self.ctx.run(raw, |ctx| app.frame(ctx, news.take().unwrap_or_default()));
-            for (id, delta) in out.textures_delta.set {
-                let image = match &delta.image {
-                    ImageData::Color(image) => (**image).clone(),
-                    ImageData::Font(font) => egui::ColorImage { size: font.size, pixels: font.srgba_pixels(None).collect() },
-                };
-                match delta.pos {
-                    None => drop(self.textures.insert(id, image)),
-                    Some([x, y]) => {
-                        let whole = self.textures.get_mut(&id).unwrap();
-                        for row in 0..image.size[1] {
-                            let to = (y + row) * whole.size[0] + x;
-                            whole.pixels[to..to + image.size[0]].copy_from_slice(&image.pixels[row * image.size[0]..(row + 1) * image.size[0]]);
-                        }
-                    }
-                }
-            }
+            self.keep(out.textures_delta);
             last = Some(out.shapes);
         }
         let mut picture = RgbaImage::from_pixel((self.size.x * DENSITY) as u32, (self.size.y * DENSITY) as u32, Rgba([14, 13, 18, 255]));
@@ -137,6 +144,28 @@ impl Camera {
         }
         picture.save(self.folder.join(format!("{name}.png"))).unwrap();
         self.row.push(picture);
+    }
+
+    /// A finger down and up at `at`, then long enough for it to be a single tap.
+    fn tap(&mut self, at: egui::Pos2, mut stage: impl FnMut(&mut App)) {
+        for step in 0..14 {
+            self.time += 0.05;
+            let press = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+            let events = match step {
+                2 => vec![egui::Event::PointerMoved(at), press(true)],
+                3 => vec![press(false), egui::Event::PointerGone],
+                _ => Vec::new(),
+            };
+            let mut raw = RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), self.size)), time: Some(self.time), max_texture_side: Some(8192), events, ..Default::default() };
+            raw.viewports.entry(egui::ViewportId::ROOT).or_default().native_pixels_per_point = Some(DENSITY);
+            stage(&mut self.app);
+            let insets = if self.size.x > self.size.y { Insets::from_pixels(0.0, 0.0, 80.0, 0.0, DENSITY) } else { Insets::from_pixels(64.0, 48.0, 0.0, 0.0, DENSITY) };
+            let mut news = Some(News { insets, ..Default::default() });
+            let app = &mut self.app;
+            let out = self.ctx.run(raw, |ctx| app.frame(ctx, news.take().unwrap_or_default()));
+            self.keep(out.textures_delta);
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
     }
 
     /// The pictures since the last row, side by side.
@@ -285,14 +314,118 @@ fn shots() {
     camera.row("row-settings");
     camera.app.overs.open = None;
     camera.app.open_me();
-    camera.size = egui::vec2(360.0, 900.0);
     camera.app.session.prefs.name = "Hussam".into();
     camera.shoot("me", |_| std::thread::sleep(std::time::Duration::from_millis(15)));
     camera.app.session.members.insert("yacine".into(), member("Yacine", who(Character::Cat, Badge::Orange, Face::Laugh), true, true));
     camera.app.session.members.insert("rania".into(), member("Rania", who(Character::Cloud, Badge::Blue, Face::Happy), true, true));
     camera.app.session.prefs.identity.badge = Badge::Cyan;
     camera.shoot("me-in-a-room", |app| { in_a_room(app); app.session.resolve_identities(); });
+    camera.size = egui::vec2(412.0, 892.0);
+    camera.shoot("me-a36", |app| { in_a_room(app); app.session.resolve_identities(); });
     camera.row("row-me");
+    camera.size = vec2(780.0, 360.0);
+    camera.shoot("me-sideways", |app| { in_a_room(app); app.session.resolve_identities(); });
+}
+
+/// Fingers on the real screens (`LAMMA_SHOTS`, as above): what is open closes with a tap beside it.
+#[test]
+#[ignore = "needs a folder, like the pictures"]
+fn taps() {
+    let mut camera = Camera::new();
+    camera.app.session.toasts = Default::default();
+    let watching = |app: &mut App| {
+        in_a_room(app);
+        app.session.stage = Stage::Watching;
+        app.session.members.get_mut("amine").unwrap().watching = true;
+        app.pretend = Some((1_600.0, 7_860.0));
+    };
+    camera.size = vec2(780.0, 360.0);
+    let film = pos2(300.0, 130.0);
+    camera.tap(pos2(300.0, 5.0), watching);
+    // The chat over the film: a tap in it keeps it, a tap on the film closes it.
+    camera.app.watch.chat = true;
+    camera.tap(pos2(620.0, 150.0), watching);
+    assert!(camera.app.watch.chat, "a tap in the chat keeps it");
+    camera.tap(film, watching);
+    assert!(!camera.app.watch.chat, "a tap on the film closes the chat");
+    // The reactions go first, alone.
+    (camera.app.watch.chat, camera.app.session.tray_open) = (true, true);
+    camera.tap(film, watching);
+    assert_eq!((camera.app.watch.chat, camera.app.session.tray_open), (true, false));
+    camera.app.watch.chat = false;
+    camera.size = SIZE;
+    camera.tap(pos2(180.0, 60.0), watching);
+    camera.app.session.tray_open = true;
+    camera.tap(pos2(180.0, 60.0), watching);
+    assert!(!camera.app.session.tray_open, "upright, a tap on the film closes the reactions");
+
+    // The icon chooser: a tap on a character wears it.
+    let mut camera = Camera::new();
+    camera.app.session.toasts = Default::default();
+    camera.app.open_me();
+    let before = camera.app.session.prefs.identity.character;
+    let (first, second) = (Character::ALL[0], Character::ALL[1]);
+    camera.tap(pos2(46.0, 32.0 + 204.0 + 66.0 + 30.0), |_| {});
+    assert_eq!(camera.app.session.prefs.identity.character, first, "from {before:?}");
+    camera.tap(pos2(46.0 + 67.0, 32.0 + 204.0 + 66.0 + 30.0), |_| {});
+    assert_eq!(camera.app.session.prefs.identity.character, second);
+
+    // History: the card opens its sheet, asks twice before it forgets, and forgets.
+    camera.app.close_me();
+    camera.app.tab = Tab::History;
+    camera.app.session.history.movies = vec![past("Harbour Lights", 1, 900.0, &[], None), past("The Long Ridge", 2, 900.0, &[], None)];
+    camera.tap(pos2(200.0, 190.0), |_| {});
+    assert_eq!(camera.app.overs.open, Some(Over::Past));
+    camera.shoot("taps-history", |_| {});
+    camera.tap(pos2(180.0, 693.0), |_| {});
+    assert_eq!(camera.app.session.history.movies.len(), 2, "asked first");
+    camera.shoot("taps-history-sure", |_| {});
+    camera.tap(pos2(180.0, 693.0), |_| {});
+    assert_eq!(camera.app.session.history.movies.iter().map(|m| m.title.as_str()).collect::<Vec<_>>(), ["The Long Ridge"]);
+    assert_eq!(camera.app.overs.open, None);
+}
+
+fn past(title: &str, days: i64, at: f64, with: &[&str], episode: Option<(u32, u32)>) -> lamma_core::history::Movie {
+    use lamma_core::history::{EpisodeRef, Movie, Session};
+    Movie {
+        fingerprint: format!("{title}{episode:?}"),
+        file_name: String::new(),
+        path: "/nowhere".into(),
+        title: title.into(),
+        year: "2024".into(),
+        poster: None,
+        duration: 4_000.0,
+        sessions: vec![Session { started: 0, last: chrono::Utc::now().timestamp() - days * 86_400, with: with.iter().map(|s| s.to_string()).collect(), position: at }],
+        episode: episode.map(|(season, episode)| EpisodeRef { show: title.into(), show_title: title.into(), season, episode, name: String::new(), anime: false }),
+    }
+}
+
+/// The history, one card's sheet, and both when there is nothing yet.
+#[test]
+#[ignore = "makes pictures, checks nothing"]
+fn shots_history() {
+    let mut camera = Camera::new();
+    camera.app.session.toasts.resolve("player");
+    camera.app.tab = Tab::History;
+    camera.shoot("history-empty", |_| {});
+    friends(&mut camera.app);
+    let movie = past;
+    camera.app.session.history.movies = vec![
+        movie("Harbour Lights", 0, 1_784.0, &["Yacine", "Rania", "Amine"], Some((1, 5))),
+        movie("Harbour Lights", 1, 3_990.0, &["Yacine"], Some((1, 4))),
+        movie("Harbour Lights", 2, 3_990.0, &["Yacine", "Rania"], Some((1, 3))),
+        movie("Starfall Academy", 3, 3_990.0, &["Yacine"], Some((2, 4))),
+        movie("موعد في بيروت", 8, 3_734.0, &["Sara"], None),
+        movie("The Extremely Long Voyage of the Harbour Lights and Everyone Aboard", 9, 120.0, &["Nobody Lamma knows"], None),
+        movie("The Long Ridge", 45, 3_990.0, &[], None),
+    ];
+    camera.shoot("history", |_| {});
+    camera.size = vec2(360.0, 1400.0);
+    camera.shoot("history-all", |_| {});
+    camera.size = SIZE;
+    camera.app.open_past("Harbour Lights");
+    camera.shoot("history-card", |_| {});
+    camera.row("row-history");
 }
 
 /// A new version of Lamma: the card on Home and the page in the settings, at each step.
@@ -378,6 +511,17 @@ fn shots_watching() {
         camera.app.session.messages.push(Message { who: name_shown, identity, text, movie_time: 1200.0 + i as f64 * 31.0, local_time: "7:11 PM".into(), at: 0, id: i as u64, author: name.into(), mine: false, movie: None, earlier: false, sent: Instant::now(), overlay: true });
     }
     camera.shoot("film-upright", watching);
+    let riding = move |app: &mut App| {
+        watching(app);
+        // Yacine wrote last, and Amine is somewhere else in the film.
+        app.session.last_act.insert("yacine".into(), Instant::now());
+        for (id, at) in [("yacine", 1_600.0), ("rania", 1_600.0), ("amine", 5_200.0)] {
+            let m = app.session.members.get_mut(id).unwrap();
+            (m.position, m.watching) = (Some(at), true);
+        }
+        app.pretend = Some((1_600.0, 7_860.0));
+    };
+    camera.shoot("film-riders", riding);
     camera.app.session.tray_open = true;
     camera.shoot("film-tray", watching);
     camera.app.session.tray_open = false;
@@ -412,6 +556,7 @@ fn shots_watching() {
         m.sent = Instant::now();
     }
     camera.shoot("side", watching);
+    camera.shoot("side-riders", riding);
     camera.app.session.tray_open = true;
     camera.shoot("side-tray", watching);
     camera.app.session.tray_open = false;

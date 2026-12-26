@@ -141,9 +141,12 @@ impl App {
                 continue;
             }
             match gesture {
+                // A tap beside what is open closes that, and nothing else.
+                Gesture::Tap(_) if self.session.tray_open => self.session.tray_open = false,
+                Gesture::Tap(_) if self.watch.sideways && self.watch.chat => self.close_side_chat(),
+                Gesture::Tap(_) if self.typing.is_open() => self.typing.close(&mut self.asks),
                 Gesture::Tap(_) if self.watch.alpha > 0.5 => {
                     self.session.autohide.hide_now();
-                    self.session.tray_open = false;
                     self.watch.away = true;
                 }
                 Gesture::Tap(_) => self.session.autohide.wake(),

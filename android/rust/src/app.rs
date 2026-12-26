@@ -102,6 +102,10 @@ pub struct App {
     pub lists: Lists,
     pub relay: crate::relay::Relay,
     pub me: crate::me::Me,
+    pub past: crate::past::Past,
+    /// Where the film is and how long, for pictures made without a player.
+    #[cfg(test)]
+    pub pretend: Option<(f64, f64)>,
     /// What is open over the room.
     pub overs: Overs,
     /// What Android last said about its storage and connection.
@@ -172,6 +176,9 @@ impl App {
             lists: Lists::default(),
             relay: Default::default(),
             me: Default::default(),
+            past: Default::default(),
+            #[cfg(test)]
+            pretend: None,
             overs: Overs::default(),
             phone: None,
             ridge: None,
@@ -350,6 +357,7 @@ impl App {
                 Tab::You => self.check_tab(ui, page, screen.bottom() - keyboard),
                 #[cfg(not(feature = "check"))]
                 Tab::You => self.settings_screen(ui, page),
+                Tab::History => self.history_screen(ui, page),
                 tab => coming(ui, page, tab),
             }
             if let Some(tab) = navbar::navbar(ui, screen, insets.bottom, self.tab) {
@@ -424,13 +432,18 @@ impl App {
             Some(Tapped::Join) => self.open_join(""),
             Some(Tapped::Rejoin) => self.session.rejoin_room(),
             Some(Tapped::Friend(id)) => self.open_friend(&id),
-            Some(Tapped::Resume { path, at }) => {
-                if lamma_core::media::open_film(&path).is_ok() {
-                    self.session.resume_together(&path, at);
-                } else {
-                    self.session.toasts.info("That film was moved or deleted. Start a room and choose it again.");
-                }
-            }
+            Some(Tapped::Resume { path, at }) => self.resume_from(&path, at),
+        }
+    }
+
+    /// A room with this film, from these seconds.
+    pub fn resume_from(&mut self, path: &str, at: f64) {
+        // One room at a time: let the one being found answer first.
+        if self.in_or_entering() {
+        } else if lamma_core::media::open_film(path).is_ok() {
+            self.session.resume_together(path, at);
+        } else {
+            self.session.toasts.info("That film was moved or deleted. Start a room and choose it again.");
         }
     }
 }
