@@ -211,6 +211,7 @@ impl App {
         self.session.poster = None;
         self.session.backdrop = None;
         self.session.player = player.ok();
+        self.draw_paused();
     }
 
     pub fn frame(&mut self, ctx: &Context, news: News) {

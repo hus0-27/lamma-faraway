@@ -156,6 +156,16 @@ impl App {
     pub fn on_screen(&mut self) {
         if let (Some(picture), Some(player)) = (self.behind.picture.take(), &self.session.player) {
             let _ = player.mpv.set_property("vid", picture.as_str());
+            self.draw_paused();
+        }
+    }
+
+    /// A paused film brings no next frame, so its picture would stay black: go to where it already
+    /// is. Only here, the room hears nothing of it.
+    pub fn draw_paused(&self) {
+        let Some(player) = &self.session.player else { return };
+        if player.get_bool("pause") {
+            let _ = player.mpv.command("seek", &["0", "relative+exact"]);
         }
     }
 

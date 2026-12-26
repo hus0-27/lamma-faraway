@@ -65,6 +65,9 @@ import javax.microedition.khronos.opengles.GL10;
 public class MainActivity extends Activity implements GLSurfaceView.Renderer {
     private static final int PICK_FILM = 1, PICK_FILE = 2;
 
+    /** The window on the screen, if any. */
+    private static MainActivity shown;
+
     GLSurfaceView surface;
     private final Handler later = new Handler(Looper.getMainLooper());
     private final Runnable frame = () -> surface.requestRender();
@@ -157,6 +160,9 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
         turned.disable();
         later.removeCallbacks(frame);
         surface.onPause();
+        // Android may open a second window before it stops this one, which says it is shown first.
+        if (shown != this) return;
+        shown = null;
         RoomService.away(true);
         Invitation.hidden();
     }
@@ -169,6 +175,7 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
 
     @Override protected void onStart() {
         super.onStart();
+        shown = this;
         RoomService.away(false);
         Invitation.seen(this);
         if (wanted != null) turned.enable();
