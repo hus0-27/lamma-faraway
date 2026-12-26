@@ -1,5 +1,37 @@
 # Lamma to-do
 
+## Hussam's wishes for after 0.3.0 (26 December)
+
+### Installing Lamma should feel like Lamma
+Today both are the plain standard ones. Hussam wants each to be an experience of its own, nothing cheap.
+- [ ] **Mac**: the window that opens from the .dmg gets its own design: big icons (Lamma, and the
+  Applications folder to drag it to), tips, and a joke or something else only Lamma would do. It also has to
+  say, in the picture, what `packaging/mac-readme.txt` says about the first opening ("Open Anyway"), because
+  Lamma has no Apple signature. Made in `scripts/make-mac-app.sh`, on GitHub's Mac too, where nobody can
+  arrange a window by hand.
+- [ ] **Windows**: the same care for the installer (`packaging/windows.iss`): Lamma's pictures, colours and
+  words on its pages, and something fun while it copies. Keep the AppId, and keep silent updates silent.
+- [ ] Hussam sees a drawing of both before they are built.
+
+### Fetch while away
+A film is chosen for tonight. One friend has it, the others do not. They press once, leave the app, and it
+arrives in the background during the evening, so by night everyone has the same file and can start together.
+
+There already: fetching straight from the friends who have the film, several at once, and carrying on after
+a break. Missing:
+- [ ] A fetch belongs to the open room and its lobby. It has to live on after leaving them, and start again
+  by itself when the friend comes back or the app is opened.
+- [ ] The one who has the film can leave the room too: their Lamma keeps giving it, to the people of that
+  evening only, while the computer is awake. Say so plainly, with a switch to stop.
+- [ ] Android: a notification with the progress and Stop, going on with the screen off. Ask before using
+  mobile data, and check that there is room for the film.
+- [ ] Everyone sees who has how much, when it should be ready, and "Everyone has it" at the end.
+- [ ] Two homes that cannot connect directly go through the relay, at about 100 KB/s in our tests: a film of
+  2 GB would take over five hours. Say this at the start, not at night.
+
+To decide with Hussam: how the evening is set (from a watch list's vote, or from a room), and whether it has
+an hour at which all are called in.
+
 ## Lamma updates itself, 26 December (branch in-app-updates, on top of fix/windows)
 
 Done for Windows and Mac; see "Lamma updates itself" in `README.md`. Left:
