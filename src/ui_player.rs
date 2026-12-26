@@ -191,6 +191,9 @@ impl App {
         let ppp = ctx.pixels_per_point();
         let painter = ui.painter_at(rect);
         painter.rect_filled(rect, 0.0, Color32::BLACK);
+        // Under every control: it hears a click only where nothing else does.
+        let ground = ui.interact(rect, Id::new("film-ground"), Sense::CLICK);
+        let mut over_film = Rect::NOTHING;
 
         // Asked before the player is borrowed below.
         let hidden = self.picture_hidden();
@@ -338,6 +341,7 @@ impl App {
                 // It stops above the dock, and reaches down to the bottom edge while the dock is away.
                 let bottom = egui::lerp((rect.bottom() - EDGE)..=(rect.bottom() - EDGE - DOCK_H - 14.0), motion::ease_out_cubic(alpha));
                 let panel = Rect::from_min_max(pos2(rect.right() - EDGE - size::CHAT_W, rect.top() + EDGE), pos2(rect.right() - EDGE, bottom));
+                over_film = panel;
                 let reveal = motion::chat_reveal(&self.motion, t, self.chat_button, panel);
                 glass::paint_with_alpha(&painter, reveal.rect, reveal.corner, GlassKind::Text, backdrop, reveal.opacity);
                 if let Some((centre, r, a)) = reveal.sparkle {
@@ -348,6 +352,15 @@ impl App {
                     self.chat_contents(ui, panel, true);
                     avatars = std::mem::take(&mut self.avatars);
                 }
+            }
+        }
+
+        // A click on the film closes the chat, and does nothing else. The controls and the
+        // chat itself are not the film, even between their buttons.
+        if ground.clicked() && self.press_free && self.chat_open {
+            let on_controls = alpha > 0.01 && ground.interact_pointer_pos().is_some_and(|at| dock.contains(at) || self.pill_rect.contains(at));
+            if !on_controls && !ground.interact_pointer_pos().is_some_and(|at| over_film.contains(at)) {
+                self.chat_open = false;
             }
         }
 
@@ -1166,7 +1179,7 @@ impl App {
             }
         }
 
-        // The reaction tray stays open so you can keep sending.
+        // The reaction tray stays open so you can keep sending, until a press anywhere else.
         let tray_t = self.motion.toggle(&ctx, Id::new("tray"), self.tray_open && in_room, timing::PANEL);
         let mut reacted = None;
         let mut pin = None;
@@ -1176,6 +1189,10 @@ impl App {
             let slide = if self.motion.reduced { 0.0 } else { (1.0 - tray_t) * 8.0 };
             let tray = Rect::from_min_size(pos2(left, dock.top() - 12.0 - tray_size.y + slide), tray_size);
             let a = tray_t * alpha;
+            let pressed = ctx.input(|i| i.pointer.any_pressed().then(|| i.pointer.interact_pos()).flatten());
+            if self.tray_open && pressed.is_some_and(|at| !tray.contains(at) && !react_rect.contains(at)) {
+                self.tray_open = false;
+            }
             let me = self.my_identity();
             glass::paint_with_alpha(&painter, tray, radius::XL, GlassKind::Text, backdrop, a);
             for (i, sticker) in self.tray_stickers().iter().enumerate() {
@@ -1519,6 +1536,12 @@ impl App {
                 let line = ui.available_rect_before_wrap();
                 ui.painter().hline(line.x_range(), line.bottom(), Stroke::new(1.0_f32, color::WHITE_16));
                 ui.add_space(4.0);
+                // A press outside the emoji and the message box puts them away again.
+                let whole = Rect::from_min_max(pos2(panel.left(), ui.min_rect().top()), panel.max);
+                let pressed = ui.input(|i| i.pointer.any_pressed().then(|| i.pointer.interact_pos()).flatten());
+                if pressed.is_some_and(|at| !whole.contains(at)) {
+                    self.emoji_panel = false;
+                }
             }
 
             // The lines, newest at the bottom.

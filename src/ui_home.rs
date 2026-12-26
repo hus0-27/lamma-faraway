@@ -224,9 +224,35 @@ impl App {
         // It began with the first friend in the list, so right after leaving a first film.
         self.avatars = avatars;
         self.friends_section(ui);
-        self.lists_section(ui);
+        // One place for both, and only one of them on the page: what was watched here, or what
+        // friends want to watch next.
+        self.shelf_switch(ui);
+        if self.lists_ui.showing {
+            self.lists_section(ui);
+        } else {
+            self.library(ui, connecting);
+        }
 
-        // --- Watch history ---
+        if start && self.file.is_none() {
+            // Choosing the film starts the room with it.
+            self.open_dialog();
+        } else if start {
+            self.create_room();
+        }
+        if resume_open {
+            self.open_dialog();
+        }
+        if join {
+            self.pending_host = None;
+            self.join_room();
+        }
+        if rejoin {
+            self.rejoin_room();
+        }
+    }
+
+    /// What was watched on this computer: films, series and anime.
+    fn library(&mut self, ui: &mut Ui, connecting: bool) {
         // For "Next: S1 E5" on a show's card: look once for the file after the last one finished.
         let wanted: Vec<(String, String)> = self.history.movies.iter().filter(|m| m.episode.is_some() && m.finished() && !self.next_cache.contains_key(&m.fingerprint)).map(|m| (m.fingerprint.clone(), m.path.clone())).collect();
         for (fingerprint, path) in wanted {
@@ -270,15 +296,11 @@ impl App {
         let names = [format!("Films  {}", count(0)), format!("Series  {}", count(1)), format!("Anime  {}", count(2))];
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 18.0;
-            common::label(ui, "Library", theme::semibold(text::TITLE), color::WOOL);
             if let Some(tab) = common::segmented(ui, &[names[0].as_str(), names[1].as_str(), names[2].as_str()], self.library_tab) {
                 // Pressing a shelf filters to it; pressing it again shows everything.
                 self.library_tab = if self.library_tab == Some(tab) { None } else { Some(tab) };
                 self.screen_since = std::time::Instant::now();
             }
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                common::label(ui, "Only on this computer. Friends never see it.", theme::body(text::SMALL), color::TEXT_2);
-            });
         });
         ui.add_space(12.0);
         let chosen = self.library_tab;
@@ -567,22 +589,6 @@ impl App {
             }
         }
 
-        if start && self.file.is_none() {
-            // Choosing the film starts the room with it.
-            self.open_dialog();
-        } else if start {
-            self.create_room();
-        }
-        if resume_open {
-            self.open_dialog();
-        }
-        if join {
-            self.pending_host = None;
-            self.join_room();
-        }
-        if rejoin {
-            self.rejoin_room();
-        }
         if let Some(fingerprint) = &remove {
             self.history.remove(fingerprint);
             if let Some(folder) = &self.data_folder {

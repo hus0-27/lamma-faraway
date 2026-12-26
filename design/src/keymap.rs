@@ -122,7 +122,9 @@ pub fn read(ctx: &Context) -> Vec<Action> {
 
 /// The shortcut sheet as a small window.
 pub fn sheet_window(ctx: &Context, open: &mut bool) {
-    egui::Window::new("Keyboard shortcuts")
+    // A quick click that opens it is a press as well: that one must not close it again.
+    let was_open = ctx.data_mut(|d| std::mem::replace(d.get_temp_mut_or_default::<bool>("lamma-keys-open".into()), *open));
+    let shown = egui::Window::new("Keyboard shortcuts")
         .open(open)
         .collapsible(false)
         .resizable(false)
@@ -143,4 +145,9 @@ pub fn sheet_window(ctx: &Context, open: &mut bool) {
                     }
                 });
         });
+    // A press anywhere else closes it too.
+    let pressed = ctx.input(|i| i.pointer.any_pressed().then(|| i.pointer.interact_pos()).flatten());
+    if was_open && shown.zip(pressed).is_some_and(|(window, at)| !window.response.rect.contains(at)) {
+        *open = false;
+    }
 }

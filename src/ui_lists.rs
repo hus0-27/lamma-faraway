@@ -2,6 +2,7 @@
 //! pages), a vote from each person, trailers, and who has a copy.
 
 use crate::ld::avatar::Source;
+use crate::ld::icons::Icon;
 use crate::ld::theme;
 use crate::ld::tokens::{color, radius, text};
 use crate::ui_common::{self as common, Look};
@@ -28,13 +29,16 @@ enum Want {
 /// The watch-list screens' own state, kept on the app.
 #[derive(Default)]
 pub struct ListsUi {
+    /// Home shows the watch lists; otherwise the library.
+    pub showing: bool,
     pub tab: Option<String>,
     pub paste: String,
     /// The entry open in the detail sheet: (list, entry).
     pub open: Option<(String, String)>,
     pub making: Option<NewList>,
     pub show_done: bool,
-    pub renaming: Option<String>,
+    /// The list whose name is being changed, and the new name so far.
+    pub renaming: Option<(String, String)>,
     pub posters: std::collections::HashMap<String, egui::TextureHandle>,
 }
 
@@ -72,51 +76,109 @@ impl App {
             .find(|p| std::path::Path::new(p).exists())
     }
 
-    /// The Watch lists section on Home.
+    /// "Library" or "Watch lists": one switch over the lower half of Home, so the two never
+    /// share the page. The words beside it say whose the chosen one is.
+    pub(crate) fn shelf_switch(&mut self, ui: &mut Ui) {
+        const TALL: f32 = 52.0;
+        let waiting: usize = self.lists.all.iter().filter(|l| l.includes(&self.me)).map(|l| to_vote(l, &self.me)).sum();
+        let font = theme::semibold(17.0);
+        let names = [("Library", Icon::Library), ("Watch lists", Icon::Film)];
+        let widths = names.map(|(words, _)| ui.painter().layout_no_wrap(words.to_owned(), font.clone(), color::WOOL).size().x + 66.0);
+        let widths = [widths[0], widths[1] + if waiting > 0 { 30.0 } else { 0.0 }];
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 18.0;
+            let (rect, _) = ui.allocate_exact_size(vec2(widths[0] + widths[1] + 10.0, TALL), Sense::hover());
+            let p = ui.painter().clone();
+            p.rect_filled(rect, radius::L, color::NIGHT_2);
+            p.rect_stroke(rect, radius::L, Stroke::new(1.0_f32, color::LINE), StrokeKind::Inside);
+            let first = Rect::from_min_size(rect.min + Vec2::splat(5.0), vec2(widths[0], TALL - 10.0));
+            let second = Rect::from_min_size(first.right_top(), vec2(widths[1], TALL - 10.0));
+            // The light part slides to the chosen side.
+            let t = ui.ctx().animate_bool_with_time(Id::new("shelf-switch"), self.lists_ui.showing, if self.motion.reduced { 0.0 } else { 0.18 });
+            let t = crate::ld::motion::ease_out_cubic(t);
+            let lit = Rect::from_min_max(first.min + (second.min - first.min) * t, first.max + (second.max - first.max) * t);
+            p.rect_filled(lit, radius::M, color::WOOL);
+            for (i, (cell, (words, icon))) in [first, second].into_iter().zip(names).enumerate() {
+                let on = self.lists_ui.showing == (i == 1);
+                let response = ui.interact(cell, Id::new(("shelf", i)), Sense::click());
+                response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::RadioButton, true, on, words));
+                let hover = ui.ctx().animate_bool_with_time(response.id.with("h"), response.hovered() && !on, 0.12);
+                p.rect_filled(cell, radius::M, color::WHITE_08.gamma_multiply(hover));
+                let tone = color::TEXT_2.lerp_to_gamma(color::INK, if i == 1 { t } else { 1.0 - t }).lerp_to_gamma(color::WOOL, hover);
+                crate::ld::icons::paint(&p, Rect::from_center_size(pos2(cell.left() + 27.0, cell.center().y), Vec2::splat(20.0)), icon, tone);
+                p.text(pos2(cell.left() + 46.0, cell.center().y), egui::Align2::LEFT_CENTER, words, font.clone(), tone);
+                if i == 1 && waiting > 0 {
+                    let c = pos2(cell.right() - 24.0, cell.center().y);
+                    p.circle_filled(c, 11.0, color::AMBER);
+                    p.text(c, egui::Align2::CENTER_CENTER, waiting.min(99).to_string(), theme::mono_medium(12.0), color::INK);
+                }
+                theme::focus_ring(&p, cell, radius::M, &response);
+                let tip = match (i, waiting) {
+                    (0, _) => "What you watched on this computer".to_string(),
+                    (_, 0) => "What you and your friends want to watch".to_string(),
+                    (_, 1) => "1 film waits for your vote".to_string(),
+                    (_, n) => format!("{n} films wait for your vote"),
+                };
+                if response.on_hover_text(tip).clicked() && !on {
+                    self.lists_ui.showing = i == 1;
+                    // The rows below arrive again.
+                    self.screen_since = std::time::Instant::now() - std::time::Duration::from_millis(220);
+                }
+            }
+            let words = if self.lists_ui.showing { "What to watch next. Each list is shared with the friends in it." } else { "What you watched. Only on this computer, friends never see it." };
+            common::label(ui, words, theme::body(text::SMALL), color::TEXT_2);
+        });
+        ui.add_space(16.0);
+    }
+
+    /// The Watch lists part of Home.
     pub(crate) fn lists_section(&mut self, ui: &mut Ui) {
         let shown: Vec<WatchList> = self.lists.all.iter().filter(|l| l.includes(&self.me)).cloned().collect();
-        if shown.is_empty() && self.friends.list.is_empty() {
-            return;
-        }
         if self.lists_ui.tab.as_ref().is_none_or(|t| !shown.iter().any(|l| l.id == *t)) {
             self.lists_ui.tab = shown.first().map(|l| l.id.clone());
         }
         let mut want: Option<Want> = None;
         let mut avatars = std::mem::take(&mut self.avatars);
+        let me = self.me.clone();
 
-        // Header: the lists as tabs, and a new one.
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 10.0;
-            common::label(ui, "Watch lists", theme::semibold(text::TITLE), color::WOOL);
-            ui.add_space(8.0);
+        // The lists as tabs, what can be done with the open one, and a new one.
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = vec2(10.0, 10.0);
             for list in &shown {
                 let on = self.lists_ui.tab.as_deref() == Some(list.id.as_str());
-                let pending = list.shown().iter().filter(|e| e.vote_of(&self.me).is_none() && list.standing(e) == Standing::Voting).count();
+                let pending = to_vote(list, &self.me);
                 let tab = list_tab(ui, &mut avatars, list, on, pending);
                 if tab.clicked() {
                     want = Some(Want::Tab(list.id.clone()));
                 }
-                // Right-click: rename it, or leave it.
+                // Rename it or leave it: a right-click on any tab, or the dots beside the open one.
                 tab.context_menu(|ui| {
-                    let draft = self.lists_ui.renaming.get_or_insert_with(|| list.name.clone());
-                    ui.horizontal(|ui| {
-                        ui.add(egui::TextEdit::singleline(draft).desired_width(160.0).char_limit(40));
-                        if ui.button("Rename").clicked() {
-                            want = Some(Want::Rename(list.id.clone(), draft.clone()));
-                            ui.close_menu();
-                        }
-                    });
-                    if ui.button("Leave this list").on_hover_text("It disappears here; your friends keep it").clicked() {
-                        want = Some(Want::Leave(list.id.clone()));
+                    if let Some(chosen) = list_menu(ui, &mut self.lists_ui.renaming, list, &me) {
+                        want = Some(chosen);
                         ui.close_menu();
                     }
                 });
+                if on {
+                    let id = Id::new("list-menu");
+                    let dots = dots_button(ui, "Rename or leave this list");
+                    if dots.clicked() {
+                        self.lists_ui.renaming = None;
+                        ui.memory_mut(|m| m.toggle_popup(id));
+                    }
+                    egui::popup::popup_below_widget(ui, id, &dots, egui::PopupCloseBehavior::CloseOnClickOutside, |ui| {
+                        ui.set_min_width(250.0);
+                        if let Some(chosen) = list_menu(ui, &mut self.lists_ui.renaming, list, &me) {
+                            want = Some(chosen);
+                            ui.memory_mut(|m| m.close_popup());
+                        }
+                    });
+                }
             }
-            if common::button(ui, "New list", Some(crate::ld::icons::Icon::Plus), Look::Plain, true).clicked() {
+            if new_list_button(ui).clicked() {
                 want = Some(Want::NewList);
             }
         });
-        ui.add_space(12.0);
+        ui.add_space(14.0);
 
         let Some(list) = self.lists_ui.tab.as_ref().and_then(|t| shown.iter().find(|l| l.id == *t)).cloned() else {
             common::label(ui, "Make a list with friends: the films and series you send each other land here, so nothing gets lost in the chat.", theme::body(text::BODY), color::TEXT_2);
@@ -286,7 +348,7 @@ impl App {
                 for entry in group {
                     let poster = entry.poster.clone().and_then(|p| self.list_poster(ui.ctx(), &p));
                     let local = self.local_copy(entry);
-                    let (rect, response) = ui.allocate_exact_size(vec2(170.0, 330.0), Sense::click());
+                    let (rect, response) = ui.allocate_exact_size(vec2(170.0, 342.0), Sense::click());
                     let hover = ui.ctx().animate_bool_with_time(response.id.with("h"), response.hovered(), 0.12);
                     let p = ui.painter().clone();
                     let art = Rect::from_min_size(rect.min, vec2(170.0, 240.0)).translate(vec2(0.0, -3.0 * hover));
@@ -462,7 +524,7 @@ impl App {
         let mut act = None;
         let mut avatars = std::mem::take(&mut self.avatars);
         let me = self.me.clone();
-        sheet(ctx, "entry", vec2(640.0, 420.0), &mut close, |ui| {
+        sheet(ctx, "entry", vec2(640.0, 444.0), &mut close, |ui| {
             ui.horizontal_top(|ui| {
                 let (art, _) = ui.allocate_exact_size(vec2(180.0, 270.0), Sense::hover());
                 poster_art(ui.painter(), art, poster.as_ref());
@@ -597,6 +659,62 @@ fn sheet(ctx: &egui::Context, id: &str, size: Vec2, close: &mut bool, body: impl
             body(ui);
         });
     });
+}
+
+/// How many films on this list still wait for my vote.
+fn to_vote(list: &WatchList, me: &str) -> usize {
+    list.shown().iter().filter(|e| e.vote_of(me).is_none() && list.standing(e) == Standing::Voting).count()
+}
+
+/// Who is in the list, its name to change, and the way out of it.
+fn list_menu(ui: &mut Ui, renaming: &mut Option<(String, String)>, list: &WatchList, me: &str) -> Option<Want> {
+    let mut chosen = None;
+    if renaming.as_ref().is_none_or(|(id, _)| *id != list.id) {
+        *renaming = Some((list.id.clone(), list.name.clone()));
+    }
+    let (_, draft) = renaming.as_mut()?;
+    ui.add_space(2.0);
+    let others: Vec<String> = list.people().filter(|p| p.id != me).map(|p| p.name.clone()).collect();
+    common::label(ui, if others.is_empty() { "Only you are in this list".to_string() } else { format!("With {}", others.join(", ")) }, theme::body(text::SMALL), color::TEXT_2);
+    ui.add_space(4.0);
+    ui.horizontal(|ui| {
+        let field = ui.add(egui::TextEdit::singleline(draft).font(theme::body(text::BODY)).margin(vec2(10.0, 7.0)).desired_width(160.0).char_limit(40));
+        let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        if ui.button("Rename").clicked() || enter {
+            chosen = Some(Want::Rename(list.id.clone(), draft.clone()));
+        }
+    });
+    ui.add_space(4.0);
+    if ui.button(egui::RichText::new("Leave this list").color(color::BAD)).on_hover_text("It disappears here; your friends keep it").clicked() {
+        chosen = Some(Want::Leave(list.id.clone()));
+    }
+    chosen
+}
+
+/// "New list", as tall as the tabs beside it.
+fn new_list_button(ui: &mut Ui) -> egui::Response {
+    let words = ui.painter().layout_no_wrap("New list".to_owned(), theme::medium(text::SMALL), color::WOOL);
+    let (rect, response) = ui.allocate_exact_size(vec2(words.size().x + 52.0, 36.0), Sense::click());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "New list"));
+    let hover = ui.ctx().animate_bool_with_time(response.id.with("h"), response.hovered(), 0.12);
+    let p = ui.painter();
+    p.rect_filled(rect, radius::PILL, color::WHITE_08.gamma_multiply(hover));
+    p.rect_stroke(rect, radius::PILL, Stroke::new(1.0_f32, color::LINE), StrokeKind::Inside);
+    crate::ld::icons::paint(p, Rect::from_center_size(pos2(rect.left() + 21.0, rect.center().y), Vec2::splat(16.0)), Icon::Plus, color::WOOL);
+    p.galley(pos2(rect.left() + 36.0, rect.center().y - words.size().y / 2.0), words, color::WOOL);
+    theme::focus_ring(p, rect, radius::PILL, &response);
+    response
+}
+
+/// Three dots in a circle, as tall as the tabs beside it.
+fn dots_button(ui: &mut Ui, tip: &str) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(Vec2::splat(36.0), Sense::click());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, tip));
+    let hover = ui.ctx().animate_bool_with_time(response.id.with("h"), response.hovered(), 0.12);
+    ui.painter().rect_filled(rect, radius::PILL, color::WHITE_08.gamma_multiply(0.5 + hover));
+    crate::ld::icons::paint(ui.painter(), Rect::from_center_size(rect.center(), Vec2::splat(18.0)), Icon::More, color::WOOL);
+    theme::focus_ring(ui.painter(), rect, radius::PILL, &response);
+    response.on_hover_text(tip)
 }
 
 /// A poster, or a quiet placeholder while it loads.

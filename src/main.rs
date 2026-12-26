@@ -183,6 +183,9 @@ struct App {
     /// Where the dock, room pill and chat button were last drawn.
     dock_rect: egui::Rect,
     pill_rect: egui::Rect,
+    /// Nothing smaller was open over the screen when the mouse went down: this click may close
+    /// the chat. A click that closed a menu or the reactions closes only that.
+    press_free: bool,
     chat_button: egui::Rect,
     sub_lift: i64,
     /// Which screen is showing, and since when (for the fade between screens).
@@ -350,6 +353,7 @@ impl App {
             focus_chat: false,
             dock_rect: egui::Rect::NOTHING,
             pill_rect: egui::Rect::NOTHING,
+            press_free: false,
             chat_button: egui::Rect::NOTHING,
             sub_lift: 0,
             screen_key: 255,
@@ -593,8 +597,8 @@ impl eframe::App for App {
             } else if path.to_ascii_lowercase().ends_with(".mcf") || path.to_ascii_lowercase().ends_with(".skp") {
                 self.share_skips(&path);
             } else if [".png", ".jpg", ".jpeg", ".webp", ".heic", ".gif"].iter().any(|e| path.to_ascii_lowercase().ends_with(e)) {
-                // A screenshot of a suggestion: computers can't read the title out of it yet.
-                self.toast("Lamma can't read pictures on computers yet. Type the film's name into a watch list (the phone app reads screenshots).".into());
+                // A screenshot of a suggestion: Lamma can't read the title out of it.
+                self.toast("Lamma can't read pictures. Type the film's name into a watch list instead.".into());
             } else {
                 // Dropping a film anywhere outside a room starts a room with it.
                 self.open_path(&path);
@@ -641,6 +645,9 @@ impl eframe::App for App {
             self.screen_since = Instant::now();
             // The window's own size follows the screen on the next frame.
             ctx.request_repaint();
+        }
+        if ctx.input(|i| i.pointer.any_pressed()) {
+            self.press_free = !(ctx.memory(|m| m.any_popup_open()) || self.room_menu.is_some() || self.show_keys || self.tray_open || (self.chat_open && self.emoji_panel));
         }
         match self.page {
             Page::Settings => self.settings_screen(ctx),
