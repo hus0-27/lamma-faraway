@@ -29,10 +29,29 @@ function kindOf(name: string): Kind | null {
   return null;
 }
 
+/**
+ * What GitHub says about the release. Without a token GitHub answers only so many questions an hour
+ * from one address, and Vercel's addresses are shared, so there is a second way: the same answer,
+ * which the build keeps beside the files as release.json (scripts/publish-release.sh).
+ */
+async function ask() {
+  const ways: [string, RequestInit][] = [
+    [`https://api.github.com/repos/${REPO}/releases/tags/latest`, { headers: headers() }],
+    [`https://github.com/${REPO}/releases/download/latest/release.json`, {}],
+  ];
+  let last = 'nothing';
+  for (const [url, how] of ways) {
+    try {
+      const r = await fetch(url, { ...how, next: { revalidate: 300 } });
+      if (r.ok) return await r.json();
+      last = String(r.status);
+    } catch (e) { last = String(e); }
+  }
+  throw new Error('GitHub answered ' + last);
+}
+
 export async function latest(): Promise<Release> {
-  const r = await fetch(`https://api.github.com/repos/${REPO}/releases/tags/latest`, { headers: headers(), next: { revalidate: 300 } });
-  if (!r.ok) throw new Error('GitHub answered ' + r.status);
-  const rel = await r.json();
+  const rel = await ask();
   const files: Release['files'] = {};
   let version = '';
   const newer = (a: string, b: string) => a.localeCompare(b, 'en', { numeric: true }) > 0;

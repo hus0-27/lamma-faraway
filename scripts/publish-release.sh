@@ -10,6 +10,13 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 VERSION=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
 
+# The website's second way to read the release (site/lib/release.ts).
+write_list() {
+  gh api "repos/{owner}/{repo}/releases/tags/latest" --jq '{body, published_at, assets: [.assets[] | select(.name != "release.json") | {name, size, digest, updated_at, url, browser_download_url}]}' > release.json
+  gh release upload latest release.json --clobber
+  rm release.json
+}
+
 gh release view latest >/dev/null 2>&1 || gh release create latest --prerelease --title "Lamma $VERSION" --notes "" || true
 have=$(gh release view latest --json assets --jq '.assets[].name')
 new=no
@@ -20,6 +27,7 @@ for file in "$@"; do
 done
 if [ $new = no ]; then
   echo "::notice::Lamma $VERSION is already out, so nothing was published. To send this to friends, raise the version in Cargo.toml and add its lines to NEWS.md."
+  write_list
   exit 0
 fi
 
@@ -39,4 +47,5 @@ for file in "$@"; do
     fi
   done <<<"$have"
 done
+write_list
 echo "Lamma $VERSION is out: $*"
