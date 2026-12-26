@@ -370,8 +370,12 @@ fn taps() {
     camera.tap(pos2(46.0 + 67.0, 32.0 + 204.0 + 66.0 + 30.0), |_| {});
     assert_eq!(camera.app.session.prefs.identity.character, second);
 
+    // An invite link puts the You page away, or the room would open behind it.
+    camera.app.open_join("");
+    assert!(!camera.app.me.open);
+    camera.app.close_join();
+
     // History: the card opens its sheet, asks twice before it forgets, and forgets.
-    camera.app.close_me();
     camera.app.tab = Tab::History;
     camera.app.session.history.movies = vec![past("Harbour Lights", 1, 900.0, &[], None), past("The Long Ridge", 2, 900.0, &[], None)];
     camera.tap(pos2(200.0, 190.0), |_| {});

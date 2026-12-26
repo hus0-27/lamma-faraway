@@ -87,6 +87,10 @@ impl App {
     pub fn open_join(&mut self, words: &str) {
         // What went wrong last time says nothing about this time.
         self.session.net_error = None;
+        // The room comes next, so it must not open behind the You page.
+        if self.me.open {
+            self.close_me();
+        }
         // Already open: the picture behind it stays as it is.
         self.veil_wanted = !self.join.open;
         self.join.open_with(words);
