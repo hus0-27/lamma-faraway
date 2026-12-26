@@ -102,10 +102,6 @@ jobs:
             osascript -e 'tell application "Finder" to get bounds of front window' || true
             hdiutil detach "/Volumes/Lamma Faraway" -force; sleep 2
           done
-          for try in 638 636 634; do
-            tools/bin/dmgbuild -s packaging/installer/dmg-settings.py -D app="$app" -D x=$try "Lamma Faraway" try.dmg
-            open try.dmg; sleep 5; screencapture -x "pictures/mac-x-$try.png"; hdiutil detach "/Volumes/Lamma Faraway" -force; sleep 2; rm try.dmg
-          done
       - uses: actions/upload-artifact@v4
         if: always()
         with:

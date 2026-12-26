@@ -27,7 +27,7 @@ of the picture. The three icons and their names are not.
 | Name size | 13, below the icon |
 | Lamma Faraway | centre at 104, 170 |
 | Applications | centre at 616, 170 |
-| Read me first | centre at 640, 365 |
+| Read me first | centre at 632, 365 (it was 640: Finder then shows scroll bars on Macs that always show them) |
 
 Positions are icon centres, from the top left of the window's content. Hide the toolbar, the sidebar, the path bar
 and the status bar. Hide the extensions, so the names read "Lamma Faraway" and "Read me first".
@@ -54,7 +54,7 @@ label_pos = "bottom"
 icon_locations = {
     "Lamma Faraway.app": (104, 170),
     "Applications": (616, 170),
-    "Read me first.txt": (640, 365),
+    "Read me first.txt": (632, 365),
 }
 format = "UDZO"
 ```

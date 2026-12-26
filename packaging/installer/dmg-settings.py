@@ -18,6 +18,7 @@ label_pos = "bottom"
 icon_locations = {
     "Lamma Faraway.app": (104, 170),
     "Applications": (616, 170),
-    "Read me first.txt": (int(defines.get("x", 632)), 365),
+    # Not 640: above 634 Finder wants more room beside it, and shows scroll bars over the picture.
+    "Read me first.txt": (632, 365),
 }
 format = "UDZO"
