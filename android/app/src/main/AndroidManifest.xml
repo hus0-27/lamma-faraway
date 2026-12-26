@@ -52,6 +52,7 @@
         <category android:name="android.intent.category.DEFAULT"/>
         <data android:mimeType="application/octet-stream"/>
         <data android:mimeType="application/vnd.koan"/>
+        <data android:mimeType="application/x-koan"/>
         <data android:mimeType="application/vnd.medcalcdata"/>
         <data android:mimeType="application/x-subrip"/>
         <data android:mimeType="text/vtt"/>
