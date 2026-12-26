@@ -29,8 +29,12 @@ a break. Missing:
 - [ ] Two homes that cannot connect directly go through the relay, at about 100 KB/s in our tests: a film of
   2 GB would take over five hours. Say this at the start, not at night.
 
-To decide with Hussam: how the evening is set (from a watch list's vote, or from a room), and whether it has
-an hour at which all are called in.
+Decided by Hussam, 27 December:
+- The evening is set from a watch list: once everyone in the list has said "I'm in", the film gets a "Tonight"
+  button. A room can offer the same thing later.
+- An hour, if they want one. It is there to warn early when a copy won't arrive in time, and to call everyone
+  in with the normal invitation. Nobody is pulled in and nothing plays by itself.
+- The drawing comes first. Nothing is built before Hussam has said yes to it.
 
 ## Lamma updates itself, 26 December (branch in-app-updates, on top of fix/windows)
 
