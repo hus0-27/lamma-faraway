@@ -206,7 +206,7 @@ impl App {
         }
     }
 
-    pub fn me_screen(&mut self, ui: &mut Ui, screen: Rect, safe: Rect) {
+    pub fn me_screen(&mut self, ui: &mut Ui, screen: Rect, safe: Rect, keyboard: f32) {
         // Upright you are on top and the panel under you; sideways they are side by side.
         let sideways = screen.width() > screen.height();
         let (stage, panel) = if sideways {
@@ -216,7 +216,8 @@ impl App {
             let y = safe.top() + STAGE;
             (Rect::from_min_max(screen.min, pos2(screen.right(), y)), Rect::from_min_max(pos2(screen.left(), y), screen.max))
         };
-        let top = if sideways { safe.center().y - STAGE / 2.0 } else { safe.top() };
+        // Sideways the keyboard may reach over your name: go up with it.
+        let top = if sideways { (safe.center().y - STAGE / 2.0).min(screen.bottom() - keyboard - STAGE) } else { safe.top() };
         let middle = if sideways { (safe.left() + stage.right()) / 2.0 } else { screen.center().x };
         // The colours go on a little under the panel's round corners.
         let round = lamma_design::mobile::tokens::SHEET_RADIUS;
@@ -237,7 +238,7 @@ impl App {
         ScrollArea::vertical().id_salt("me").auto_shrink(false).scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).show(&mut inside, |ui| {
             let start = ui.cursor().min;
             let end = self.me_rows(ui, Rect::from_min_max(start, pos2(start.x + width, start.y)));
-            ui.allocate_rect(Rect::from_min_max(start, pos2(start.x + width, end + 20.0 + screen.bottom() - safe.bottom())), Sense::hover());
+            ui.allocate_rect(Rect::from_min_max(start, pos2(start.x + width, end + 20.0 + (screen.bottom() - safe.bottom()).max(keyboard))), Sense::hover());
         });
         // Rows on their way out dim at the panel's edge instead of being cut.
         let p = ui.painter();
@@ -277,7 +278,9 @@ impl App {
         let age = self.me.hop.map_or(1.0, |(_, at)| at.elapsed().as_secs_f32());
         let pop = if self.motion.reduced || age > 0.26 { 1.0 } else { ui.ctx().request_repaint(); 0.9 + 0.1 * lamma_design::motion::ease_out_back(age / 0.26) };
         self.avatars.paint_identity(&p, Rect::from_center_size(pos2(middle, top + FACE_AT), Vec2::splat(FACE * pop)), &shown);
-        let y = top + 160.0;
+        // The box is taller than the name: it goes where the words under it were.
+        let typing = self.me.name.is_some();
+        let y = top + if typing { 170.0 } else { 160.0 };
         let box_ = Rect::from_center_size(pos2(middle, y), vec2(220.0, 44.0));
         if let Some(mut name) = self.me.name.take() {
             let (sent, open) = self.typing.boxed(ui, &mut self.asks, box_, "my-name", &mut name, "Your name", Writing::Name);
@@ -303,7 +306,9 @@ impl App {
                 self.typing.open("my-name");
             }
         }
-        p.text(pos2(middle, top + 184.0), Align2::CENTER_CENTER, shown.describe(), theme::body(13.0), color::TEXT_2);
+        if !typing {
+            p.text(pos2(middle, top + 184.0), Align2::CENTER_CENTER, shown.describe(), theme::body(13.0), color::TEXT_2);
+        }
     }
 
     fn me_rows(&mut self, ui: &mut Ui, at: Rect) -> f32 {

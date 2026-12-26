@@ -345,7 +345,7 @@ impl App {
             }
             if self.me.open {
                 self.toasts_above = Some(safe.bottom() - 12.0);
-                return self.me_screen(ui, screen, safe);
+                return self.me_screen(ui, screen, safe, keyboard);
             }
             if self.session.in_room() {
                 return if self.session.player_showing() { self.watch_screen(ui, screen, insets, keyboard) } else { self.lobby_screen(ui, screen, safe) };
