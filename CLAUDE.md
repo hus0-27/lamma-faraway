@@ -53,7 +53,7 @@ struct inside one (`Identity`, `FileInfo`, `RoomSettings`, `MovieCard`, `ShowCar
 
 **Privacy and keys**
 - Never read, print, log or commit the TMDB key (`tmdb-key.txt`, or the GitHub secret `TMDB_KEY`). Errors never show the request address: the key is in it.
-- History, saved chat, moments, library and `network-key` stay on the device. Only people in the room can fetch the film.
+- History, saved chat, moments, library and `network-key` stay on the device. Only people in the room can fetch the film, and for an evening set from a watch list (Tonight) the people of that evening who said yes.
 - Android signing keys are made on his machine and never committed.
 
 **Working**

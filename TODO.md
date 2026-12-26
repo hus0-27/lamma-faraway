@@ -18,15 +18,15 @@ A film is chosen for tonight. One friend has it, the others do not. They press o
 arrives in the background during the evening, so by night everyone has the same file and can start together.
 
 There already: fetching straight from the friends who have the film, several at once, and carrying on after
-a break. Missing:
-- [ ] A fetch belongs to the open room and its lobby. It has to live on after leaving them, and start again
+a break. Built on the branch fetch-while-away (ticked: shared part and computer):
+- [x] A fetch belongs to the open room and its lobby. It has to live on after leaving them, and start again
   by itself when the friend comes back or the app is opened.
-- [ ] The one who has the film can leave the room too: their Lamma keeps giving it, to the people of that
+- [x] The one who has the film can leave the room too: their Lamma keeps giving it, to the people of that
   evening only, while the computer is awake. Say so plainly, with a switch to stop.
 - [ ] Android: a notification with the progress and Stop, going on with the screen off. Ask before using
   mobile data, and check that there is room for the film.
-- [ ] Everyone sees who has how much, when it should be ready, and "Everyone has it" at the end.
-- [ ] Two homes that cannot connect directly go through the relay, at about 100 KB/s in our tests: a film of
+- [x] Everyone sees who has how much, when it should be ready, and "Everyone has it" at the end.
+- [x] Two homes that cannot connect directly go through the relay, at about 100 KB/s in our tests: a film of
   2 GB would take over five hours. Say this at the start, not at night.
 
 Decided by Hussam, 27 December:
@@ -34,7 +34,9 @@ Decided by Hussam, 27 December:
   button. A room can offer the same thing later.
 - An hour, if they want one. It is there to warn early when a copy won't arrive in time, and to call everyone
   in with the normal invitation. Nobody is pulled in and nothing plays by itself.
-- The drawing comes first. Nothing is built before Hussam has said yes to it.
+- The drawing came first, and Hussam said yes to it. The wording may still change: all of it is in one place,
+  `core/src/tonight.rs`, `words`.
+- It should feel like a movie night date or a movie night party. The same thing could serve events later.
 
 ## Lamma updates itself, 26 December (branch in-app-updates, on top of fix/windows)
 

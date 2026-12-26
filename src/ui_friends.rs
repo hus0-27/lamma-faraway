@@ -92,6 +92,7 @@ impl App {
                         (_, Some(status), _) => match &status.room {
                             Some(room) if room.film.is_empty() => ("In a room".to_string(), color::TEAL),
                             Some(room) => (format!("Watching {}", room.film), color::TEAL),
+                            None if self.gets_a_film(&friend.id) => (lamma_core::tonight::words::GETTING.to_string(), color::TEXT_2),
                             None => ("Online".to_string(), color::TEAL),
                         },
                         _ => (format!("Together {}", when(friend.last)), color::TEXT_2),

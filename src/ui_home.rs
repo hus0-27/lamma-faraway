@@ -36,6 +36,7 @@ impl App {
             common::page(ui, 1160.0, |ui| self.home(ui));
         });
         self.lists_sheets(ctx);
+        self.tonight_windows(ctx);
     }
 
     fn home(&mut self, ui: &mut Ui) {
@@ -122,6 +123,14 @@ impl App {
 
         // --- A new version, when there is one ---
         self.update_card(ui);
+
+        // --- Tonight, when it is set ---
+        // Hand the characters' pictures back before the sections below ask for them. Without
+        // them each section started from nothing on every frame: a new thread to unpack a
+        // character's sheet, dozens of times a second, for as long as the library was open.
+        // It began with the first friend in the list, so right after leaving a first film.
+        self.avatars = avatars;
+        self.evening_cards(ui);
 
         // --- Start or join ---
         let half = (ui.available_width() - 20.0) / 2.0;
@@ -218,11 +227,6 @@ impl App {
             }));
         });
         ui.add_space(30.0);
-        // Hand the characters' pictures back before the sections below ask for them. Without
-        // them each section started from nothing on every frame: a new thread to unpack a
-        // character's sheet, dozens of times a second, for as long as the library was open.
-        // It began with the first friend in the list, so right after leaving a first film.
-        self.avatars = avatars;
         self.friends_section(ui);
         // One place for both, and only one of them on the page: what was watched here, or what
         // friends want to watch next.

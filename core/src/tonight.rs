@@ -389,6 +389,8 @@ pub mod words {
     use crate::media::size_text;
 
     pub const TONIGHT: &str = "Tonight";
+    pub const YOU: &str = "You";
+    pub const GETTING: &str = "Getting the film";
     pub const ASK: &str = "Ask everyone";
     pub const NOT_NOW: &str = "Not now";
     pub const NOT_TONIGHT: &str = "Not tonight";
@@ -404,6 +406,7 @@ pub mod words {
     pub const OPEN_NOW: &str = "Open the room now";
     pub const START_NOW: &str = "Start now";
     pub const JOIN: &str = "Join the room";
+    pub const MISSED: &str = "Tonight's film is on";
     pub const PAUSE: &str = "Pause";
     pub const GO_AHEAD: &str = "Carry on";
     pub const STOP: &str = "Stop";
@@ -464,6 +467,22 @@ pub mod words {
     /// "The Long Ridge, tonight?"
     pub fn ask(title: &str) -> String {
         format!("{title}, tonight?")
+    }
+
+    /// Under it: "2 h 11 · 2.1 GB · everyone said they're in".
+    pub fn facts(minutes: u32, size: u64, agreed: bool) -> String {
+        let size = if size > 0 { size_text(size) } else { String::new() };
+        let agreed = if agreed { "everyone said they're in" } else { "" };
+        [long(minutes), size, agreed.into()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ")
+    }
+
+    /// Someone's line before they are asked.
+    pub fn before(has: bool, me: bool, here: &str) -> String {
+        match (has, me) {
+            (true, true) => format!("On this {here}"),
+            (true, false) => "Has a copy".into(),
+            (false, _) => "Needs a copy".into(),
+        }
     }
 
     /// "Tonight at 21:00".
@@ -546,7 +565,14 @@ pub mod words {
         }
         if part.whole {
             let gives = part.gives && e.getting().next().is_some();
-            let note = if id == me { format!("On this {here}") } else if gives { "Giving it".into() } else { "Has a copy".into() };
+            let needed = part.wait == Wait::Wifi && e.getting().next().is_some();
+            let note = match (id == me, gives) {
+                (true, _) if needed => format!("On this {here}, given on Wi-Fi"),
+                (true, _) => format!("On this {here}"),
+                (_, true) => "Giving it".into(),
+                _ if needed => "Has it, waiting for Wi-Fi".into(),
+                _ => "Has a copy".into(),
+            };
             return Line { note, end: if id == me { "ready" } else { "has it" }.into(), tone: Tone::Good, part: 1.0 };
         }
         if size == 0 {
@@ -660,6 +686,10 @@ pub mod words {
 
     pub fn nobody_has(title: &str) -> (String, String) {
         (format!("Nobody has {title} yet"), "Add a copy from here, or wait: Lamma asks the others as soon as one of you has it.".into())
+    }
+
+    pub fn which_episode(title: &str) -> (String, String) {
+        (format!("Which episode of {title}?"), "Choose its file here, and everyone gets that one.".into())
     }
 
     pub fn not_on_wifi(e: &Evening) -> String {

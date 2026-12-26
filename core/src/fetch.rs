@@ -18,7 +18,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
@@ -147,11 +147,14 @@ async fn serve(share: Arc<FileShare>, remote: EndpointId, mut send: iroh::endpoi
     .await
     .map_err(|e| e.to_string())?
     .map_err(|e| e.to_string())?;
-    // For tests: LAMMA_FETCH_KBPS slows sending down to a home-internet pace.
-    if let Some(kbps) = std::env::var("LAMMA_FETCH_KBPS").ok().and_then(|v| v.parse::<f64>().ok()) {
-        tokio::time::sleep(Duration::from_secs_f64(data.len() as f64 / 1000.0 / kbps * WORKERS as f64)).await;
+    // For tests: LAMMA_FETCH_KBPS slows sending down to a home-internet pace, in a trickle as a slow road does.
+    let kbps = std::env::var("LAMMA_FETCH_KBPS").ok().and_then(|v| v.parse::<f64>().ok());
+    for part in data.chunks(if kbps.is_some() { 16 * 1024 } else { data.len().max(1) }) {
+        if let Some(kbps) = kbps {
+            tokio::time::sleep(Duration::from_secs_f64(part.len() as f64 / 1000.0 / kbps * WORKERS as f64)).await;
+        }
+        send.write_all(part).await.map_err(|e| e.to_string())?;
     }
-    send.write_all(&data).await.map_err(|e| e.to_string())?;
     send.finish().map_err(|e| e.to_string())?;
     if share.members.lock().unwrap().contains(&remote) {
         *share.sent.lock().unwrap().entry(remote.to_string()).or_default() += data.len() as u64;
@@ -187,6 +190,9 @@ pub struct Download {
     pub slow: AtomicBool,
     /// The disk is full.
     pub no_room: AtomicBool,
+    /// Bytes that came in since it started here, whole pieces or not. On a slow road the pieces
+    /// land several at once, so counting those would say a different speed every time.
+    pub heard: AtomicU64,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -247,6 +253,7 @@ impl Download {
             cancelled: AtomicBool::new(false),
             slow: AtomicBool::new(false),
             no_room: AtomicBool::new(false),
+            heard: AtomicU64::new(0),
         });
         download.save_marker();
         Ok(download)
@@ -416,8 +423,9 @@ pub async fn run(endpoint: Endpoint, download: Arc<Download>, providers: Arc<Mut
                     tokio::time::sleep(Duration::from_millis(300)).await;
                     continue;
                 };
-                let moving = |connection: &Connection| {
+                let moving = |connection: &Connection, n: usize| {
                     download.moving(piece);
+                    download.heard.fetch_add(n as u64, Ordering::Relaxed);
                     download.slow.store(through_a_relay(connection), Ordering::Relaxed);
                 };
                 let stored = match read_piece(&endpoint, &connections, provider, &download.fingerprint, offset, len, moving).await {
@@ -451,22 +459,24 @@ fn through_a_relay(connection: &Connection) -> bool {
 }
 
 /// How fast a film would come from this friend: bytes a second, and whether it goes through a
-/// relay. Tried with its first few pieces, which are thrown away; a few seconds at most.
+/// relay. Tried with its first few pieces, which are thrown away; 25 seconds at most.
 pub async fn measure(endpoint: &Endpoint, provider: EndpointId, fingerprint: &str, size: u64) -> Option<(f64, bool)> {
-    let (connections, bytes, slow) = (tokio::sync::Mutex::default(), std::sync::atomic::AtomicU64::new(0), AtomicBool::new(false));
+    let (connections, bytes, slow) = (tokio::sync::Mutex::default(), AtomicU64::new(0), AtomicBool::new(false));
     let since = Mutex::new(None);
-    let tries = async {
-        for piece in 0..size.div_ceil(PIECE).min(4) as usize {
-            let heard = |connection: &Connection| {
-                since.lock().unwrap().get_or_insert_with(Instant::now);
-                slow.store(through_a_relay(connection), Ordering::Relaxed);
-            };
-            let data = read_piece(endpoint, &connections, provider, fingerprint, piece as u64 * PIECE, piece_len(size, piece) as u32, heard).await.ok()?;
-            bytes.fetch_add(data.len() as u64, Ordering::Relaxed);
-        }
-        Some(())
+    let one = |piece: usize| {
+        let heard = |connection: &Connection, n: usize| {
+            slow.store(through_a_relay(connection), Ordering::Relaxed);
+            // The clock starts with the first bytes: getting through to them isn't the speed.
+            let mut since = since.lock().unwrap();
+            if since.is_some() {
+                bytes.fetch_add(n as u64, Ordering::Relaxed);
+            }
+            since.get_or_insert_with(Instant::now);
+        };
+        read_piece(endpoint, &connections, provider, fingerprint, piece as u64 * PIECE, piece_len(size, piece) as u32, heard)
     };
-    // On the slowest roads not even one piece arrives in this time: then we can't tell.
+    // Several at once, as the film itself will come: one at a time says far too little.
+    let tries = n0_future::join_all((0..size.div_ceil(PIECE).min(WORKERS as u64) as usize).map(one));
     let _ = tokio::time::timeout(Duration::from_secs(25), tries).await;
     let taken = since.into_inner().unwrap()?.elapsed().as_secs_f64().max(0.05);
     let bytes = bytes.into_inner();
@@ -482,7 +492,7 @@ async fn fetch_piece(
     offset: u64,
     len: u32,
 ) -> Result<Vec<u8>, String> {
-    read_piece(endpoint, connections, provider, fingerprint, offset, len, |_| {}).await
+    read_piece(endpoint, connections, provider, fingerprint, offset, len, |_, _| {}).await
 }
 
 /// Ask one friend for one piece. `moving` hears of every part of it that comes in: on a slow
@@ -494,7 +504,7 @@ async fn read_piece(
     fingerprint: &str,
     offset: u64,
     len: u32,
-    moving: impl Fn(&Connection),
+    moving: impl Fn(&Connection, usize),
 ) -> Result<Vec<u8>, String> {
     let connection = {
         let mut open = connections.lock().await;
@@ -516,11 +526,9 @@ async fn read_piece(
         let mut filled = 0;
         while filled < data.len() {
             let part = tokio::time::timeout(SILENCE, recv.read(&mut data[filled..])).await.map_err(|_| "timed out")?;
-            match part.map_err(|e| e.to_string())? {
-                Some(n) => filled += n,
-                None => return Err("the friend did not send this piece".to_string()),
-            }
-            moving(&connection);
+            let Some(n) = part.map_err(|e| e.to_string())? else { return Err("the friend did not send this piece".to_string()) };
+            filled += n;
+            moving(&connection, n);
         }
         Ok(data)
     };

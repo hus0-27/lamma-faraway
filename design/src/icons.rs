@@ -45,6 +45,9 @@ pub enum Icon {
     More,
     /// A screen switched off: the room owner covers the picture.
     Cover,
+    /// Tonight.
+    Moon,
+    Download,
 }
 
 impl Icon {
@@ -87,6 +90,8 @@ impl Icon {
             Icon::Fit => "Fit to screen",
             Icon::More => "More",
             Icon::Cover => "Cover the picture",
+            Icon::Moon => "Tonight",
+            Icon::Download => "Get it",
         }
     }
 }
@@ -223,6 +228,18 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
                 g.line(&[(16.0, 9.0), (21.0, 15.0)]);
                 g.line(&[(21.0, 9.0), (16.0, 15.0)]);
             }
+        }
+        Icon::Moon => {
+            let mut edge = g.arc(11.9, 12.1, 8.0, -1.889, -5.965);
+            edge.extend(g.arc(17.0, 7.0, 8.0, 1.253, 3.459));
+            g.line(&edge);
+            g.caps(&[(9.4, 4.5), (19.5, 14.6)]);
+        }
+        Icon::Download => {
+            g.line(&[(12.0, 4.5), (12.0, 15.5)]);
+            g.line(&[(7.0, 11.0), (12.0, 16.0), (17.0, 11.0)]);
+            g.line(&[(5.0, 19.5), (19.0, 19.5)]);
+            g.caps(&[(12.0, 4.5), (7.0, 11.0), (17.0, 11.0), (5.0, 19.5), (19.0, 19.5)]);
         }
         Icon::Cover => {
             g.round_rect(3.0, 4.5, 21.0, 16.5, 3.0);

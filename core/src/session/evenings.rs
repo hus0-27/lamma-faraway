@@ -32,15 +32,22 @@ impl Coming {
         Self { download, providers, samples: VecDeque::new() }
     }
 
-    /// Bytes a second lately; `None` until that says something.
+    /// Bytes a second lately; `None` until that says something. Getting through to a friend
+    /// doesn't count, nor does the time they were away, and the first seconds may still go the
+    /// long way round.
     fn rate(&mut self) -> Option<f64> {
-        self.samples.push_back((Instant::now(), self.download.progress().0));
+        let heard = self.download.heard.load(std::sync::atomic::Ordering::Relaxed);
+        let still = self.samples.iter().rev().find(|(at, _)| at.elapsed() >= Duration::from_secs(10)).is_some_and(|(_, then)| *then == heard);
+        if still || (self.samples.len() == 1 && self.samples[0].1 == heard) {
+            self.samples.clear();
+        }
+        self.samples.push_back((Instant::now(), heard));
         while self.samples.front().is_some_and(|(at, _)| at.elapsed() > WINDOW) {
             self.samples.pop_front();
         }
         let ((from, before), (to, now)) = (self.samples.front()?, self.samples.back()?);
         let seconds = (*to - *from).as_secs_f64();
-        (seconds >= 12.0 && now > before).then(|| (now - before) as f64 / seconds)
+        (seconds >= 20.0 && now > before).then(|| (now - before) as f64 / seconds)
     }
 }
 
@@ -189,6 +196,11 @@ impl Session {
     /// Others are getting this film from here.
     pub fn giving(&self, e: &Evening) -> bool {
         e.live(unix()) && e.part(&self.me).gives && e.getting().any(|p| p.id != self.me)
+    }
+
+    /// This friend is getting an evening's film right now.
+    pub fn gets_a_film(&self, person: &str) -> bool {
+        self.tonight.all.iter().any(|e| e.live(unix()) && e.getting().any(|p| p.id == person) && e.part(person).wait == Wait::No && e.part(person).got > 0)
     }
 
     /// A film is on its way, to here or from here: closing or sleeping would stop it.
@@ -664,12 +676,19 @@ impl Session {
                 new.got = 0;
             }
         }
-        new.gives = live && new.whole && new.film == film && mine.gives.unwrap_or(self.prefs.share_file);
+        let gives = live && new.whole && new.film == film && mine.gives.unwrap_or(self.prefs.share_file);
+        // A phone on mobile data would send friends gigabytes unseen: it gives once it has Wi-Fi.
+        let costs = self.doing.metered && !mine.mobile;
+        new.gives = gives && !costs;
+        if gives && costs {
+            new.wait = Wait::Wifi;
+        }
         if new == old {
             return false;
         }
         if new.wait != old.wait {
-            self.doing.seen.retain(|(id, _)| *id != e.id);
+            // That their Lamma is closed is only said once: it may come and go all evening.
+            self.doing.seen.retain(|(id, wait)| *id != e.id || *wait == Wait::Giver);
         }
         let loud = Part { got: old.got, due: old.due, at: old.at, ..new.clone() } != old;
         if !loud && self.doing.last_quiet.is_some_and(|t| t.elapsed() < Duration::from_secs(3)) {
@@ -856,6 +875,9 @@ mod tests {
         assert!(two.1.doing.coming.is_empty(), "nothing comes before the yes");
         two.until("the question says how long it takes", 40, |_, b| b.question().is_some_and(|e| b.question_copy(e).contains("should be here at about")));
         assert!(!two.2.join("fetched").exists(), "and nothing is kept of the try");
+        two.0.doing.metered = true;
+        two.until("nothing is given on mobile data", 10, |a, _| a.tonight.get(&id).is_some_and(|e| e.givers().next().is_none()));
+        two.0.doing.metered = false;
         two.1.answer_tonight(&id, true);
         assert!(two.1.question().is_none());
 

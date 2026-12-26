@@ -312,6 +312,9 @@ impl App {
             }
             return;
         }
+        if self.quit_ask.is_none() && self.closing_question(ctx) {
+            return;
+        }
         let Some(since) = self.quit_ask else { return };
         if !self.in_room() {
             self.quit_ask = None;
