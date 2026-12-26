@@ -14,14 +14,14 @@ explain choices in plain words. Every feature is described in `README.md`; what 
 | `site/` | The website: Next.js, GSAP, Lenis, on Vercel. Pictures in `site/public/` |
 | `server/relay/` | Script and guide for a relay of our own, for friends who cannot connect directly |
 | `packaging/`, `scripts/` | Windows installer script, the read-me files, the Mac app script |
-| `android/` | The phone app. **Only on the branch `android`**: its `README.md` and `TODO.md` are the guide |
+| `android/` | The phone app: its `README.md` and `TODO.md` are the guide. GitHub does not build it: `./build.sh release` on his Mac, then `scripts/publish-release.sh` with the APK |
 
 ## Branches
 
 | Branch | For | State on 26 Dec 2026 |
 |---|---|---|
-| `main` | What friends and visitors get. A push deploys the website; a push that touches the app builds it, and publishes it **only when `version` in `Cargo.toml` went up** (its lines in `NEWS.md` are what friends read) | 0.2.0: updates itself, Windows fixes, the December website |
-| `android` | The phone app, and small changes to `core/` and `design/` | 0.2.0, signed and tried on a phone; not merged and not published until Hussam says so |
+| `main` | What friends and visitors get. A push deploys the website; a push that touches the app builds it, and publishes it **only when `version` in `Cargo.toml` went up** (its lines in `NEWS.md` are what friends read) | 0.2.0: updates itself, Windows fixes, the December website, the Android app |
+| `android` | The phone app, and small changes to `core/` and `design/` | Merged into `main` on 26 Dec 2026. Library and History are not built yet |
 
 So work on a branch, and ask him before anything goes to `main`. Starting "Build apps" by hand on a branch makes a test build and never touches the release.
 
@@ -34,7 +34,7 @@ So work on a branch, and ask him before anything goes to `main`. Starting "Build
 | Linux (cloud) | `apt-get update && apt-get install libmpv-dev`, then `LAMMA_NO_RELAY=1 cargo test -p lamma_core`: 38 pass (24 Dec). Enough to check `core/`; the window is not tested there |
 | Design system | `cd design && cargo test` (28 pass). To look at it: `cargo run --release --example gallery`, or `--example phone -- sideways` |
 | Website | `cd site && npm ci && npm run build`. To look: `npm run dev` |
-| Android (his Mac) | On the branch: `cd android && ./build.sh`; tests `cd android/rust && cargo test` |
+| Android (his Mac) | `cd android && ./build.sh`; tests `cd android/rust && cargo test` |
 
 All tests: `LAMMA_NO_RELAY=1 cargo test --release` (keeps them off the internet). The screens in `src/` have no tests: look at them. Two windows on one
 computer make a room: see "Run on macOS" in `README.md`. Test switches (`LAMMA_DATA`, `LAMMA_WINDOW` and others): end of `ANDROID_BRIEF.md`.
@@ -63,7 +63,7 @@ struct inside one (`Identity`, `FileInfo`, `RoomSettings`, `MovieCard`, `ShowCar
 
 ## By hand, only Hussam
 
-- Trying it: two real computers over the internet, the Mac download on macOS 15 or newer, the phone list in `android/TODO.md` (branch `android`).
+- Trying it: two real computers over the internet, the Mac download on macOS 15 or newer, the phone list in `android/TODO.md`.
 - Relay: an Oracle account, `server/relay/setup.sh`, then the GitHub variable `LAMMA_RELAY_URL`. Check whether it is set; it cannot be seen from the code.
 - The Android release key: made on 26 Dec 2026, outside the project, with two backups (`android/README.md`, "The key").
 
