@@ -90,7 +90,9 @@ To send a new version to friends: raise `version` in the main `Cargo.toml`, writ
 GitHub does not build the APK: the key would have to be there.
 
 To try an update on a phone with a cable, without publishing anything: set a lower `version` for a
-moment, `./build.sh release check`, install that one, put `version` back, `./build.sh release`, then
+moment, `./build.sh release check`, put `version` back, `./build.sh release`. Android goes back to a
+lower version, with its data, only from a build made for testing: sign `app-debug.apk` with the
+release key, `adb install -r` it, then `adb install -r -d` the lower one. Then
 
     adb reverse tcp:8899 tcp:8899
     python3 ../scripts/pretend-site.py android dist/Lamma-Faraway-<version>-Android.apk <version>
@@ -107,6 +109,8 @@ that without asking only if the website says the app is its own, in a file serve
       "target": {"namespace": "android_app", "package_name": "faraway.lamma",
                  "sha256_cert_fingerprints": ["<the release key's SHA-256>"]}}]
 
+Chat apps' own browsers may keep the link to themselves, so on Android the page itself has an "Open in
+Lamma" button (`site/app/join/[code]/page.tsx`), from the first release with an APK on.
 `build.sh release` prints the key's fingerprint, which is not a secret. Android looks at that file
 when Lamma is installed or updated. A build signed with another key, or a phone that couldn't reach
 the website then, opens the web page, or Lamma if the person allows it in Android's settings.

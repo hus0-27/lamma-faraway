@@ -23,11 +23,18 @@ The shared fixes of 17 December, with films picked on the phone: "Opened your co
 is watching", "You have it" in a watch list, lists there right after a restart, "Yacine jumped to
 00:00:40", a caption's title first, and the "fallen behind" notice.
 
+On 2026-12-26, with the signed 0.2.0 and the published Mac 0.2.0: turning the phone by hand; a call; a
+skip file shared from My Files; guide 2c beside the phone; a whole film evening (link, lobby, play,
+pause, jumps, chat, reactions, airplane mode and back on mobile data, leaving); and a real update from
+0.1.9 to 0.2.0 through the card, the download and Android's installer. With the phone's own turning
+switched off, a film made full screen stays sideways until the button is pressed: Hussam wants it so.
+
 Still to try:
 
-- [ ] Turning the phone by hand, a call, another app's music.
-- [ ] A skip file shared from another app; real shares from TikTok, YouTube and Letterboxd.
-- [ ] The film screens laid beside guide 2c.
+- [ ] Another app's music, on a phone that lets one app play at a time. The A36 has Samsung's "several
+  apps at once" switched on, so Android never tells Lamma about the music and both play.
+- [ ] An invite link opening Lamma by itself: only once `assetlinks.json` is on the live website.
+- [ ] The website's "Open in Lamma" button inside chat apps' own browsers.
 
 Seen once or twice, not explained:
 
@@ -46,7 +53,10 @@ Seen once or twice, not explained:
 
 - [ ] Headphones pulled out: the film goes on through the speaker now. Pausing would stop it for everyone.
 - [ ] The next episode of a film picked on the phone is not found: Android gives one file, not its folder. It needs a folder to be chosen once.
-- [ ] The release signing key, and with it the website's `assetlinks.json` (README).
+- [ ] ML Kit is Google's and not free software, while FFmpeg in the same APK is under the GPL, version 3.
+  Lamma may not be allowed to pass the two on together. Only reading words from a screenshot needs it.
+- [ ] TikTok no longer gives out a video's caption, so its links find nothing, on the desktop too. Hussam:
+  typing the name is enough. The words in both apps still promise TikTok.
 - [ ] ML Kit brings Google's data transport services. The picture is read on the phone; what else it reports was not looked into. It reads Latin letters only.
 
 ## Later
@@ -55,4 +65,3 @@ Seen once or twice, not explained:
 - [ ] Guide 4b's "Skip intros by itself": core's `Prefs` has no such setting.
 - [ ] The guide shows the room's name and how many are inside before joining. It would need a change in `core/`.
 - [ ] TalkBack, larger text sizes, other phones and Android versions.
-- [ ] A signed APK from GitHub, and the mpv source note that goes with it.

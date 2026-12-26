@@ -21,7 +21,7 @@ explain choices in plain words. Every feature is described in `README.md`; what 
 | Branch | For | State on 26 Dec 2026 |
 |---|---|---|
 | `main` | What friends and visitors get. A push deploys the website; a push that touches the app builds it, and publishes it **only when `version` in `Cargo.toml` went up** (its lines in `NEWS.md` are what friends read) | 0.2.0: updates itself, Windows fixes, the December website |
-| `android` | The phone app, and small changes to `core/` and `design/` | Not merged; no signed installer yet |
+| `android` | The phone app, and small changes to `core/` and `design/` | 0.2.0, signed and tried on a phone; not merged and not published until Hussam says so |
 
 So work on a branch, and ask him before anything goes to `main`. Starting "Build apps" by hand on a branch makes a test build and never touches the release.
 
@@ -65,8 +65,7 @@ struct inside one (`Identity`, `FileInfo`, `RoomSettings`, `MovieCard`, `ShowCar
 
 - Trying it: two real computers over the internet, the Mac download on macOS 15 or newer, the phone list in `android/TODO.md` (branch `android`).
 - Relay: an Oracle account, `server/relay/setup.sh`, then the GitHub variable `LAMMA_RELAY_URL`. Check whether it is set; it cannot be seen from the code.
-- Vercel: `GITHUB_TOKEN`, so downloads work while the repository is private. Check whether it is set.
-- The Android release key, and with it the website's `assetlinks.json`.
+- The Android release key: made on 26 Dec 2026, outside the project, with two backups (`android/README.md`, "The key").
 
 ## Older text to read with care
 

@@ -7,7 +7,7 @@ Done for Windows and Mac; see "Lamma updates itself" in `README.md`. Left:
 - The updates are checked against GitHub's own checksum, not signed with a key of ours. Whoever
   can publish to the repository or the website can send an update, so keep both accounts on
   two-step sign-in. A signing key is the next step if Lamma goes beyond friends.
-- Android: `updates::look` can be shared, but the phone must ask its owner to install the file.
+- Android: done on 26 December, and tried for real on a phone; see "Updates" in `android/README.md`.
 
 ## Windows fixes, 24 December (branch fix/windows)
 
@@ -112,17 +112,15 @@ The two shared icons that differed from guide 2b (the 10-second arrows, the send
 like it now, on both apps (`design/src/icons.rs`).
 
 ## Still open
-- "Open in Lamma" on the invite page: the desktop app has to register a link type
+- "Open in Lamma" on the invite page: Android has it. For computers, the desktop app has to register a link type
   (lamma://join/<code>) on Mac and Windows first. Until then the page says "Copy the invite".
-- Android (Claude Code on the Mac): pull main, then the cinematic invitation screen (above),
-  friends' real online status, Cover,
-  skip files, watch lists (Share target + reading text from screenshots), relay setting,
-  invite links, notification tray icon, You page grain, the watching screen, background
-  playback notification, the "Lost touch" notice, opening films stored on the phone.
+- Android: all of it is built; what is left to try or decide is in `android/TODO.md`.
 - Test the new Mac download (needs macOS 15+) on the M2 Pro.
-- Test two real computers over the internet, and TikTok/YouTube link reading for lists.
+- Test two real computers over the internet, and YouTube link reading for lists.
+- TikTok links: its public service no longer gives a video's caption, so `read_link` finds nothing (seen
+  26 December). Typing the name works; the words "TikTok" in both apps promise more than that.
 - Relay: sign up for Oracle, run server/relay/setup.sh, set the LAMMA_RELAY_URL variable.
-- Website: GITHUB_TOKEN in Vercel (or public repo) so downloads work; fill the terms'
+- Website: fill the terms'
   licence, minimum age and email; polish pass with impeccable / taste / ui-ux-pro-max /
   Emil Kowalski skills in Claude Code.
 - Pictures: regenerate the hero's night sky at 2K/4K (the rest now use the full-size originals).

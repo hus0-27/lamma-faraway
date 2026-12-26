@@ -81,7 +81,9 @@ plugs in).
   shared and the newest change wins.
 - Keys: Space, arrows, M, S, C, R, 1 to 6, F, I, Esc, and ? for the list.
 
-Not yet: the Android app (it is on the branch `android`), short invite codes.
+The Android app is in `android/`: its own `README.md` says how it is built, signed and updated.
+
+Not yet: short invite codes.
 
 Film details come from TMDB. This product uses the TMDB API but is not
 endorsed or certified by TMDB. Fonts: IBM Plex, SIL Open Font License.
