@@ -1,0 +1,10 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "faraway.lamma",
+      "sha256_cert_fingerprints": ["C5:E4:82:B6:20:9B:24:78:21:59:15:1F:34:8C:B3:BE:4F:03:3D:27:45:D6:8E:B4:7F:E6:20:16:02:35:EC:79"]
+    }
+  }
+]
