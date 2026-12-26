@@ -9,6 +9,9 @@
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/>
   <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
   <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT"/>
+  <!-- Tonight's film calls at its hour, also when nothing of Lamma runs. -->
+  <uses-permission android:name="android.permission.USE_EXACT_ALARM"/>
+  <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" android:maxSdkVersion="32"/>
   <!-- "Update" hands the new version to Android's own installer. -->
   <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
   <uses-feature android:glEsVersion="0x00030000" android:required="true"/>
@@ -58,12 +61,13 @@
       </intent-filter>
     </activity>
     <!-- Lends the installer that one file. -->
-    <provider android:name="androidx.core.content.FileProvider" android:authorities="faraway.lamma.update" android:exported="false" android:grantUriPermissions="true">
+    <provider android:name="androidx.core.content.FileProvider" android:authorities="${applicationId}.update" android:exported="false" android:grantUriPermissions="true">
       <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/update"/>
     </provider>
     <service android:name=".RoomService" android:exported="false" android:foregroundServiceType="mediaPlayback" android:stopWithTask="false"/>
     <service android:name=".WaitService" android:exported="false" android:foregroundServiceType="specialUse" android:stopWithTask="false">
-      <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Friends reach each other directly, with no server in between, so Lamma listens for their invitations itself."/>
+      <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Friends reach each other directly, with no server in between, so Lamma listens for their invitations itself, and gets the film of a planned evening from them."/>
     </service>
+    <receiver android:name=".Hour" android:exported="false"/>
   </application>
 </manifest>

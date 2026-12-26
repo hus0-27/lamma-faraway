@@ -18,6 +18,8 @@ android {
         versionName = lamma
         ndk { abiFilters += "arm64-v8a" }
     }
+    // The one to try things with stands beside the real Lamma, as "Lamma test", with data of its own.
+    buildTypes { getByName("debug") { applicationIdSuffix = ".test" } }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
 }
 

@@ -124,6 +124,7 @@ impl Camera {
         let mut last = None;
         for _ in 0..20 {
             self.time += 0.05;
+            self.ctx.all_styles_mut(|s| s.debug.show_unaligned = false);
             let mut raw = RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), self.size)), time: Some(self.time), max_texture_side: Some(8192), ..Default::default() };
             raw.viewports.entry(egui::ViewportId::ROOT).or_default().native_pixels_per_point = Some(DENSITY);
             let app = &mut self.app;
@@ -133,6 +134,10 @@ impl Camera {
             let out = self.ctx.run(raw, |ctx| app.frame(ctx, news.take().unwrap_or_default()));
             self.keep(out.textures_delta);
             last = Some(out.shapes);
+        }
+        // `LAMMA_ONLY=late,ready`: everything still runs, and only these are drawn.
+        if std::env::var("LAMMA_ONLY").is_ok_and(|only| !only.split(',').any(|part| name.contains(part))) {
+            return;
         }
         let mut picture = RgbaImage::from_pixel((self.size.x * DENSITY) as u32, (self.size.y * DENSITY) as u32, Rgba([14, 13, 18, 255]));
         for part in self.ctx.tessellate(last.unwrap(), DENSITY) {
@@ -171,6 +176,9 @@ impl Camera {
     /// The pictures since the last row, side by side.
     fn row(&mut self, name: &str) {
         let row = std::mem::take(&mut self.row);
+        if row.is_empty() {
+            return;
+        }
         let (w, h) = (row.iter().map(|p| p.width() + 16).sum(), row.iter().map(|p| p.height()).max().unwrap());
         let mut all = RgbaImage::from_pixel(w, h, Rgba([90, 90, 90, 255]));
         let mut x = 0;
@@ -584,4 +592,121 @@ fn shots_watching() {
     camera.app.open_over(Over::Menu);
     camera.shoot("side-menu", watching);
     camera.row("row-side-3");
+}
+
+/// An evening from a watch list, from the button to "Everyone has it" (`LAMMA_SHOTS`, as above).
+#[test]
+#[ignore = "makes pictures, checks nothing"]
+fn shots_tonight() {
+    use crate::room::Phone;
+    use lamma_core::lists::{Entry, Person, WatchList};
+    use lamma_core::tonight::{Answer, Evening, Film, Mine, Part, Plan, Wait, When};
+    const SIZE_OF_IT: u64 = 2_100_000_000;
+    let mut camera = Camera::new();
+    camera.size = vec2(390.0, 844.0);
+    let folder = camera.app.folder.clone();
+    // A poster to look at: a moon over a slope.
+    let art = RgbaImage::from_fn(200, 300, |x, y| {
+        let (dx, dy) = (f32::from(x as u16) - 148.0, f32::from(y as u16) - 100.0);
+        let t = y as f32 / 300.0;
+        let mix = |a: f32, b: f32| (a + (b - a) * t) as u8;
+        if dx.hypot(dy) < 24.0 { Rgba([255, 217, 160, 255]) } else if y as f32 > 210.0 + (x as f32 / 22.0).sin() * 24.0 { Rgba([59, 33, 68, 255]) } else { Rgba([mix(27.0, 229.0), mix(22.0, 138.0), mix(56.0, 78.0), 255]) }
+    });
+    let kept = lamma_core::history::poster_file(&folder, "/ridge.png");
+    std::fs::create_dir_all(kept.parent().unwrap()).unwrap();
+    art.save_with_format(&kept, image::ImageFormat::Png).unwrap();
+
+    let app = &mut camera.app;
+    app.session.name = "Hussam".into();
+    app.session.toasts.resolve("player");
+    friends(app);
+    app.phone = Some(Phone { free: 1_400_000_000, metered: false });
+    let me = app.session.me.clone();
+    let person = |id: &str, name: &str, identity| Person { id: id.into(), name: name.into(), identity };
+    let people = vec![person(&me, "Hussam", app.session.my_identity()), person("yacine", "Yacine", who(Character::Cat, Badge::Pink, Face::Happy)), person("rania", "Rania", who(Character::Cloud, Badge::Blue, Face::Happy)), person("amine", "Amine", who(Character::Penguin, Badge::Green, Face::Happy))];
+    let mut list = WatchList::new("list".into(), "Friday nights", people.clone(), 1);
+    let votes = people.iter().map(|p| (p.id.clone(), (Vote::In, 1))).collect();
+    list.entries.push(Entry { id: "entry".into(), series: false, tmdb: 1, title: "The Long Ridge".into(), year: "2024".into(), poster: Some("/ridge.png".into()), backdrop: None, overview: "A lighthouse keeper finds a boat.".into(), rating: 0.0, genres: Vec::new(), length: 131, trailer: Some("abc".into()), source: None, added_by: me.clone(), added_at: 1, votes, removed_at: 0, watched_at: 0 });
+    app.session.lists.all.push(list);
+
+    let now = chrono::Local::now();
+    let nine = now.date_naive().and_hms_opt(21, 0, 0).unwrap().and_local_timezone(chrono::Local).unwrap().timestamp();
+    let nine = if nine > now.timestamp() + 60 { nine } else { nine + 86_400 };
+    let clock = move |hour: i64, minute: i64| nine + (hour - 21) * 3600 + minute * 60;
+    let whole = move || Part { at: 1, answer: Answer::In, film: "f".into(), whole: true, gives: true, got: SIZE_OF_IT, ..Default::default() };
+    let some = move |got: f64, due: i64| Part { at: 1, answer: Answer::In, film: "f".into(), got: (got * 1e9) as u64, due, ..Default::default() };
+    let evening = move |by: &str, parts: Vec<(&str, Part)>| Evening {
+        id: "tonight".into(),
+        list: "list".into(),
+        entry: "entry".into(),
+        title: "The Long Ridge".into(),
+        year: "2024".into(),
+        poster: Some("/ridge.png".into()),
+        people: people.clone(),
+        by: by.into(),
+        made: chrono::Utc::now().timestamp(),
+        plan: Plan { at: 1, when: When::At(nine), ..Default::default() },
+        film: Some(Film { at: 1, fingerprint: "f".into(), name: "ridge.mkv".into(), size: SIZE_OF_IT }),
+        parts: parts.into_iter().map(|(who, part)| (who.to_string(), part)).collect(),
+        ..Default::default()
+    };
+    // What the evening is right now, said again before every frame: nothing here is really fetched.
+    let stand = |e: Evening, mine: Mine| {
+        move |app: &mut App| {
+            app.session.tonight.all = vec![e.clone()];
+            app.session.tonight.mine.insert("tonight".into(), mine.clone());
+        }
+    };
+    let have = || Mine { path: Some("/nowhere.mkv".into()), film: "f".into(), size: SIZE_OF_IT, told_ready: true, ..Default::default() };
+    let coming = || vec![(me.as_str(), some(0.6, clock(19, 40))), ("yacine", whole()), ("rania", some(1.1, clock(18, 55))), ("amine", some(0.2, clock(23, 35)))];
+    let mine = || vec![(me.as_str(), whole()), ("rania", some(1.1, clock(18, 55))), ("yacine", some(0.6, clock(19, 40))), ("amine", Part { slow: true, ..some(0.2, clock(23, 35)) })];
+
+    // The list's film, the evening being set, the question.
+    let entry = camera.app.session.lists.all[0].entries[0].clone();
+    camera.app.show_entry("list", &entry);
+    camera.shoot("tonight-1-entry", |_| {});
+    camera.app.overs.open = None;
+    camera.app.set_tonight("list", "entry");
+    camera.shoot("tonight-2-nobody", |_| {});
+    camera.app.open_over(Over::Tonight);
+    camera.shoot("tonight-3-set", |_| {});
+    camera.app.overs.open = None;
+    let asks = || vec![("yacine", whole()), ("rania", some(1.1, clock(18, 55)))];
+    camera.shoot("tonight-4-question", stand(evening("yacine", asks()), Mine::default()));
+    camera.row("row-tonight-1");
+
+    // Home, on both sides; the warning; everyone has it.
+    camera.shoot("tonight-5-coming", stand(evening("yacine", coming()), Mine { warned: Vec::new(), ..Default::default() }));
+    camera.app.evening = Default::default();
+    camera.shoot("tonight-6-late", stand(evening(&me, mine()), have()));
+    camera.app.overs.open = None;
+    let warned = Mine { warned: vec![("amine".into(), nine)], ..have() };
+    camera.shoot("tonight-7-mine", stand(evening(&me, mine()), warned));
+    let all = || people_have(&[&me, "yacine", "rania", "amine"], whole());
+    camera.shoot("tonight-8-ready", stand(evening("yacine", all()), have()));
+    camera.row("row-tonight-2");
+
+    // The moments in between.
+    let waits = |wait| {
+        let mut parts = coming();
+        parts[0].1 = Part { wait, due: 0, ..some(0.6, 0) };
+        parts
+    };
+    for (name, e) in [("wifi", evening("yacine", waits(Wait::Wifi))), ("room", evening("yacine", waits(Wait::Room))), ("giver", evening("yacine", waits(Wait::Giver)))] {
+        camera.app.session.doing = Default::default();
+        camera.app.overs.open = None;
+        camera.shoot(&format!("tonight-9-{name}"), stand(e, Mine::default()));
+    }
+    camera.app.overs.open = None;
+    let mut no = mine();
+    no[1].1 = Part { at: 1, answer: Answer::Out, ..Default::default() };
+    camera.shoot("tonight-9-no", stand(evening(&me, no), Mine { warned: vec![("amine".into(), nine)], ..have() }));
+    camera.row("row-tonight-3");
+    camera.app.overs.open = None;
+    camera.size = vec2(780.0, 360.0);
+    camera.shoot("tonight-question-sideways", stand(evening("yacine", asks()), Mine::default()));
+}
+
+fn people_have<'a>(who: &[&'a str], part: lamma_core::tonight::Part) -> Vec<(&'a str, lamma_core::tonight::Part)> {
+    who.iter().map(|who| (*who, part.clone())).collect()
 }

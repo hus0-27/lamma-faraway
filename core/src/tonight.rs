@@ -585,7 +585,8 @@ pub mod words {
             Wait::Wifi => ", waiting for Wi-Fi",
             Wait::Room => ", no room left",
             Wait::Giver => ", waiting",
-            Wait::No if part.slow => ", on the slow road",
+            // A phone's row has no room for it.
+            Wait::No if part.slow && here != "phone" => ", on the slow road",
             Wait::No => "",
         };
         let late = e.hour().is_some_and(|h| part.due > h);

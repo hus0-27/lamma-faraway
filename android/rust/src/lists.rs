@@ -10,6 +10,7 @@ use egui::{Align2, Color32, Pos2, Rect, ScrollArea, Sense, Stroke, StrokeKind, T
 use lamma_core::history;
 use lamma_core::lists::{Entry, Standing, Vote, WatchList};
 use lamma_core::tmdb::Found;
+use lamma_core::tonight::words;
 use lamma_design::avatar::Source;
 use lamma_design::icons::{self, Icon};
 use lamma_design::mobile::sheet::Floor;
@@ -35,8 +36,8 @@ pub struct Lists {
     /// A new list's name and friends; also the name being changed.
     name: String,
     with: Vec<String>,
-    /// The film in the sheet: its list, itself, and our copy of it.
-    entry: Option<(String, String, Option<String>)>,
+    /// The film in the sheet: its list, itself, and our copy of it with its size.
+    entry: Option<(String, String, Option<(String, u64)>)>,
     /// Choosing where it goes, and whether it also stays.
     moving: Option<bool>,
 }
@@ -89,7 +90,7 @@ fn in_order(list: &WatchList) -> Vec<Entry> {
     entries
 }
 
-fn poster(p: &egui::Painter, at: Rect, picture: Option<&TextureHandle>, corner: u8) {
+pub fn poster(p: &egui::Painter, at: Rect, picture: Option<&TextureHandle>, corner: u8) {
     match picture {
         Some(picture) => {
             p.add(RectShape::filled(at, corner, Color32::WHITE).with_texture(picture.id(), Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0))));
@@ -103,7 +104,7 @@ fn poster(p: &egui::Painter, at: Rect, picture: Option<&TextureHandle>, corner: 
 
 impl App {
     /// A list's poster; it is fetched once, and shows when it is here.
-    fn list_poster(&mut self, ui: &Ui, path: Option<&String>) -> Option<TextureHandle> {
+    pub fn list_poster(&mut self, ui: &Ui, path: Option<&String>) -> Option<TextureHandle> {
         let path = path?;
         if let Some(Some(picture)) = self.posters.get(path) {
             return Some(picture.clone());
@@ -308,7 +309,10 @@ impl App {
         let plain = |s: &str| s.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect::<String>();
         // Asked once: opening a film by its address goes through Android.
         let movies = self.session.history.movies.iter().filter(|m| plain(&m.title) == plain(&entry.title) && (m.year.is_empty() || entry.year.is_empty() || m.year == entry.year));
-        let mine = movies.map(|m| m.path.clone()).find(|path| lamma_core::media::open_film(path).is_ok());
+        let mine = movies.map(|m| m.path.clone()).find_map(|path| {
+            let film = lamma_core::media::open_film(&path).ok()?;
+            Some((path, film.metadata().map_or(0, |m| m.len())))
+        });
         self.lists.entry = Some((list.to_string(), entry.id.clone(), mine));
         self.lists.moving = None;
         self.open_over(Over::Entry);
@@ -520,41 +524,67 @@ impl App {
         if let Some(stays) = self.lists.moving {
             return self.move_inside(ui, &list, &entry, stays);
         }
+        // Everyone's in: it can be tonight, and the sheet makes room for that.
+        let ready = list.standing(&entry) == Standing::Ready && list.people().count() > 1 && !self.session.in_room();
         let page = ui.max_rect();
         let p = ui.painter().clone();
         let picture = self.list_poster(ui, entry.poster.as_ref());
-        let art = Rect::from_min_size(page.min + vec2(0.0, 36.0), vec2(92.0, 138.0));
-        poster(&p, art, picture.as_ref(), 12);
+        let art = Rect::from_min_size(page.min + vec2(0.0, 36.0), if ready { vec2(104.0, 150.0) } else { vec2(92.0, 138.0) });
+        poster(&p, art, picture.as_ref(), if ready { 14 } else { 12 });
         let x = art.right() + 16.0;
         let width = page.right() - x;
-        let mut y = art.top();
-        for row in broken(&p, &entry.title, &theme::semibold(19.0), width, 2) {
-            p.text(pos2(x, y), Align2::LEFT_TOP, row, theme::semibold(19.0), color::WOOL);
-            y += 24.0;
+        let (size, tall) = if ready { (23.0, 28.0) } else { (19.0, 24.0) };
+        let mut y = art.top() + if ready { 4.0 } else { 0.0 };
+        for row in broken(&p, &entry.title, &theme::semibold(size), width, 2) {
+            p.text(pos2(x, y), Align2::LEFT_TOP, row, theme::semibold(size), color::WOOL);
+            y += tall;
         }
         y += 4.0;
         let me = self.session.me.clone();
         let adder = list.members.iter().find(|q| q.id == entry.added_by).map_or("Someone".to_string(), |q| if q.id == me { "You".into() } else { q.name.clone() });
         let holders: Vec<String> = list.holders(&entry.id).into_iter().filter(|h| h.id != me).map(|h| h.name.clone()).collect();
-        let has = match (mine.is_some(), holders.is_empty()) {
-            (true, _) => "You have it".to_string(),
-            (false, false) => format!("{} {} it", names(&holders), if holders.len() == 1 { "has" } else { "have" }),
+        let has = match (&mine, holders.is_empty()) {
+            (Some((_, size)), _) if ready && *size > 0 => format!("You have it, {}", lamma_core::media::size_text(*size)),
+            (Some(_), _) => "You have it".to_string(),
+            (None, false) => format!("{} {} it", names(&holders), if holders.len() == 1 { "has" } else { "have" }),
             _ => String::new(),
         };
-        let lines = [
-            (facts(entry.series, &entry.year, entry.length, entry.rating), color::TEXT_2),
-            (entry.genres.join(", "), color::TEXT_3),
-            (format!("{adder} added it · {}", crate::friends::day(entry.added_at, chrono::Local::now())), color::TEXT_3),
-            (has, color::TEAL),
-        ];
+        let all = facts(entry.series, &entry.year, entry.length, entry.rating);
+        let lines = if ready {
+            vec![(all.replacen("Film · ", "", 1), color::TEXT_2), (has, color::TEXT_2)]
+        } else {
+            vec![
+                (all, color::TEXT_2),
+                (entry.genres.join(", "), color::TEXT_3),
+                (format!("{adder} added it · {}", crate::friends::day(entry.added_at, chrono::Local::now())), color::TEXT_3),
+                (has, color::TEAL),
+            ]
+        };
         for (words, tone) in lines.into_iter().filter(|l| !l.0.is_empty()) {
-            let words = line(&p, &words, theme::body(13.0), tone, width);
+            let words = line(&p, &words, theme::body(if ready { 14.0 } else { 13.0 }), tone, width);
             p.galley(pos2(x, y), words, tone);
             y += 20.0;
         }
-        y = y.max(art.bottom()) + 12.0;
+        if ready {
+            self.voters(&p, &list, &entry, pos2(x, y + 10.0), 28.0);
+            let after = x + 23.8 * list.people().count() as f32 + 12.0;
+            let words = line(&p, "Everyone's in", theme::body(text::SMALL), color::TEAL, page.right() - after);
+            p.galley(pos2(after, y + 24.0 - words.size().y / 2.0), words, color::TEAL);
+            y += 38.0;
+        }
+        y = y.max(art.bottom()) + if ready { 20.0 } else { 12.0 };
+        if ready {
+            let set = self.session.evening_of(&list.id, &entry.id).map(words::heading);
+            let at = Rect::from_min_size(pos2(page.left(), y), vec2(page.width(), 54.0));
+            let mut row = ui.new_child(UiBuilder::new().max_rect(at));
+            let kind = if set.is_some() { Kind::Secondary } else { Kind::Primary };
+            if widgets::button_sized(&mut row, set.as_deref().unwrap_or(words::TONIGHT), Some(Icon::Moon), kind, None, at.height(), true).clicked() && self.overs.open == Some(Over::Entry) {
+                self.set_tonight(&list.id, &entry.id);
+            }
+            y = at.bottom() + 10.0;
+        }
         let tall = floor.screen.height() > 600.0;
-        if tall {
+        if tall && !ready {
             for row in broken(&p, &entry.overview, &theme::body(text::SMALL), page.width(), 4) {
                 let rtl = bidi::starts_rtl(&entry.overview);
                 let (x, align) = if rtl { (page.right(), Align2::RIGHT_TOP) } else { (page.left(), Align2::LEFT_TOP) };
@@ -566,7 +596,7 @@ impl App {
 
         // --- Votes ---
         let voted = list.people().any(|q| entry.vote_of(&q.id).is_some());
-        if voted && list.people().count() > 1 {
+        if voted && list.people().count() > 1 && !ready {
             self.voters(&p, &list, &entry, pos2(page.left(), y), 30.0);
             let waiting: Vec<String> = list.people().filter(|q| q.id != me && entry.vote_of(&q.id).is_none()).map(|q| q.name.clone()).collect();
             let count = list.people().filter(|q| entry.vote_of(&q.id).is_some()).count();
@@ -578,13 +608,13 @@ impl App {
         }
         let vote = entry.vote_of(&me);
         let half = (page.width() - 10.0) / 2.0;
-        for (i, (words, icon, v)) in [("I'm in", Icon::Check, Vote::In), ("Drop", Icon::Close, Vote::Drop)].into_iter().enumerate() {
+        for (i, (words, icon, v)) in [(if ready { "You're in" } else { "I'm in" }, Icon::Check, Vote::In), ("Drop", Icon::Close, Vote::Drop)].into_iter().enumerate() {
             let at = Rect::from_min_size(pos2(page.left() + (half + 10.0) * i as f32, y), vec2(half, BUTTON_H_2));
             let resp = ui.interact(at, ui.id().with(("vote", i)), Sense::click());
             let on = vote == Some(v);
             resp.widget_info(|| WidgetInfo::selected(WidgetType::RadioButton, true, on, words));
             let (fill, tone) = match (on, v) {
-                (true, Vote::In) => (color::AMBER, color::INK),
+                (true, Vote::In) if !ready => (color::AMBER, color::INK),
                 (true, Vote::Drop) => (color::LINE, color::WOOL),
                 _ => (color::SMOKE, color::WOOL),
             };
@@ -608,7 +638,7 @@ impl App {
             Remove,
         }
         let mut rows: Vec<(Icon, String, Color32, Do)> = Vec::new();
-        if let Some(path) = mine.filter(|_| !self.session.in_room()) {
+        if let Some((path, _)) = mine.filter(|_| !self.session.in_room()) {
             rows.push((Icon::Play, "Start a room with it".into(), color::AMBER, Do::Watch(path)));
         }
         // Lists come from friends' phones: only a plain YouTube id and a web address are opened.

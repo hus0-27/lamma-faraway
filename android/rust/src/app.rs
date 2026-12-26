@@ -1,6 +1,7 @@
 //! Everything the phone app keeps between frames, and which screen shows.
 
 use crate::behind::{Behind, Card, Outside};
+use crate::evening::{Alarm, Evenings, Notice, Say};
 use crate::field::{Typed, Typing, Writing};
 use crate::home::{self, Home};
 use crate::invite::{Invite, Ring};
@@ -61,6 +62,13 @@ pub enum Ask {
     Hush(crate::invite::End),
     /// Whether friends could ask us over now, so Lamma has to stay reachable off the screen.
     Reach(bool),
+    /// An evening's film is on its way: keep us running, with this on the notification. Without
+    /// a title, no longer.
+    Evening(Notice),
+    /// Tell this while nobody is looking at Lamma.
+    Say(Say),
+    /// Wake us for the evening's hour, or no longer.
+    Alarm(Option<Alarm>),
 }
 
 /// What Android brought since the last frame.
@@ -75,7 +83,6 @@ pub struct News {
     pub pasted: Option<String>,
     /// An invite link that was tapped somewhere on the phone.
     pub invite: Option<String>,
-    pub phone: Option<Phone>,
     /// A small file that was picked or shared, copied to where we can read it. Empty: it couldn't be.
     pub file: Option<String>,
     /// Words another app shared, or the words on a shared picture.
@@ -121,6 +128,7 @@ pub struct App {
     pub watch: Watch,
     pub behind: Behind,
     pub invite: Invite,
+    pub evening: Evenings,
     pub updates: crate::updates::Updates,
     awake: bool,
     full: bool,
@@ -159,6 +167,8 @@ impl App {
         if session.name.is_empty() {
             session.name = "Me".into();
         }
+        // Until Android has said so, no evening's film comes over what may be mobile data.
+        session.doing.metered = true;
         if let Some(error) = error {
             session.toasts.error("player", format!("Films can't play here: {error}"));
         }
@@ -188,6 +198,7 @@ impl App {
             watch: Watch::default(),
             behind: Behind::default(),
             invite: Invite::default(),
+            evening: Evenings::default(),
             updates: Default::default(),
             awake: false,
             full: false,
@@ -229,6 +240,7 @@ impl App {
         if self.session.chat_open {
             self.session.unread = 0;
         }
+        self.look_at_phone();
         self.session.tick(ctx);
         self.mind_drift();
         self.mind_updates(ctx);
@@ -249,10 +261,15 @@ impl App {
         // A sheet opened during this frame shows in the next one, over a picture of this one.
         let (join, over) = (self.join.open, self.overs.open);
         let call = self.called(news.called);
-        match call {
-            Some(_) if news.back => self.answer(false),
-            None if news.back => self.back(),
-            _ => {}
+        self.evening_seen();
+        let question = self.evening_question();
+        self.evening_sheets();
+        match (&call, &question) {
+            _ if !news.back => {}
+            (Some(_), _) => self.answer(false),
+            // Not answered yet: it waits on Home.
+            (None, Some(e)) => self.session.put_off_question(&e.id),
+            _ => self.back(),
         }
         if let Some(link) = news.invite {
             self.invited(&link);
@@ -262,9 +279,6 @@ impl App {
         }
         if let Some(words) = news.pasted {
             self.join.pasted(&words);
-        }
-        if let Some(phone) = news.phone {
-            self.phone = Some(phone);
         }
         if let Some(path) = news.file {
             // Android's picker shows every kind of file.
@@ -287,13 +301,16 @@ impl App {
             if checking {
                 self.check_film(&address);
             }
-            if !checking {
+            if !checking && !self.took_evening_film(&address) {
                 // Opens a room too, when there is none: nobody watches alone.
                 self.session.open_path(&address);
             }
         }
 
-        if !self.invite_covers() {
+        if self.invite_covers() {
+        } else if let Some(e) = &question {
+            self.question_scene(ctx, news.insets, e);
+        } else {
             self.page(ctx, news.insets, news.keyboard, join, over);
         }
         if let Some(call) = call {
@@ -301,7 +318,7 @@ impl App {
         }
 
         let calling = self.session.calling_from.is_some();
-        let holds = calling || self.typing.is_open() || self.overs.open.is_some() || self.join.open || self.me.open || self.in_or_entering() || self.tab != Tab::Home;
+        let holds = calling || question.is_some() || self.typing.is_open() || self.overs.open.is_some() || self.join.open || self.me.open || self.in_or_entering() || self.tab != Tab::Home;
         if holds != self.holds_back {
             self.holds_back = holds;
             self.asks.push(Ask::Back(holds));

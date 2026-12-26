@@ -95,6 +95,23 @@ Lamma never plays a film alone. Opening a film (from Home, the library, a drop, 
 line) opens a room and waits in the lobby; the film starts once a friend has joined and everyone
 is ready.
 
+### Tonight
+
+Once everyone on a watch list has said "I'm in", the film gets a **Tonight** button. It asks the others, with an
+hour if you want one, and whoever needs a copy presses **Get it** once and can leave Lamma: it comes from everyone
+in the evening who has it, a window can be minimised and a phone can be put away.
+
+- Home shows who has how much and about when it will be there. With an hour, Lamma warns early if a copy
+  will be late, and calls everyone in at that hour with the normal invitation. Nobody is pulled in and
+  nothing plays by itself. "Another evening" keeps the copies coming without an hour.
+- Only the people of that evening who said yes can get the film, and "Stop giving it" ends that for yours. A
+  computer that gets or gives one stays awake meanwhile, with a switch on the card to turn that off.
+- Two homes that cannot connect directly go through the relay, at about 100 KB/s in our tests: 2 GB takes over five
+  hours. Lamma says so when you are asked.
+- Everyone needs a Lamma that knows about it: a friend on 0.3.0 or older never sees the question.
+- The evening is `core/src/tonight.rs`, with every text in `words`; what happens to it is
+  `core/src/session/evenings.rs`.
+
 ### Series and anime
 
 - A file named like `Show S01E03`, `Show 1x03` or `[Group] Show - 03` is an episode. Lamma looks the

@@ -1,7 +1,8 @@
 #!/bin/bash
 # Builds the Android app:
 #
-#   ./build.sh                  to try on a phone: app/build/outputs/apk/debug/app-debug.apk
+#   ./build.sh                  to try on a phone, as "Lamma test" beside the real one, with its
+#                               own data: app/build/outputs/apk/debug/app-debug.apk
 #   ./build.sh release          for friends, signed: dist/Lamma-Faraway-<version>-Android.apk
 #   ./build.sh [release] check  the same with a page under "You" that tries typing and films, and
 #                               with new versions asked for at scripts/pretend-site.py. Never for friends.

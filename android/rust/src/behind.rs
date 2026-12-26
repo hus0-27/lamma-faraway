@@ -5,6 +5,7 @@
 
 use crate::app::{App, Ask};
 use crate::home::names;
+use crate::room::Phone;
 use egui::Context;
 use lamma_core::session::{Act, Link, Stage};
 use std::path::PathBuf;
@@ -44,6 +45,10 @@ pub struct Outside {
     pub quiet: Option<bool>,
     /// Lamma was swiped away from the recent apps.
     pub swiped: bool,
+    /// How much room there is, and what kind of connection, when it was asked for.
+    pub phone: Option<Phone>,
+    /// Buttons on the notification of an evening's film.
+    pub evening: Vec<i32>,
 }
 
 /// What the notification shows.
@@ -104,6 +109,7 @@ impl App {
             self.behind.reach = reach;
             self.asks.push(Ask::Reach(reach));
         }
+        self.tell_android_tonight();
         if !self.session.in_room() {
             if self.behind.told.take().is_some() {
                 self.asks.push(Ask::RoomOver);
@@ -135,6 +141,10 @@ impl App {
                 Press::Sync => self.session.act(Act::SyncNow),
                 Press::To(to) => self.session.act(Act::Seek(to)),
             }
+        }
+        self.phone = outside.phone.or(self.phone);
+        for what in outside.evening {
+            self.noticed(what);
         }
         if outside.swiped && self.session.in_room() {
             self.session.leave_room();
@@ -173,7 +183,7 @@ impl App {
     pub fn busy(&self) -> bool {
         let s = &self.session;
         let playing = s.in_room() && s.stage == Stage::Watching && s.player.as_ref().is_some_and(|p| !p.get_bool("pause"));
-        playing || s.fetch.as_ref().is_some_and(|f| !f.finished)
+        playing || s.fetch.as_ref().is_some_and(|f| !f.finished) || s.film_moves()
     }
 
     /// What a frame does besides drawing, while there is nothing to draw on.
@@ -181,9 +191,11 @@ impl App {
         // Nobody is reading: what is written now is new when they come back.
         self.session.chat_open = false;
         self.before_ringing();
+        self.look_at_phone();
         self.session.tick(ctx);
         self.from_outside(outside);
         self.ring();
+        self.evening_unseen();
         self.tell_android();
     }
 }

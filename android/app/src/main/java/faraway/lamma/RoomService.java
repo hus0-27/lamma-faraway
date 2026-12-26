@@ -38,6 +38,8 @@ public class RoomService extends Service {
     private static final long BEAT = 250;
     /** Outside a room there is only an invitation to wait for, and that comes through Native.wake(). */
     private static final long REST = 5 * 60_000;
+    /** The same with tonight's film on its way: while it moves, and while it waits for something. */
+    private static final long MOVES = 1000, WAITS = 15_000;
     /** A paused film nobody returns to may sleep after this long; a playing one renews it. */
     private static final long AWAKE = 10 * 60_000;
 
@@ -117,13 +119,13 @@ public class RoomService extends Service {
         WaitService.away(Native.app, now);
     }
 
-    /** Any thread: something happened while nothing is drawn. */
-    static void soon() {
+    /** Any thread: something happened while nothing is drawn. Whether anyone looks at it. */
+    static boolean soon() {
         // With neither service Android puts us to sleep anyway.
-        if (!away || (running == null && WaitService.running == null)) return;
+        if (!away || (running == null && WaitService.running == null)) return false;
         room.removeCallbacks(tick);
         // A moment for more to arrive: one tick takes it all.
-        room.postDelayed(tick, 50);
+        return room.postDelayed(tick, 50);
     }
 
     static boolean isAway() { return away; }
@@ -138,7 +140,9 @@ public class RoomService extends Service {
             int now = Native.tick();
             RoomService r = running;
             if (r != null && (now & 1) != 0) r.awake.acquire(AWAKE);
-            if (r == null && (now & 2) != 0) room.postDelayed(this, 1000);
+            if (r != null) return;
+            WaitService.moving((now & 1) != 0);
+            if ((now & 6) != 0) room.postDelayed(this, (now & 3) != 0 ? MOVES : WAITS);
         }
     };
 

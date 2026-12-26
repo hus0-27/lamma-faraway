@@ -190,26 +190,24 @@ impl App {
         // --- Start or join ---
         let mut top = page.top() + 60.0;
         top += self.update_card(ui, Rect::from_min_max(pos2(left, top), pos2(right, top)));
-        let card = Rect::from_min_max(pos2(left, top), pos2(right, top + 204.0));
-        let shade = self.home.slope.get_or_insert_with(|| slope(ui, "lamma-home-card", CARD_TOP, color::NIGHT_2, 0.36));
-        p.add(RectShape::filled(card, radius::PANEL, Color32::WHITE).with_texture(shade.id(), whole()));
-        p.rect_stroke(card, radius::PANEL, Stroke::new(1.0_f32, CARD_EDGE), StrokeKind::Inside);
-        widgets::heading(&p, card.min + vec2(17.0, 17.0), "Watch together,\nwherever they are.", 20.0, color::WOOL);
-        let buttons = Rect::from_min_max(pos2(card.left() + 17.0, card.top() + 81.0), pos2(card.right() - 17.0, card.bottom()));
-        let mut column = ui.new_child(UiBuilder::new().max_rect(buttons));
         let starting = self.session.creating && matches!(self.session.link, Link::Connecting);
-        column.spacing_mut().item_spacing.y = 8.0;
-        if widgets::button_sized(&mut column, if starting { "Starting…" } else { "Start a room" }, Some(Icon::Plus).filter(|_| !starting), Kind::Primary, None, BUTTON_H_HOME, true).clicked() {
-            *tapped = Some(Tapped::Start);
-        }
-        if widgets::button_sized(&mut column, "Join with a code", None, Kind::Secondary, None, BUTTON_H_2, true).clicked() {
-            *tapped = Some(Tapped::Join);
-        }
-        let mut y = card.bottom();
-
+        // An evening has the first place, and "Start a room" a row under it.
+        let after = self.evening_cards(ui, left, right, top);
+        let mut y = if after > top {
+            let (card, start, join) = self.start_row(ui, left, right, after, starting);
+            if start {
+                *tapped = Some(Tapped::Start);
+            }
+            if join {
+                *tapped = Some(Tapped::Join);
+            }
+            card.bottom()
+        } else {
+            self.start_card(ui, left, right, top, starting, tapped)
+        };
         // --- The last room ---
         if let Some(last) = self.session.prefs.last_room.clone() {
-            let row = Rect::from_min_size(pos2(left, y + 12.0), vec2(card.width(), 52.0));
+            let row = Rect::from_min_size(pos2(left, y + 12.0), vec2(right - left, 52.0));
             let title = if last.title.is_empty() { "Rejoin your last room".to_string() } else { format!("Rejoin {}", last.title) };
             let response = tap(ui, row, "rejoin", &title);
             let press = ui.ctx().animate_bool_with_time(response.id.with("p"), response.is_pointer_button_down_on(), 0.08);
@@ -247,7 +245,7 @@ impl App {
         people.truncate(12);
         if films.is_empty() && people.is_empty() && self.session.lists.all.is_empty() {
             let words = "Nothing yet. What you watch with friends gathers here, and so do they.";
-            let words = p.layout(words.into(), theme::body(text::SMALL), color::TEXT_3, card.width());
+            let words = p.layout(words.into(), theme::body(text::SMALL), color::TEXT_3, right - left);
             p.galley(pos2(left, y + 24.0), words.clone(), color::TEXT_3);
             return y + 24.0 + words.size().y + EDGE;
         }
@@ -328,6 +326,26 @@ impl App {
             y = strip.bottom();
         }
         self.lists_section(ui, page, y) + EDGE
+    }
+
+    /// "Watch together, wherever they are." Returns where the card ends.
+    fn start_card(&mut self, ui: &mut Ui, left: f32, right: f32, top: f32, starting: bool, tapped: &mut Option<Tapped>) -> f32 {
+        let p = ui.painter().clone();
+        let card = Rect::from_min_max(pos2(left, top), pos2(right, top + 204.0));
+        let shade = self.home.slope.get_or_insert_with(|| slope(ui, "lamma-home-card", CARD_TOP, color::NIGHT_2, 0.36));
+        p.add(RectShape::filled(card, radius::PANEL, Color32::WHITE).with_texture(shade.id(), whole()));
+        p.rect_stroke(card, radius::PANEL, Stroke::new(1.0_f32, CARD_EDGE), StrokeKind::Inside);
+        widgets::heading(&p, card.min + vec2(17.0, 17.0), "Watch together,\nwherever they are.", 20.0, color::WOOL);
+        let buttons = Rect::from_min_max(pos2(card.left() + 17.0, card.top() + 81.0), pos2(card.right() - 17.0, card.bottom()));
+        let mut column = ui.new_child(UiBuilder::new().max_rect(buttons));
+        column.spacing_mut().item_spacing.y = 8.0;
+        if widgets::button_sized(&mut column, if starting { "Starting…" } else { "Start a room" }, Some(Icon::Plus).filter(|_| !starting), Kind::Primary, None, BUTTON_H_HOME, true).clicked() {
+            *tapped = Some(Tapped::Start);
+        }
+        if widgets::button_sized(&mut column, "Join with a code", None, Kind::Secondary, None, BUTTON_H_2, true).clicked() {
+            *tapped = Some(Tapped::Join);
+        }
+        card.bottom()
     }
 
     fn film_card(&mut self, ui: &Ui, picture: Rect, film: &Unfinished) {

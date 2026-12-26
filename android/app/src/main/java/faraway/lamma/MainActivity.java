@@ -236,7 +236,6 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
             case 6 -> paste();
             case 7 -> getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("Lamma", text));
             case 8 -> startActivity(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text), null));
-            case 9 -> Native.phone(getFilesDir().getUsableSpace(), getSystemService(ConnectivityManager.class).isActiveNetworkMetered());
             case 10 -> startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), PICK_FILE);
             case 11 -> {
                 if (how != 0) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -300,7 +299,7 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
 
     /** A new version of Lamma, fetched and checked. Android asks the person, and takes only a file signed with our key. */
     private void install(String file) {
-        Uri apk = FileProvider.getUriForFile(this, "faraway.lamma.update", new File(file));
+        Uri apk = FileProvider.getUriForFile(this, getPackageName() + ".update", new File(file));
         try {
             startActivity(new Intent(Intent.ACTION_VIEW).setDataAndType(apk, "application/vnd.android.package-archive").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION));
         } catch (ActivityNotFoundException e) {
