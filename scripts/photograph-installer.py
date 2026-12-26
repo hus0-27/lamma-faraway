@@ -74,14 +74,18 @@ def grab(win):
     return ImageGrab.grab((r.left, r.top, r.right, r.bottom))
 
 
+def middle(page):
+    """What is between the title and the controls, small enough to compare quickly."""
+    return page.convert("RGB").resize((298, 216)).crop((0, 45, 298, 140))
+
+
+approved = {os.path.basename(f)[5:-8]: middle(Image.open(f)) for f in glob.glob("packaging/installer/windows/back-*-994.png")}
+
+
 def scene(shot):
-    """Which of the approved pictures is behind this page: the one most like it, between the title and the controls."""
-    page = shot.crop((0, shot.height - round(shot.width * 432 / 596), shot.width, shot.height))
-    far = {}
-    for f in glob.glob("packaging/installer/windows/back-*-994.png"):
-        a, b = (i.convert("RGB").resize((298, 216)).crop((0, 45, 298, 140)) for i in (page, Image.open(f)))
-        far[os.path.basename(f)[5:-8]] = sum(ImageStat.Stat(ImageChops.difference(a, b)).mean)
-    return min(far, key=far.get)
+    """Which of the approved pictures is behind this page: the one most like it."""
+    here = middle(shot.crop((0, shot.height - round(shot.width * 432 / 596), shot.width, shot.height)))
+    return min(approved, key=lambda n: sum(ImageStat.Stat(ImageChops.difference(here, approved[n])).mean))
 
 
 def photo(win, name, behind=None):
@@ -128,31 +132,35 @@ def refused(win, path, name, says):
 
 
 def install(win, name=None):
-    """Presses Install and watches until the end. Gives the pictures seen, and how white the whitest moment was."""
-    press(win, "Install")
-    seen, whitest, last = [], 0.0, time.time()
+    """Presses Install and watches the pictures until the last page. Gives the ones seen."""
     titles = ["Doors are open", "Finding everyone a seat", "The llama is late", "Everyone’s watching", "Nearly full", "Lights down"]
-    end = time.time() + 180
-    while time.time() < end:
-        words = [text(h) for h in listed(win)]
-        if "All set" in words:
-            break
+    press(win, "Install")
+    seen, whitest, end = [], 0.0, time.time() + 120
+    while True:
+        at = time.time()
         shot = grab(win)
+        behind = scene(shot)
+        if behind == "done":
+            break
+        if at > end:
+            shot.save(f"{out}/{percent}-stuck.png")
+            raise SystemExit("the last page never came")
         small = shot.resize((60, 45)).convert("L")
         whitest = max(whitest, sum(1 for p in small.getdata() if p > 225) / (60 * 45))
-        now = next((i + 1 for i, t in enumerate(titles) if t in words), 0)
-        if now and (not seen or seen[-1][0] != now):
-            seen.append((now, time.time()))
-            stop = None
-        if now and name and time.time() - seen[-1][1] > 0.5 and not os.path.exists(f"{out}/{percent}-{name}-{now}.png"):
+        if not behind.startswith("copying-"):
+            continue
+        now = int(behind[-1])
+        if not seen or seen[-1][0] != now:
+            seen.append((now, at))
+        elif name and at - seen[-1][1] > 0.5 and not os.path.exists(f"{out}/{percent}-{name}-{now}.png"):
             shot.save(f"{out}/{percent}-{name}-{now}.png")
-            check(f"copying {now}: the picture is copying-{now}", scene(shot) == f"copying-{now}")
-    else:
-        raise SystemExit("the install never ended")
+            check(f"picture {now} has its own words", titles[now - 1] in [text(h) for h in listed(win)])
     stays = [round(b[1] - a[1], 2) for a, b in zip(seen, seen[1:])]
     print(f"pictures {[s[0] for s in seen]}, each stayed {stays} s, whitest moment {whitest:.0%}")
     check("each picture stays 1.2 seconds", all(s > 1.1 for s in stays))
     check("no white flash", whitest < 0.3)
+    failed = [line.strip() for line in open(told, encoding="utf-8", errors="replace") if "No picture" in line]
+    check(f"no picture failed to load {failed}", not failed)
     return [s[0] for s in seen]
 
 
@@ -223,7 +231,7 @@ p, win = start(slow)
 press(win, "Create a desktop shortcut")
 time.sleep(0.3)
 seen = install(win, "copying")
-check("the words of all six, in order", seen == [1, 2, 3, 4, 5, 6])
+check("the film shows all six, in order", seen == [1, 2, 3, 4, 5, 6])
 press(win, "Finish")
 p.wait(60)
 check("the shortcut is there now", os.path.exists(link))

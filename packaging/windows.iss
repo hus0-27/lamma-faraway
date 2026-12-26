@@ -76,7 +76,6 @@ Filename: "{app}\Lamma Faraway.exe"; Flags: nowait skipifnotsilent
 
 [Code]
 function GetTickCount: DWORD; external 'GetTickCount@kernel32.dll stdcall';
-function RedrawWindow(Wnd: HWND; Area, Region: Longint; How: UINT): BOOL; external 'RedrawWindow@user32.dll stdcall';
 function SetWindowTheme(Wnd: HWND; App, List: String): Integer; external 'SetWindowTheme@uxtheme.dll stdcall';
 
 const
@@ -95,6 +94,7 @@ var
   Trouble: String;
   { The picture behind the page, and how far the little film is. }
   Picture: String;
+  Unpacked: Boolean;
   Shown: Integer;
   ShownAt: DWORD;
 
@@ -149,14 +149,12 @@ begin
     Pics[0] := TPngImage.Create;
     Pics[1] := TPngImage.Create;
     try
-      ExtractTemporaryFile(Name + '-994.png');
-      ExtractTemporaryFile(Name + '.png');
+      { All of them the first time, which is before the copying starts: Inno cannot unpack one while it copies. }
+      if not Unpacked then ExtractTemporaryFiles('back-*.png');
+      Unpacked := True;
       Pics[0].LoadFromFile(ExpandConstant('{tmp}\' + Name + '-994.png'));
       Pics[1].LoadFromFile(ExpandConstant('{tmp}\' + Name + '.png'));
       WizardSetBackImage(Pics, True, True, 255);
-      { The page lies over the picture and keeps the old one until it is drawn again: RDW_INVALIDATE,
-        RDW_ERASE and RDW_ALLCHILDREN. }
-      RedrawWindow(WizardForm.Handle, 0, 0, $85);
     finally
       Pics[1].Free;
       Pics[0].Free;
@@ -185,7 +183,6 @@ begin
     6: Scene('back-copying-6', 'Lights down', 'Phones away, please. Android can stay.');
   end;
   { Its time starts once it can be seen: loading it takes a moment too. }
-  WizardForm.Update;
   ShownAt := GetTickCount;
 end;
 
