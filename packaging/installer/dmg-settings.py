@@ -11,6 +11,7 @@ window_rect = ((200, 200), (720, 508))
 default_view = "icon-view"
 show_toolbar = show_sidebar = show_pathbar = show_status_bar = show_tab_view = False
 arrange_by = None
+grid_spacing = int(defines.get("grid", 1))
 icon_size = 128
 text_size = 13
 label_pos = "bottom"
