@@ -150,7 +150,7 @@ begin
     Pics[1] := TPngImage.Create;
     try
       { All of them the first time, which is before the copying starts: Inno cannot unpack one while it copies. }
-      if not Unpacked then ExtractTemporaryFiles('back-*.png');
+      if not Unpacked then ExtractTemporaryFiles('{tmp}\back-*.png');
       Unpacked := True;
       Pics[0].LoadFromFile(ExpandConstant('{tmp}\' + Name + '-994.png'));
       Pics[1].LoadFromFile(ExpandConstant('{tmp}\' + Name + '.png'));
