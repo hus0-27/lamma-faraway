@@ -29,21 +29,19 @@ pause, jumps, chat, reactions, airplane mode and back on mobile data, leaving); 
 0.1.9 to 0.2.0 through the card, the download and Android's installer. With the phone's own turning
 switched off, a film made full screen stays sideways until the button is pressed: Hussam wants it so.
 
+Also on 2026-12-26, with the signed 0.3.0 installed over 0.2.0 and three test friends on the Mac: the
+faces on the timeline (writing or pausing brings a face to the front, friends elsewhere in the film stand
+apart, dragging can start on the faces); the You page (scrolling, the keyboard, sideways); taps beside the
+reactions, the side chat and the keyboard, with double tap and holding while the chat is open; History
+(posters, an episode, resuming, a film whose file is gone, removing one). Sideways, this phone's keyboard
+floats, so a keyboard fixed to the bottom there was not seen.
+
 Still to try:
 
 - [ ] Another app's music, on a phone that lets one app play at a time. The A36 has Samsung's "several
   apps at once" switched on, so Android never tells Lamma about the music and both play.
 - [ ] An invite link opening Lamma by itself: only once `assetlinks.json` is on the live website.
 - [ ] The website's "Open in Lamma" button inside chat apps' own browsers.
-
-For 0.3.0, built and tested on a computer only, never on a phone yet:
-
-- [ ] The faces on the timeline (`controls.rs`, `pile`): two friends or more, one of them writing or
-  pausing, and one elsewhere in the film. Dragging the timeline still has to be easy.
-- [ ] The You page (`me.rs`): scrolling its panel, the keyboard over the name, sideways.
-- [ ] A tap on the film closes the reactions, then the side chat, then the keyboard; only then the
-  controls. Double tap and holding still work with the chat open.
-- [ ] History (`past.rs`): real posters, resuming, a film whose file is gone, removing one.
 
 Seen once or twice, not explained:
 
@@ -65,6 +63,12 @@ Seen once or twice, not explained:
 
 ## Not decided
 
+- [ ] Films received from friends stay inside Lamma, and the phone has nowhere to delete them. The desktop
+  has it in Settings (`fetched_films`, `delete_fetched` in core).
+- [ ] "The whole film has arrived. It is saved in /data/user/0/…" means nothing on a phone (the words are core's).
+- [ ] Two files whose lengths are within 2 s count as copies of one film. With episodes that all last the
+  same, someone who still has last week's open is not told, and gets the wrong one. Desktop too (`speaks_for_film`).
+- [ ] Sideways, a notice that stays ("has fallen behind") covers the word "Chat" on the open side chat.
 - [ ] Headphones pulled out: the film goes on through the speaker now. Pausing would stop it for everyone.
 - [ ] The next episode of a film picked on the phone is not found: Android gives one file, not its folder. It needs a folder to be chosen once.
 
