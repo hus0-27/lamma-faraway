@@ -76,6 +76,7 @@ Filename: "{app}\Lamma Faraway.exe"; Flags: nowait skipifnotsilent
 
 [Code]
 function GetTickCount: DWORD; external 'GetTickCount@kernel32.dll stdcall';
+function RedrawWindow(Wnd: HWND; Area, Region: Longint; How: UINT): BOOL; external 'RedrawWindow@user32.dll stdcall';
 function SetWindowTheme(Wnd: HWND; App, List: String): Integer; external 'SetWindowTheme@uxtheme.dll stdcall';
 
 const
@@ -153,6 +154,9 @@ begin
       Pics[0].LoadFromFile(ExpandConstant('{tmp}\' + Name + '-994.png'));
       Pics[1].LoadFromFile(ExpandConstant('{tmp}\' + Name + '.png'));
       WizardSetBackImage(Pics, True, True, 255);
+      { The page lies over the picture and keeps the old one until it is drawn again: RDW_INVALIDATE,
+        RDW_ERASE and RDW_ALLCHILDREN. }
+      RedrawWindow(WizardForm.Handle, 0, 0, $85);
     finally
       Pics[1].Free;
       Pics[0].Free;
@@ -172,7 +176,6 @@ end;
 procedure ShowFilm(const Which: Integer);
 begin
   Shown := Which;
-  ShownAt := GetTickCount;
   case Which of
     1: Scene('back-copying-1', 'Doors are open', 'Everyone’s on the list. Even the popcorn.');
     2: Scene('back-copying-2', 'Finding everyone a seat', 'Bring your own chair.');
@@ -181,6 +184,9 @@ begin
     5: Scene('back-copying-5', 'Nearly full', 'The ghost didn’t use the door.');
     6: Scene('back-copying-6', 'Lights down', 'Phones away, please. Android can stay.');
   end;
+  { Its time starts once it can be seen: loading it takes a moment too. }
+  WizardForm.Update;
+  ShownAt := GetTickCount;
 end;
 
 { The picture follows the bar, but each stays 1.2 seconds. The install never waits for one. }

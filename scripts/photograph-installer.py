@@ -2,9 +2,9 @@
 # INSTALLERS.md asks. Used by .github/workflows/installer.yml:
 #   python scripts/photograph-installer.py <setup.exe> <slow-setup.exe> <pictures folder> <percent>
 # The slow one holds the same Lamma many times over, so that all six pictures of the little film have time.
-import ctypes, os, subprocess, sys, time
+import ctypes, glob, os, subprocess, sys, time
 from ctypes import wintypes as w
-from PIL import Image, ImageGrab
+from PIL import Image, ImageChops, ImageGrab, ImageStat
 
 setup, slow, out, percent = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4])
 u, d = ctypes.windll.user32, ctypes.windll.dwmapi
@@ -74,9 +74,22 @@ def grab(win):
     return ImageGrab.grab((r.left, r.top, r.right, r.bottom))
 
 
-def photo(win, name):
+def scene(shot):
+    """Which of the approved pictures is behind this page: the one most like it, between the title and the controls."""
+    page = shot.crop((0, shot.height - round(shot.width * 432 / 596), shot.width, shot.height))
+    far = {}
+    for f in glob.glob("packaging/installer/windows/back-*-994.png"):
+        a, b = (i.convert("RGB").resize((298, 216)).crop((0, 45, 298, 140)) for i in (page, Image.open(f)))
+        far[os.path.basename(f)[5:-8]] = sum(ImageStat.Stat(ImageChops.difference(a, b)).mean)
+    return min(far, key=far.get)
+
+
+def photo(win, name, behind=None):
     time.sleep(0.5)
-    grab(win).save(f"{out}/{percent}-{name}.png")
+    shot = grab(win)
+    shot.save(f"{out}/{percent}-{name}.png")
+    if behind:
+        check(f"{name}: the picture is {behind}", scene(shot) == behind)
 
 
 def start(exe):
@@ -104,12 +117,14 @@ def refused(win, path, name, says):
     folder(win, path)
     press(win, "Install")
     wait(part(win, "That didn’t work"), f"the page for: {says}", 15)
-    photo(win, name)
+    photo(win, name, "error")
     words = [text(h) for h in listed(win)]
     check(f"{name}: says why", any(says in t for t in words))
     check(f"{name}: Back and Close, and no other button", [t for t in words if t.strip("&") in ("Back", "Close", "Install", "Next", "Cancel")].__len__() == 2)
     press(win, "Back")
     wait(part(win, "Ready when you are"), "the first page again", 10)
+    time.sleep(0.3)
+    check("and the first picture is back", scene(grab(win)) == "ready")
 
 
 def install(win, name=None):
@@ -131,6 +146,7 @@ def install(win, name=None):
             stop = None
         if now and name and time.time() - seen[-1][1] > 0.5 and not os.path.exists(f"{out}/{percent}-{name}-{now}.png"):
             shot.save(f"{out}/{percent}-{name}-{now}.png")
+            check(f"copying {now}: the picture is copying-{now}", scene(shot) == f"copying-{now}")
     else:
         raise SystemExit("the install never ended")
     stays = [round(b[1] - a[1], 2) for a, b in zip(seen, seen[1:])]
@@ -142,7 +158,7 @@ def install(win, name=None):
 
 # The first time: the page, the Cancel question, two folders that will not do, then a whole install.
 p, win = start(setup)
-photo(win, "ready")
+photo(win, "ready", "ready")
 check("suggests its own folder", folder(win, None) == home)
 check("the shortcut is ticked", ticked(win, "Create a desktop shortcut"))
 press(win, "Cancel")
@@ -158,7 +174,7 @@ folder(win, home)
 press(win, "Create a desktop shortcut")
 time.sleep(0.3)
 install(win)
-photo(win, "done")
+photo(win, "done", "done")
 check("Open Lamma Faraway is ticked", ticked(win, "Open Lamma Faraway"))
 press(win, "Finish")
 p.wait(60)
@@ -207,7 +223,7 @@ p, win = start(slow)
 press(win, "Create a desktop shortcut")
 time.sleep(0.3)
 seen = install(win, "copying")
-check("the film shows all six, in order", seen == [1, 2, 3, 4, 5, 6])
+check("the words of all six, in order", seen == [1, 2, 3, 4, 5, 6])
 press(win, "Finish")
 p.wait(60)
 check("the shortcut is there now", os.path.exists(link))
