@@ -5,7 +5,7 @@ import { useState } from 'react';
  * Takes a page of this site somewhere else. On a phone it opens the phone's own share menu; on a computer, or if there is
  * no share menu, it copies the link. Where neither is allowed (some chat apps' browsers), it shows the link to copy by hand.
  */
-export function SendLink({ label, phone, path, disabled }: { label: string; phone: boolean; path?: string; disabled?: boolean }) {
+export function SendLink({ label, phone, path, disabled, quiet }: { label: string; phone: boolean; path?: string; disabled?: boolean; quiet?: boolean }) {
   const [copied, setCopied] = useState(false);
   const [shown, setShown] = useState('');
   const send = async () => {
@@ -19,7 +19,7 @@ export function SendLink({ label, phone, path, disabled }: { label: string; phon
   };
   return (
     <>
-      <button type="button" onClick={send} disabled={disabled} className="press btn-amber mt-auto inline-flex h-12 w-fit items-center rounded-full px-6 text-[15px] font-semibold disabled:opacity-40">
+      <button type="button" onClick={send} disabled={disabled} className={`press ${quiet ? 'btn-ghost' : 'btn-amber mt-auto'} inline-flex h-12 w-fit items-center rounded-full px-6 text-[15px] font-semibold disabled:opacity-40`}>
         <span aria-live="polite">{copied ? 'Link copied' : label}</span>
       </button>
       {shown && (

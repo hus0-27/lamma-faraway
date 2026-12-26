@@ -6,6 +6,7 @@ import { PageShell } from '@/components/PageShell';
 import { SendLink } from '@/components/SendLink';
 import { osOf } from '@/lib/os';
 import { publicRelease } from '@/lib/release';
+import { SITE } from '@/lib/site';
 
 // /join/<code>?h=<host>&f=<film>&n=<people>&w=<note>&p=<TMDB poster path>
 // Everything shown comes from the link itself; nothing is looked up or kept.
@@ -43,6 +44,8 @@ export default async function Join(props: Props) {
   // A phone Lamma doesn't run on yet needs the invite moved to a computer. Android phones stop being one with their first release.
   const os = osOf((await headers()).get('user-agent') ?? '');
   const phone = os === 'ios' || (os === 'android' && !(await publicRelease())?.files.android);
+  // Chat apps' own browsers keep invite links to themselves, so Android gets a button that names the app. Without it: the download page.
+  const open = os === 'android' && code ? `intent://join/${code}#Intent;scheme=lamma;package=faraway.lamma;S.browser_fallback_url=${encodeURIComponent(SITE + '/download')};end` : '';
   const short = code ? `${code.slice(0, 4)}-${code.slice(4, 8)}`.toUpperCase() : 'LAMMA';
   const art = poster ? `https://image.tmdb.org/t/p/w500${poster}` : !film || film === 'The Long Ridge' ? '/art/p-poster.webp' : '/art/p-moon.webp';
   return (
@@ -72,8 +75,9 @@ export default async function Join(props: Props) {
                 <div className="rise-in mt-12 grid gap-4 sm:grid-cols-2" style={{ ['--i' as string]: 6 }}>
                   <div className="flex flex-col gap-3 rounded-[24px] bg-ink p-6 ring-1 ring-white/8">
                     <p className="text-[19px] font-semibold">Have Lamma?</p>
-                    <p className="text-[16px] leading-relaxed text-mist">Copy the invite, open Lamma, and paste it into Join a room.</p>
-                    <SendLink phone={false} label="Copy the invite" disabled={!code} />
+                    <p className="text-[16px] leading-relaxed text-mist">{open ? 'The room opens in the app. If nothing happens, copy the invite and paste it into Join a room.' : 'Copy the invite, open Lamma, and paste it into Join a room.'}</p>
+                    {open && <a href={open} className="press btn-amber mt-auto inline-flex h-12 w-fit items-center rounded-full px-6 text-[15px] font-semibold">Open in Lamma</a>}
+                    <SendLink phone={false} quiet={!!open} label="Copy the invite" disabled={!code} />
                   </div>
                   <div className="flex flex-col gap-3 rounded-[24px] bg-ink p-6 ring-1 ring-white/8">
                     <p className="text-[19px] font-semibold">Don’t have Lamma yet?</p>
