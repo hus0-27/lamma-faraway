@@ -356,8 +356,10 @@ fn taps() {
     camera.size = SIZE;
     camera.tap(pos2(180.0, 60.0), watching);
     camera.app.session.tray_open = true;
+    camera.app.session.autohide.hide_now();
     camera.tap(pos2(180.0, 60.0), watching);
     assert!(!camera.app.session.tray_open, "upright, a tap on the film closes the reactions");
+    assert!(camera.app.session.autohide.visible_now(), "and leaves the controls");
 
     // The icon chooser: a tap on a character wears it.
     let mut camera = Camera::new();

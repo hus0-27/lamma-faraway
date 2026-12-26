@@ -142,7 +142,13 @@ impl App {
             }
             match gesture {
                 // A tap beside what is open closes that, and nothing else.
-                Gesture::Tap(_) if self.session.tray_open => self.session.tray_open = false,
+                Gesture::Tap(_) if self.session.tray_open => {
+                    self.session.tray_open = false;
+                    // The tray kept the controls up: they stay a moment, not go with it.
+                    if self.watch.alpha > 0.5 {
+                        self.session.autohide.wake();
+                    }
+                }
                 Gesture::Tap(_) if self.watch.sideways && self.watch.chat => self.close_side_chat(),
                 Gesture::Tap(_) if self.typing.is_open() => self.typing.close(&mut self.asks),
                 Gesture::Tap(_) if self.watch.alpha > 0.5 => {
@@ -474,7 +480,8 @@ impl App {
         let s = &self.session;
         let lasting = !s.troubled.is_empty() || s.cut_off.is_some() || s.desync_since.is_some() || !s.invitations.is_empty();
         if lasting {
-            self.toasts_above = Some(composer.top() - 12.0);
+            // Never on the reactions: it would stay on their second row.
+            self.toasts_above = Some(if s.tray_open { l.tray.top() + up.y - 8.0 } else { composer.top() - 12.0 });
         } else {
             self.toasts_below = Some(l.film.top() + 8.0);
         }
