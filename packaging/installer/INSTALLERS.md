@@ -62,7 +62,7 @@ format = "UDZO"
 Test this:
 
 - Open the .dmg on his Mac in light and in dark mode. Each name must sit on the carpet or on the stone block.
-- `window_rect` may count the title bar. If the bottom of step 1 is cut, make the height 508.
+- `window_rect` may count the title bar. If the bottom of step 1 is cut, make the height 508. **It does: 508.**
 - The app updates itself from the .dmg (`core/src/updates.rs`). Check that it still finds the app inside.
 - `mac-readme.txt` is for the "is damaged" case. Its steps already match the picture.
 
@@ -139,7 +139,7 @@ person chose and may add a shortcut they did not want.
 
 **Error** is Inno's "Preparing to install" page, shown when `PrepareToInstall` returns a text. That happens before
 any file is copied, so "Nothing was installed" is true. Buttons: `Back` and `Close`. Test this: whether Back can be
-pressed there. If not, use `Close` alone and change the words to "Close this, open it again and pick another
+pressed there (**it can**). If not, use `Close` alone and change the words to "Close this, open it again and pick another
 folder." Reasons to check for, and the text for each:
 
 - Cannot write to the folder: `Windows didn’t let Lamma write to the folder you chose.` Then the steps
@@ -193,6 +193,7 @@ var
   Want: Integer;
 begin
   if WizardSilent or (MaxProgress <= 0) then Exit;
+  { Wrong: "/" drops what is left over here, so this stays 1 until the end. See packaging/windows.iss. }
   Want := Trunc(CurProgress / MaxProgress * 6) + 1;
   if Want > 6 then Want := 6;
   if (Want > Shown) and ((Shown = 0) or (GetTickCount - ShownAt >= 1200)) then begin

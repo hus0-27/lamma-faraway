@@ -7,11 +7,11 @@ hide_extensions = ["Lamma Faraway.app", "Read me first.txt"]
 # The @2x picture beside it is found by itself.
 background = "packaging/installer/mac/mac-background.png"
 # 480 for the picture and 28 for the title bar, which macOS counts too.
-window_rect = ((200, 200), (720, 508))
+window_rect = ((200, 200), (720, int(defines.get("height", 508))))
 default_view = "icon-view"
 show_toolbar = show_sidebar = show_pathbar = show_status_bar = show_tab_view = False
 arrange_by = None
-grid_spacing = int(defines.get("grid", 1))
+grid_spacing = 1
 icon_size = 128
 text_size = 13
 label_pos = "bottom"
