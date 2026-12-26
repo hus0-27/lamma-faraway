@@ -1,12 +1,10 @@
 'use client';
-import Link from 'next/link';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { KINDS, type Kind } from '@/lib/faces';
-import { REPO_URL } from '@/lib/site';
-import { Face } from '../Face';
-import { LogoMark } from '../Logo';
+import { Face, faceSrc } from '../Face';
 import { gsap, MQ, ScrollTrigger, useGSAP } from './gsap';
-import { DownloadGlyph } from './Hero';
+import { DownloadGlyph, DownloadNote } from './Hero';
+import type { Download } from './useDownload';
 
 // The ending: a small cinema, seen from the back row. Everyone faces the screen (so you see
 // the backs of their heads), there is one empty seat for the visitor, and on the screen the
@@ -35,7 +33,8 @@ type Phase = 'idle' | 'voting' | 'tie' | 'deciding' | 'decided';
 
 const tally = (list: [Voter, number][]) => OPTIONS.map((_, i) => list.filter(([, o]) => o === i).map(([v]) => v));
 
-export function Seat({ href, label, meta }: { href: string; label: string; meta: string }) {
+export function Seat({ dl }: { dl: Download }) {
+  const { href, label, start } = dl;
   const root = useRef<HTMLElement>(null);
   const [mine, setMine] = useState<Kind | null>(null);
   const [facing, setFacing] = useState(false); // just picked: looks at you for a moment, then turns to the screen
@@ -71,6 +70,7 @@ export function Seat({ href, label, meta }: { href: string; label: string; meta:
   }, [open]);
 
   const choose = (k: Kind) => {
+    for (const m of ['love', 'blank'] as const) new Image().src = faceSrc(k, m); // both looks ready before the face turns round
     setMine(k);
     setOpen(false);
     setFacing(true);
@@ -179,12 +179,18 @@ export function Seat({ href, label, meta }: { href: string; label: string; meta:
       <span className="relative z-10 rounded-t-[12px] bg-gradient-to-b from-[#6A3148] to-[#2B1420] shadow-[inset_0_1px_0_rgba(255,255,255,.12)]" style={{ width: size * 1.12, height: size * 0.5 }} />
     </div>
   ) : (
-    <div key="you" className="relative flex flex-col items-center">
-      {!mine && !open && <span className="absolute bottom-[calc(100%+14px)] left-1/2 z-30 -translate-x-1/2 max-md:hidden"><span className="bubble bubble-cream font-medium"><Face kind="llama" mood="love" size={36} />we saved you a seat</span></span>}
+    <div key="you" className="relative z-20 flex flex-col items-center">
+      {!mine && !open && (
+        // Above the back row, so it hides nobody; the line comes down between the two middle seats.
+        <span className="pointer-events-none absolute bottom-[calc(100%+6px)] left-1/2 z-30 flex -translate-x-1/2 flex-col items-center max-md:hidden">
+          <span className="bubble bubble-cream font-medium"><Face kind="llama" mood="love" size={36} />we saved you a seat</span>
+          <span className="h-[72px] border-l-2 border-dotted border-cream/60" />
+        </span>
+      )}
       <button
         ref={seatRef} type="button" data-seat="you" onClick={() => setOpen((o) => !o)} aria-expanded={open} aria-haspopup="dialog"
         aria-label={mine ? 'Change your face' : 'Take the empty seat: pick your face'}
-        className="press relative z-0 -mb-[24%] flex items-center justify-center rounded-full"
+        className="tap press relative z-0 -mb-[24%] flex items-center justify-center rounded-full max-md:[--tap:90px]" // the rows are drawn at half size on phones
         style={{ width: size, height: size }}
       >
         {mine
@@ -192,7 +198,7 @@ export function Seat({ href, label, meta }: { href: string; label: string; meta:
           : <span data-empty className="flex h-full w-full items-start justify-center rounded-full border-2 border-dashed border-amber bg-amber/10 pt-[6%] text-[24px] font-light leading-none text-amber">+</span>}
       </button>
       <span className="pointer-events-none relative z-10 rounded-t-[12px] bg-gradient-to-b from-[#B8792E] to-[#4A2D14] shadow-[inset_0_1px_0_rgba(255,255,255,.25)] ring-1 ring-amber/60" style={{ width: size * 1.12, height: size * 0.5 }} />
-      <span className="pointer-events-none absolute -bottom-7 z-20 rounded-full bg-amber px-2.5 py-0.5 text-[12px] font-semibold text-ink">you</span>
+      <span className="pointer-events-none absolute -bottom-7 z-20 origin-top max-md:scale-[1.7] rounded-full bg-amber px-2.5 py-0.5 text-[12px] font-semibold text-ink">you</span>
 
       {open && (
         <div ref={pickerRef} role="dialog" aria-label="Pick your face" className="absolute bottom-[calc(100%+12px)] left-1/2 z-40 w-[min(320px,86vw)] origin-bottom -translate-x-1/2 animate-[pop_180ms_cubic-bezier(.23,1,.32,1)] max-md:scale-[1.9] md:max-lg:scale-[1.17] rounded-2xl border border-white/10 bg-ink/95 p-3 shadow-2xl backdrop-blur-xl">
@@ -217,16 +223,16 @@ export function Seat({ href, label, meta }: { href: string; label: string; meta:
           <div className="pointer-events-none absolute inset-x-0 top-0 h-24 bg-gradient-to-b from-night to-transparent" />
 
           {/* The cinema screen. On wide windows it is the painted screen itself; on small ones, a lit panel. */}
-          <div className="absolute left-[6%] top-[9%] z-30 flex w-[88%] flex-col items-center gap-3 rounded-[22px] bg-[#FFF3DC] p-5 text-center text-ink shadow-[0_0_80px_rgba(255,220,160,.35)] md:left-[18%] md:w-[64%] lg:left-[32.5%] lg:top-[13.6%] lg:h-[40.2%] lg:w-[35.2%] lg:justify-center lg:gap-[clamp(4px,.7vw,12px)] lg:rounded-none lg:bg-transparent lg:p-[1vw] lg:shadow-none">
-            <p className="font-mono text-[11px] uppercase tracking-[0.14em] text-[#7A6A55] lg:text-[clamp(9px,.75vw,12px)]">next friday</p>
+          <div className="absolute left-[6%] top-[9%] z-30 flex w-[88%] flex-col items-center gap-3 rounded-[22px] bg-[#FFF3DC] p-5 text-center text-ink shadow-[0_0_80px_rgba(255,220,160,.35)] md:left-[18%] md:w-[64%] lg:left-[32.5%] lg:top-[13.6%] lg:h-[40.2%] lg:w-[35.2%] lg:justify-center lg:gap-[clamp(3px,calc(1.1vw-7px),12px)] lg:rounded-none lg:bg-transparent lg:p-[1vw] lg:shadow-none">
+            <p className="font-mono text-[11px] uppercase tracking-[0.14em] text-[#3B322A] lg:text-[clamp(9px,.75vw,12px)]">next friday</p>
             {won !== null ? (
               <div key="result" className="flex w-full animate-[rise_500ms_cubic-bezier(.23,1,.32,1)] items-center justify-center gap-[clamp(12px,1.6vw,28px)]">
                 <img src={`/b/${OPTIONS[won].src}.webp`} alt={`Poster for ${OPTIONS[won].title}`} className="w-[96px] shrink-0 rounded-[10px] shadow-[0_0_0_3px_#FFB547,0_18px_40px_-12px_rgba(0,0,0,.5)] lg:w-[clamp(64px,7.4vw,140px)]" />
                 <div className="flex min-w-0 flex-col items-start gap-[clamp(6px,.7vw,12px)] text-left">
                   <h2 className="text-[26px] font-semibold leading-[.98] tracking-[-0.035em] lg:text-[clamp(18px,2.2vw,40px)]">{OPTIONS[won].title} it is.</h2>
                   <p className="text-[13px] text-[#5C5566] lg:text-[clamp(10px,.9vw,15px)]">{votes[won].length} of {TOTAL} votes. Yours settled it.</p>
-                  <a href={href} className="press inline-flex h-11 items-center gap-2 rounded-full bg-ink px-5 text-[14px] font-semibold text-cream shadow-[0_10px_30px_-10px_rgba(0,0,0,.6)] hover:bg-[#241F2C] lg:h-[clamp(34px,3vw,48px)] lg:px-[clamp(12px,1.4vw,24px)] lg:text-[clamp(11px,1vw,15px)]"><DownloadGlyph />{label}</a>
-                  <button type="button" onClick={again} className="press text-[12px] font-medium text-[#5C5566] underline underline-offset-4 hover:text-ink lg:text-[clamp(10px,.8vw,13px)]">Vote again</button>
+                  <a href={href} onClick={start} className="press inline-flex h-11 items-center gap-2 rounded-full bg-ink px-5 text-[14px] font-semibold text-cream shadow-[0_10px_30px_-10px_rgba(0,0,0,.6)] hover:bg-[#241F2C] lg:h-[clamp(34px,3vw,48px)] lg:px-[clamp(12px,1.4vw,24px)] lg:text-[clamp(11px,1vw,15px)]"><DownloadGlyph />{label}</a>
+                  <button type="button" onClick={again} className="press text-[12px] max-lg:-my-1.5 max-lg:min-h-[44px] font-medium text-[#5C5566] underline underline-offset-4 hover:text-ink lg:text-[clamp(10px,.8vw,13px)]">Vote again</button>
                 </div>
               </div>
             ) : (
@@ -238,10 +244,10 @@ export function Seat({ href, label, meta }: { href: string; label: string; meta:
                     <div key={o.id} className="flex flex-col items-center gap-1.5">
                       <button
                         type="button" onClick={() => vote(i)} disabled={phase === 'deciding'} aria-label={`Vote for ${o.title}`}
-                        className={`press group relative w-[84px] overflow-hidden rounded-[10px] outline-offset-4 transition-[box-shadow,filter,transform] duration-300 lg:w-[clamp(52px,5.6vw,108px)] ${pick === i ? 'shadow-[0_0_0_3px_#FFB547,0_0_40px_rgba(255,181,71,.6)]' : pick !== null ? 'shadow-[0_14px_30px_-14px_rgba(0,0,0,.55)] brightness-75 saturate-50' : 'shadow-[0_14px_30px_-14px_rgba(0,0,0,.55)] hover:-translate-y-1 hover:shadow-[0_0_0_3px_#16131C,0_18px_34px_-14px_rgba(0,0,0,.6)]'}`}
+                        className={`press group relative w-[84px] overflow-hidden rounded-[10px] outline-offset-4 transition-[box-shadow,filter,transform] duration-300 lg:w-[clamp(46px,calc(6.2vw-17px),104px)] ${pick === i ? 'shadow-[0_0_0_3px_#FFB547,0_0_40px_rgba(255,181,71,.6)]' : pick !== null ? 'shadow-[0_14px_30px_-14px_rgba(0,0,0,.55)] brightness-75 saturate-50' : 'shadow-[0_14px_30px_-14px_rgba(0,0,0,.55)] hover:-translate-y-1 hover:shadow-[0_0_0_3px_#16131C,0_18px_34px_-14px_rgba(0,0,0,.6)]'}`}
                       >
                         <img src={`/b/${o.src}.webp`} alt="" className="aspect-[255/363] w-full object-cover" loading="lazy" />
-                        <span className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 to-transparent px-1.5 pb-1 pt-5 text-[11px] font-semibold text-cream lg:text-[clamp(8px,.72vw,12px)]">{o.title}</span>
+                        <span className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 to-transparent px-1.5 pb-1 pt-5 text-[11px] lg:px-0.5 font-semibold text-cream lg:text-[clamp(8px,.72vw,12px)]">{o.title}</span>
                       </button>
                       <div className="flex h-[24px] max-w-full items-center justify-center pl-[10px]">{votes[i].map(token)}</div>
                     </div>
@@ -260,31 +266,11 @@ export function Seat({ href, label, meta }: { href: string; label: string; meta:
         {/* Always there, whether or not you vote. */}
         <div className="relative z-10 mx-auto mt-20 flex max-w-[1240px] flex-col items-center gap-3 px-6 text-center">
           <p className="max-w-[40ch] text-[clamp(18px,1.7vw,24px)] font-medium leading-snug text-cream">{mine ? 'Your seat’s saved. Bring the film.' : 'Take the empty seat, then bring your friends.'}</p>
-          <a href={href} className="press btn-amber mt-2 inline-flex h-[54px] items-center gap-2.5 rounded-full px-7 text-[16px] font-semibold"><DownloadGlyph />{label}</a>
-          <p className="tc">{meta}</p>
+          <a href={href} onClick={start} className="press btn-amber mt-2 inline-flex h-[54px] items-center gap-2.5 rounded-full px-7 text-[16px] font-semibold"><DownloadGlyph />{label}</a>
+          <DownloadNote dl={dl} />
         </div>
       </div>
 
     </section>
-  );
-}
-
-export function Footer() {
-  return (
-    <footer className="mx-auto mt-24 max-w-[1240px] border-t border-white/8 px-6 pb-14 pt-10 md:px-10">
-        <div className="flex flex-wrap items-center justify-between gap-6">
-          <Link href="/" className="flex items-center gap-2.5 font-semibold"><LogoMark size={28} color="#FFB547" /> Lamma Faraway</Link>
-          <nav className="flex flex-wrap gap-6 text-[14px] text-mist">
-            <Link href="/download" className="hover:text-cream">Download</Link>
-            <Link href="/party" className="hover:text-cream">Party guide</Link>
-            <a href={REPO_URL} className="hover:text-cream">Source code</a>
-            <Link href="/terms" className="hover:text-cream">Terms</Link>
-            <Link href="/terms#privacy" className="hover:text-cream">Privacy</Link>
-          </nav>
-        </div>
-        <p className="mt-8 max-w-[80ch] text-[12px] leading-relaxed text-dim">
-          Film details come from TMDB. This product uses the TMDB API but is not endorsed or certified by TMDB. Lamma doesn’t host or sell films: you watch your own files, and only share them with people you have the right to share them with.
-        </p>
-    </footer>
   );
 }

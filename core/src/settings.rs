@@ -71,6 +71,10 @@ pub struct Prefs {
     /// Our own relay server (an https address), used before the free public ones. Empty:
     /// the one this build came with, if any.
     pub relay: String,
+    /// Ask Lamma's website now and then whether there is a new version.
+    pub look_for_updates: bool,
+    /// The version last opened here, to say so when it has become a newer one.
+    pub last_version: String,
 }
 
 /// Enough to come back to a room: its code (with everyone who was in it), what was
@@ -171,7 +175,7 @@ pub fn save_moment(folder: &Path, fingerprint: &str, moment: &Moment) {
 
 impl Default for Prefs {
     fn default() -> Self {
-        Self { user_id: String::new(), name: String::new(), overlay_seconds: 6, room: RoomSettings::default(), share_file: true, identity: Default::default(), identity_since: 0, reduce_motion: None, chat_over_film: false, emoji_noto: false, recent_emoji: Vec::new(), ui_scale: 1.0, last_room: None, show_online: true, relay: String::new() }
+        Self { user_id: String::new(), name: String::new(), overlay_seconds: 6, room: RoomSettings::default(), share_file: true, identity: Default::default(), identity_since: 0, reduce_motion: None, chat_over_film: false, emoji_noto: false, recent_emoji: Vec::new(), ui_scale: 1.0, last_room: None, show_online: true, relay: String::new(), look_for_updates: true, last_version: String::new() }
     }
 }
 

@@ -290,6 +290,9 @@ impl App {
     /// Closing the window while in a room asks "Leave the party?" first. Leaving keeps your
     /// place on the film for everyone, says goodbye to the room, then closes.
     pub fn quit_window(&mut self, ctx: &egui::Context) {
+        if ctx.input(|i| i.viewport().close_requested()) && self.quit_at.is_none() {
+            lamma_core::report::note(if self.in_room() { "the window's close button, in a room: asking first" } else { "the window's close button" });
+        }
         if ctx.input(|i| i.viewport().close_requested()) && self.quit_at.is_none() && self.in_room() {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.quit_ask.get_or_insert_with(Instant::now);
@@ -369,6 +372,7 @@ impl App {
             });
         });
         if leave {
+            lamma_core::report::note("chose Leave and quit");
             self.quit_ask = None;
             self.leave_room();
             self.quit_at = Some(Instant::now());

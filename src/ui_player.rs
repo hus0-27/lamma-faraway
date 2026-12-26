@@ -204,8 +204,13 @@ impl App {
         // film's area shrinks: resizing its picture every frame is what made the film stutter.
         // The picture is scaled into the area instead, which costs nothing.
         let screen = ctx.screen_rect();
-        p.render([(screen.width() * ppp).round() as i32, (screen.height() * ppp).round() as i32]);
-        let aspect = p.get_f64("video-params/aspect").filter(|a| *a > 0.1).map(|a| a as f32);
+        let started = Instant::now();
+        let new_picture = p.render([(screen.width() * ppp).round() as i32, (screen.height() * ppp).round() as i32]);
+        if new_picture {
+            let period = p.recent_f64("container-fps").filter(|fps| *fps > 1.0).map(|fps| (1000.0 / fps) as f32);
+            self.diag.film_drawn(started.elapsed(), period);
+        }
+        let aspect = p.recent_f64("video-params/aspect").filter(|a| *a > 0.1).map(|a| a as f32);
         let fit = |area: Vec2, a: f32| if area.x / area.y > a { vec2(area.y * a, area.y) } else { vec2(area.x, area.x / a) };
         let scale = aspect.map_or(rect.width() / screen.width(), |a| fit(rect.size(), a).x / fit(screen.size(), a).x);
         let frame = Rect::from_center_size(rect.center(), screen.size() * scale);
@@ -242,13 +247,17 @@ impl App {
             }
         }
         let (film, film_size) = (p.gl_texture(), p.size());
-        let pos = p.get_f64("time-pos").unwrap_or(0.0);
-        let dur = p.get_f64("duration").unwrap_or(0.0);
+        let place = p.get_f64("time-pos");
+        let pos = place.unwrap_or(0.0);
+        let dur = p.recent_f64("duration").unwrap_or(0.0);
         let paused = p.get_bool("pause");
-        let loaded = p.get_string("path").is_some();
-        let buffering = p.buffering();
+        let loaded = p.recent_string("path").is_some();
+        let buffering = self.session.fetch.as_ref().is_some_and(|f| !f.finished) && p.buffering();
         if let Some(blur) = &mut self.blur {
-            blur.update(film, film_size);
+            let started = Instant::now();
+            if blur.update_if_seen(film, film_size, new_picture) {
+                self.diag.blur.add(started.elapsed().as_secs_f32() * 1000.0);
+            }
         }
         // While the picture is hidden, the frosted controls must not show it blurred either.
         let backdrop = if hidden.is_some() { Backdrop::None } else { self.blur.as_ref().map_or(Backdrop::None, |b| Backdrop::film(b, frame)) };
@@ -283,7 +292,7 @@ impl App {
             painter.text(rect.center() + vec2(0.0, 112.0), egui::Align2::CENTER_CENTER, "Starting together", theme::medium(text::TITLE), color::TEXT_2);
         }
 
-        self.room_pill(ui, rect, backdrop, alpha);
+        self.room_pill(ui, rect, backdrop, alpha, place, paused);
 
         // Technical details about the file (press I), for diagnosing playback.
         if let (true, Some(p)) = (self.show_info, &self.player) {
@@ -353,7 +362,7 @@ impl App {
 
     /// Top left: what is playing (a button for the room menu), who is here, the
     /// connection, and Sync.
-    fn room_pill(&mut self, ui: &mut Ui, rect: Rect, backdrop: Backdrop, alpha: f32) {
+    fn room_pill(&mut self, ui: &mut Ui, rect: Rect, backdrop: Backdrop, alpha: f32, place: Option<f64>, paused: bool) {
         if alpha <= 0.01 {
             self.pill_rect = Rect::NOTHING;
             return;
@@ -377,7 +386,11 @@ impl App {
             .collect();
         let ping = self.members.values().filter(|m| m.fresh()).filter_map(|m| m.rtt).fold(None, |worst: Option<f32>, ms| Some(worst.map_or(ms, |w| w.max(ms))));
         let holding = self.hold_until.map(|t| t.saturating_duration_since(Instant::now()).as_secs_f32());
-        let spread = self.spread();
+        if holding.is_some() {
+            // The seconds left are counting down.
+            ctx.request_repaint_after(Duration::from_millis(50));
+        }
+        let spread = place.and_then(|mine| lamma_core::session::Session::spread_of(&self.positions_from(mine, paused)));
         let (drift, drift_tint) = match (holding, &spread) {
             (Some(left), _) => (format!("waiting {left:.1} s"), color::WARN),
             (None, Some((gap, _))) => (format!("±{gap:.1} s"), if *gap <= f64::from(self.room.margin) { color::TEAL } else { color::WARN }),
@@ -454,7 +467,7 @@ impl App {
                 } else {
                     let m = &self.members[id];
                     let ms = m.rtt.map_or(String::new(), |ms| format!(" · {ms:.0} ms"));
-                    let where_ = match self.offset_of(m).filter(|_| m.watching && self.stage == Stage::Watching) {
+                    let where_ = match place.and_then(|mine| lamma_core::session::Session::offset_from(m, mine)).filter(|_| m.watching && self.stage == Stage::Watching) {
                         Some(d) if d.abs() < 0.05 => " · with you".to_string(),
                         Some(d) => format!(" · {:.1} s {} you", d.abs(), if d >= 0.0 { "ahead of" } else { "behind" }),
                         None if m.watching => String::new(),
@@ -889,7 +902,7 @@ impl App {
         let fills = self.fetch_fills();
         if !fills.is_empty() {
             common::fetch_fills(&painter, x0, x1, cy, 6.0, &fills, self.started.elapsed().as_secs_f32(), alpha, self.motion.reduced);
-            ctx.request_repaint_after(Duration::from_millis(50));
+            ctx.request_repaint();
         }
         let thumb = at(shown);
         // The bar and the play button wear the colour of whoever pressed last (you, at first).
@@ -1080,7 +1093,8 @@ impl App {
                     m.data.insert_temp(id.with("fresh"), true);
                 });
             }
-            let (subs, audio) = (p.sub_tracks(), p.audio_tracks());
+            // Asked only while the menu is open: it takes several questions to mpv per track.
+            let (subs, audio) = if ui.memory(|m| m.is_popup_open(id)) { (p.sub_tracks(), p.audio_tracks()) } else { Default::default() };
             // A film can carry dozens of tracks: the lists stay short and scroll, the chosen
             // track first in view, and the menu closes once something is picked.
             egui::popup_above_or_below_widget(ui, id, &response, egui::AboveOrBelow::Above, egui::PopupCloseBehavior::CloseOnClickOutside, |ui| {

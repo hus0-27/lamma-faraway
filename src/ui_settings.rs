@@ -15,13 +15,14 @@ const SHEET: f32 = 0.82;
 /// How much of the night colour covers the blurred film under Settings.
 const FILM_DIM: f32 = 0.84;
 
-const SECTIONS: [(&str, &str, Color32); 6] = [
+const SECTIONS: [(&str, &str, Color32); 7] = [
     ("Watching together", "How the room keeps every screen on the same frame.", color::TEAL),
     ("Chat & reactions", "What stays on screen, and what is kept.", color::WOOL),
     ("Playback", "Keys, and details about the picture.", color::AMBER),
     ("Sharing the film", "Sending your copy to friends who don't have it.", Color32::from_rgb(0x6C, 0xB6, 0xFF)),
     ("Look & feel", "How much the interface moves.", color::ROSE),
     ("Profile & history", "Who you are here, and what this computer remembers.", color::WOOL),
+    ("Updates", "The Lamma you have, and newer ones.", color::GOOD),
 ];
 
 impl App {
@@ -118,7 +119,8 @@ impl App {
                         2 => self.settings_playback(ui),
                         3 => self.settings_sharing(ui),
                         4 => self.settings_look(ui),
-                        _ => self.settings_profile(ui),
+                        5 => self.settings_profile(ui),
+                        _ => self.settings_updates(ui),
                     }
                 });
                 if self.settings_section == 0 {

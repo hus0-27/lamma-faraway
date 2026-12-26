@@ -15,6 +15,11 @@ use egui::{
 use glow::HasContext as _;
 use std::sync::Arc;
 
+thread_local! {
+    /// Some glass over the film was painted since this was last asked.
+    static SEEN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 /// Which tint a glass surface gets. See `tokens::glass` and the contrast tests.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GlassKind {
@@ -82,6 +87,7 @@ pub fn paint_with_alpha(
         video_rect,
     } = backdrop
     {
+        SEEN.set(true);
         let size = video_rect.size();
         if size.x > 0.0 && size.y > 0.0 {
             let uv = Rect::from_min_max(
@@ -157,6 +163,8 @@ pub struct GlassBlur {
     /// Set after registering [`GlassBlur::output`] with eframe.
     pub texture_id: Option<TextureId>,
     has_frame: bool,
+    /// The film moved on since it was last blurred.
+    stale: bool,
 }
 
 const VERT: &str = r#"
@@ -245,6 +253,7 @@ impl GlassBlur {
                 srgb,
                 texture_id: None,
                 has_frame: false,
+                stale: true,
             })
         }
     }
@@ -258,6 +267,21 @@ impl GlassBlur {
     /// True once at least one frame has been blurred.
     pub fn has_frame(&self) -> bool {
         self.has_frame
+    }
+
+    /// Like [`GlassBlur::update`], but only when it shows: the film has a new picture
+    /// (`changed`) and glass is on the screen. With the controls hidden, nothing is blurred.
+    /// Glass that has just appeared gets its fresh blur on the very next frame, while it is
+    /// still fading in. Returns whether it blurred.
+    pub fn update_if_seen(&mut self, src: glow::Texture, src_size: [i32; 2], changed: bool) -> bool {
+        self.stale |= changed;
+        let seen = SEEN.replace(false);
+        if !(self.stale && seen) && self.has_frame {
+            return false;
+        }
+        self.update(src, src_size);
+        self.stale = false;
+        true
     }
 
     /// Blur `src` (the film texture, `src_size` pixels). Call once per frame after mpv renders.

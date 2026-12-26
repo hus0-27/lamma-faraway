@@ -81,8 +81,7 @@ plugs in).
   shared and the newest change wins.
 - Keys: Space, arrows, M, S, C, R, 1 to 6, F, I, Esc, and ? for the list.
 
-Not yet: Windows build, a friends list (it would need a service that
-knows who is online), short invite codes.
+Not yet: the Android app (it is on the branch `android`), short invite codes.
 
 Film details come from TMDB. This product uses the TMDB API but is not
 endorsed or certified by TMDB. Fonts: IBM Plex, SIL Open Font License.
@@ -130,6 +129,15 @@ To try a room alone, open two windows:
 
 Press ? in the app for the keyboard shortcuts.
 
+### When something goes wrong
+
+- **Ctrl+Shift+D** (Cmd+Shift+D on a Mac) shows a panel with numbers: the graphics card, the
+  screen's rate, who decodes the film, dropped and late frames, drift, memory. Hidden by default.
+- **`lamma-log.txt`** in Lamma's data folder (Windows: `%APPDATA%\Lamma Faraway`; Mac:
+  `~/Library/Application Support/Lamma Faraway`) lists the steps, and where a crash happened.
+  No film, name, message or invite code is in it, and nothing sends it anywhere.
+- `docs/WINDOWS-TEST.md` is a ten-step test to send to a friend on Windows.
+
 To see the design system by itself:
 
     cd design && cargo run --release --example gallery
@@ -142,7 +150,29 @@ macOS, on your own Mac (an app with its icon, plus a .dmg):
     bash scripts/make-mac-app.sh             (packs mpv inside, to share; needs `brew install dylibbundler`)
 
 Windows and macOS installers are built by GitHub (`.github/workflows/build.yml`)
-on every push; they appear on the repository's Releases page, under "Latest build".
+on every push to main that touches the app. **A new version reaches friends only when its number
+goes up**: raise `version` in `Cargo.toml`, write its lines at the top of `NEWS.md`, and push to
+main. The installers then go to the repository's Releases page. With the same number, the build
+only checks that everything works.
+
+### Lamma updates itself
+
+A few seconds after opening, and every six hours, Lamma asks the website (`/api/release`) for the
+newest version. If there is one, a card in the library shows what is new (from `NEWS.md`), with
+"Update" and "Later"; it is also in Settings → Updates, where the asking can be switched off.
+"Update" fetches the installer from the website and checks its SHA-256 against the one GitHub
+published. "Restart now" closes Lamma, changes it over and opens it again. Nothing of this shows
+in a room. The code is `core/src/updates.rs` and `src/ui_updates.rs`; `scripts/pretend-site.py`
+stands in for the website in tests.
+
+- The website must be able to read the releases: a public repository, or `GITHUB_TOKEN` in Vercel.
+- Versions before 0.2.0 can't update themselves: those friends install 0.2.0 by hand, once.
+
+### Test builds
+
+A test build of the Windows app: on GitHub, Actions → Build apps → Run workflow → pick a branch.
+The app is then on that run's page under "Artifacts" for three days (unless the account's
+storage there is full), and the Releases page stays as it is.
 Neither is signed by a paid developer certificate, so each system warns once
 on first open.
 
@@ -157,6 +187,12 @@ A `tmdb-key.txt` in Lamma's data folder still wins over the built-in one.
 
 Runs two room members on one machine and checks chat, reactions and ping.
 Also fetches a file between two apps and checks the copy is identical.
+
+    lamma --check-rooms 5 [FILM]
+
+opens the real window, watches with a stand-in friend, leaves, and repeats; it must still be
+in the library at the end. It prints how smoothly the film ran and what it cost. `cargo test`
+runs it too where there is a screen (elsewhere: set `LAMMA_WINDOW_TESTS=1`).
 
 ## Layout
 
@@ -183,3 +219,8 @@ Also fetches a file between two apps and checks the copy is identical.
 - `core/src/settings.rs` room settings, personal settings, saved chat
 - `core/src/sync.rs`     the Sync now rules
 - `core/src/fetch.rs`    fetching the movie file from friends in the room
+
+## Licence
+
+The code is under the GNU GPL, version 3 or later (`LICENSE`). Lamma's name, characters and pictures
+are not: see `THIRD-PARTY.md`, which also lists what others made.

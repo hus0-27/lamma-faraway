@@ -530,7 +530,8 @@ impl Session {
         self.poll_fetched();
         self.apply_subtitle();
         self.tend_fetch();
-        if let Some(p) = &self.player {
+        // Only while there is something to learn from it.
+        if let Some(p) = self.player.as_ref().filter(|_| !self.watched || self.pending_seek.is_some()) {
             let loaded = p.get_f64("duration").is_some();
             if loaded && !self.in_lobby() && !p.get_bool("pause") && p.get_f64("time-pos").unwrap_or(0.0) > 3.0 {
                 self.watched = true;
@@ -863,6 +864,7 @@ impl Session {
                 }),
             },
         );
+        let started = Instant::now();
         if let Err(error) = self.history.save(folder) {
             eprintln!("could not save watch history: {error}");
         }
@@ -901,6 +903,11 @@ impl Session {
             if marked {
                 self.lists_changed(true);
             }
+        }
+        // This happens every ten seconds of a film, between two frames: a slow disk (or a virus
+        // scanner reading along) shows as a hitch, so it is worth knowing about.
+        if started.elapsed() > Duration::from_millis(40) {
+            crate::report::note(&format!("saving the history took {} ms", started.elapsed().as_millis()));
         }
     }
 
@@ -1693,6 +1700,7 @@ impl Session {
                         // The cancelled try has wound down; nothing of ours to tidy.
                         continue;
                     }
+                    crate::report::note("left the room");
                     self.room = RoomSettings { controller: None, ..self.prefs.room.clone() };
                     self.link = Link::Solo;
                     self.members.clear();
@@ -1898,7 +1906,7 @@ impl Session {
     /// jump everyone past it.
     fn mind_skips(&mut self) {
         let watching = self.stage == Stage::Watching;
-        let now = self.my_position();
+        let now = if watching && self.skips.is_some() { self.my_position() } else { None };
         let cut = match (&self.skips, now, watching) {
             (Some(list), Some(t), true) => list.at(&self.skip_filter, t),
             _ => None,
@@ -2256,7 +2264,14 @@ impl Session {
         if self.stage != Stage::Watching {
             return Vec::new();
         }
-        let paused = self.player.as_ref().is_none_or(|p| p.get_bool("pause"));
+        self.positions_from(mine, self.player.as_ref().is_none_or(|p| p.get_bool("pause")))
+    }
+
+    /// The same, when our own place is already known.
+    pub fn positions_from(&self, mine: f64, paused: bool) -> Vec<(String, f64, bool)> {
+        if self.stage != Stage::Watching {
+            return Vec::new();
+        }
         let mut all = vec![("You".to_string(), mine, paused)];
         for m in self.members.values() {
             if let (true, Some(position)) = (m.fresh() && m.watching, m.position_now()) {
@@ -2489,6 +2504,7 @@ impl Session {
     }
 
     pub fn leave_room(&mut self) {
+        crate::report::note("leaving the room");
         self.record_history();
         // Where we stopped stays on the film for everyone, until we leave again.
         if let (Some(at), true) = (self.my_position(), self.file.is_some()) {
@@ -3031,12 +3047,21 @@ impl Session {
 
     /// How far a friend is ahead (+) or behind (-) of us, in seconds.
     pub fn offset_of(&self, m: &Member) -> Option<f64> {
-        Some(m.position_now()? - self.my_position()?)
+        Self::offset_from(m, self.my_position()?)
+    }
+
+    /// The same, when our own place is already known.
+    pub fn offset_from(m: &Member, mine: f64) -> Option<f64> {
+        Some(m.position_now()? - mine)
     }
 
     /// The widest gap between any two people in the movie, and who is last.
     pub fn spread(&self) -> Option<(f64, String)> {
-        let all = self.positions();
+        Self::spread_of(&self.positions())
+    }
+
+    /// The same, for positions already gathered.
+    pub fn spread_of(all: &[(String, f64, bool)]) -> Option<(f64, String)> {
         let lo = all.iter().min_by(|a, b| a.1.total_cmp(&b.1))?;
         let hi = all.iter().max_by(|a, b| a.1.total_cmp(&b.1))?;
         (all.len() > 1).then(|| (hi.1 - lo.1, lo.0.clone()))
@@ -3044,7 +3069,10 @@ impl Session {
 
     /// Someone paused while the others play, or the other way round.
     pub fn odd_one_out(&self) -> Option<(String, bool)> {
-        let all = self.positions();
+        Self::odd_one_of(&self.positions())
+    }
+
+    fn odd_one_of(all: &[(String, f64, bool)]) -> Option<(String, bool)> {
         let (paused, playing) = (all.iter().filter(|m| m.2).count(), all.iter().filter(|m| !m.2).count());
         if paused > 0 && playing > 0 { all.iter().find(|m| m.2 == (paused <= playing)).map(|m| (m.0.clone(), m.2)) } else { None }
     }
@@ -3053,10 +3081,11 @@ impl Session {
     pub fn watch_drift(&mut self) {
         let mut problem = None;
         if self.in_room() && self.stage == Stage::Watching && self.hold_until.is_none() {
-            if let Some((name, paused)) = self.odd_one_out() {
+            let all = self.positions();
+            if let Some((name, paused)) = Self::odd_one_of(&all) {
                 let (is, state) = (if name == "You" { "are" } else { "is" }, if paused { "paused" } else { "playing" });
                 problem = Some(format!("{name} {is} {state} while the others aren't. Press Sync to line up."));
-            } else if let Some((gap, behind)) = self.spread().filter(|(gap, _)| *gap > f64::from(self.room.margin)) {
+            } else if let Some((gap, behind)) = Self::spread_of(&all).filter(|(gap, _)| *gap > f64::from(self.room.margin)) {
                 let _ = gap;
                 problem = Some(if behind == "You" { "You have fallen behind. Press Sync and the others wait for you.".to_string() } else { format!("{behind} has fallen behind. Press Sync to wait for them.") });
             }

@@ -2,6 +2,7 @@
 name = "lamma_core"
 version = "0.1.0"
 edition = "2024"
+license = "GPL-3.0-or-later"
 description = "Everything in Lamma Faraway that draws nothing: rooms, syncing, fetching, history, settings and the mpv player. Shared by Mac, Windows and Android."
 
 [dependencies]
@@ -24,8 +25,9 @@ postcard = { version = "1.2.0", features = ["use-std"] }
 rand = "0.10.5"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
+sha2 = "0.11.3"
 tokio = { version = "1.54.2", features = ["rt-multi-thread", "sync", "time", "macros"] }
 ureq = { version = "2", features = ["json"] }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_IO", "Win32_System_Ioctl"] }
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_IO", "Win32_System_Ioctl", "Win32_System_Diagnostics_Debug", "Win32_System_Kernel", "Win32_System_LibraryLoader", "Win32_System_ProcessStatus", "Win32_System_Threading", "Win32_UI_Input_KeyboardAndMouse"] }

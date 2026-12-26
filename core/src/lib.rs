@@ -1,6 +1,7 @@
 //! The part of Lamma Faraway that draws nothing, shared by the Mac, Windows and Android apps:
 //! rooms and syncing, fetching a film from friends, history, settings and the mpv player.
 
+pub mod diag;
 pub mod emoji;
 pub mod emoji_sets;
 pub mod fetch;
@@ -11,6 +12,7 @@ pub mod lists;
 pub mod media;
 pub mod net;
 pub mod player;
+pub mod report;
 pub mod session;
 pub mod settings;
 pub mod shows;
@@ -18,3 +20,4 @@ pub mod skips;
 pub mod subs;
 pub mod sync;
 pub mod tmdb;
+pub mod updates;

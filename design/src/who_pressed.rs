@@ -121,7 +121,7 @@ impl WhoPressed {
     pub fn tick(&mut self, ctx: &egui::Context) {
         self.presses.retain(|_, p| p.at.elapsed() < self.hold);
         if !self.presses.is_empty() {
-            ctx.request_repaint_after(Duration::from_millis(33));
+            ctx.request_repaint();
         }
     }
 

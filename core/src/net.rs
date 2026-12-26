@@ -519,7 +519,14 @@ async fn room(invite: Option<String>, cmds: &mut mpsc::UnboundedReceiver<Cmd>, o
     for peer in peers {
         known.add_endpoint_info(peer);
     }
-    let my_invite = Ticket { topic, peers: vec![endpoint.addr()] }.encode();
+    let mut my_addr = endpoint.addr();
+    if no_relay {
+        // Tests, on one computer: this computer's own address always reaches us.
+        for bound in endpoint.bound_sockets().into_iter().filter(|a| a.is_ipv4()) {
+            my_addr = my_addr.with_ip_addr(std::net::SocketAddr::from(([127, 0, 0, 1], bound.port())));
+        }
+    }
+    let my_invite = Ticket { topic, peers: vec![my_addr] }.encode();
 
     let (sender, mut receiver) = gossip.subscribe(topic, peer_ids).await.map_err(text("Could not open the room"))?.split();
     out.emit(NetEvent::Joined { me: me.to_string(), invite: my_invite });
@@ -574,7 +581,8 @@ async fn room(invite: Option<String>, cmds: &mut mpsc::UnboundedReceiver<Cmd>, o
     for task in fetches {
         task.abort();
     }
-    broadcast(&sender, me, rand::random(), Body::Bye).await;
+    // Say goodbye, but never keep someone who is leaving waiting for the network.
+    let _ = tokio::time::timeout(Duration::from_secs(1), broadcast(&sender, me, rand::random(), Body::Bye)).await;
     tokio::time::sleep(Duration::from_millis(150)).await;
     Ok(())
 }
