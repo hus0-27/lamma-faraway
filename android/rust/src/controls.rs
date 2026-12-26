@@ -45,9 +45,16 @@ impl Intro {
     }
 }
 
-/// The faces on the timeline: with us, and somewhere else in the film.
-const FACE_HERE: f32 = 25.0;
+/// The faces over the timeline: with us, and somewhere else in the film.
+const FACE_HERE: f32 = 24.0;
 const FACE_APART: f32 = 19.0;
+/// How high the faces reach over the line; what stands above it keeps clear of them.
+pub const FACES_H: f32 = 39.0;
+
+/// The middle of a face that floats just over the dot, above the line.
+fn floating(side: f32) -> f32 {
+    side / 2.0 + 11.5
+}
 
 /// Which faces lie on each other, from where each is along the bar (most recently active first):
 /// (where the pile is, whose). The one at `here`, when anyone is, comes first.
@@ -176,7 +183,8 @@ impl App {
     }
 
     fn intro_button(&mut self, ui: &mut Ui, at: Pos2, from_right: bool, backdrop: Backdrop, alpha: f32) {
-        let Some(offer) = self.intro_offer() else { return };
+        // While the film is being searched, the time under the finger is there.
+        let Some(offer) = self.intro_offer().filter(|_| self.watch.seeking.is_none()) else { return };
         let (icon, words, lit) = offer.look();
         // Halfway through marking, the button must not hide from the one who needs it.
         let alpha = if matches!(offer, Intro::Ending(_)) { 1.0 } else { alpha };
@@ -228,7 +236,7 @@ impl App {
                 self.asks.push(Ask::Turn(Turn::Sideways));
             }
         }
-        self.intro_button(ui, c.skip_intro.right_center(), true, backdrop, a);
+        self.intro_button(ui, pos2(c.skip_intro.right(), c.seek_row.center().y - FACES_H - 18.0), true, backdrop, a);
     }
 
     /// `right`: how far the controls may reach (the open chat takes the rest).
@@ -316,7 +324,7 @@ impl App {
         if self.session.tray_open {
             let size = vec2(348.0, 130.0);
             let left = (react.center().x - size.x / 2.0).min(right - size.x);
-            let tray = Rect::from_min_size(pos2(left, l.seek_row.top() - 10.0 - size.y), size);
+            let tray = Rect::from_min_size(pos2(left, l.seek_row.center().y - FACES_H - 5.0 - size.y), size);
             self.watch.hands.push(tray);
             self.tray(ui, tray, backdrop, a, None);
         }
@@ -355,7 +363,9 @@ impl App {
         p.text(pos2(row.left(), cy), Align2::LEFT_CENTER, clock(shown, hours), theme::mono(12.0), fade(color::WOOL));
         p.galley(pos2(row.right() - w, cy - end.size().y / 2.0), end, color::WOOL);
         let (x0, x1) = (row.left() + w + 12.0, row.right() - w - 12.0);
-        let hit = Rect::from_min_max(pos2(x0 - 8.0, cy - 20.0), pos2(x1 + 8.0, cy + 20.0));
+        // The faces belong to it: a finger that lands on them has the dot.
+        let up = if self.session.members.is_empty() { 20.0 } else { FACES_H - 3.0 };
+        let hit = Rect::from_min_max(pos2(x0 - 8.0, cy - up), pos2(x1 + 8.0, cy + 20.0));
         if alpha > 0.5 {
             self.watch.hands.push(hit);
         }
@@ -424,8 +434,8 @@ impl App {
                 }
             }
         }
-        // Friends ride the timeline where they are in the film. Whoever is where we are takes the
-        // place of the dot, in a pile with the one who last did something in front; whoever is
+        // Friends float over the timeline where they are in the film, as on the desktop: whoever is
+        // where we are in a pile over the dot, the one who last did something in front; whoever is
         // somewhere else in the film has a pile of their own there.
         let here = x_of(at);
         let riders: Vec<(f32, Identity, String)> = self.session.watching_lately().into_iter().filter_map(|id| {
@@ -439,29 +449,22 @@ impl App {
             let ours = *x == here;
             let who: Vec<(&str, Identity)> = who.iter().map(|i| (riders[*i].2.as_str(), riders[*i].1)).collect();
             let side = if ours { FACE_HERE } else { FACE_APART };
-            // Towards the start of the film, unless the times are in the way there.
-            let back = if *x - x0 > side * 1.6 { -1.0 } else { 1.0 };
-            // At the very ends a face would lie on the times beside the line.
-            let x = x.clamp(x0 + 6.0, (x1 - 6.0).max(x0 + 6.0));
-            self.pile(ui, pos2(x, cy), side, back, &who, ours.then_some(accent), alpha);
+            self.pile(ui, pos2(*x, cy - floating(side)), side, &who, ours.then_some(accent), alpha);
         }
-        // The dot is for the finger, and for when nobody else is where we are.
+        // The dot is always there for the finger.
         let held = ctx.animate_bool_with_time(resp.id.with("h"), resp.dragged(), 0.12);
-        if !with_us || held > 0.0 || self.watch.seeking.is_some() {
-            let grown = if with_us { 10.0 * held } else { 7.0 + 3.0 * held };
-            p.circle_filled(pos2(thumb, cy), grown, fade(accent));
-        }
+        p.circle_filled(pos2(thumb, cy), 7.0 + 3.0 * held, fade(accent));
         if held > 0.0 {
-            // Above the finger, which covers the thumb.
+            // Above the finger, which covers the thumb, and above the faces.
             let words = p.layout_no_wrap(clock(shown, hours), theme::mono_medium(text::SMALL), fade(color::WOOL).gamma_multiply(held));
             let half = words.size().x / 2.0 + 12.0;
-            let bubble = Rect::from_center_size(pos2(thumb.clamp(row.left() + half, row.right() - half), cy - 40.0), vec2(half * 2.0, 30.0));
+            let bubble = Rect::from_center_size(pos2(thumb.clamp(row.left() + half, row.right() - half), cy - FACES_H - 15.0), vec2(half * 2.0, 30.0));
             p.rect_filled(bubble, radius::PILL, fade(color::NIGHT_2).gamma_multiply(held));
             p.galley(bubble.center() - words.size() / 2.0, words, color::WOOL);
         }
         // Whoever jumped has just come to the front of the pile, when there is one.
         if !with_us {
-            self.presser(ui, Slot::SeekBar, face(thumb, cy - 22.0, 26.0), alpha);
+            self.presser(ui, Slot::SeekBar, face(thumb, cy - floating(FACE_HERE), FACE_HERE), alpha);
         }
         if let Some(to) = go {
             self.session.act(Act::Seek(to));
@@ -470,24 +473,23 @@ impl App {
     }
 
     /// Faces on top of each other, the first in front in the middle of `at` and up to two more
-    /// looking out behind it, towards `back` (-1 left, 1 right). One that comes to the front slides
-    /// there. `ring`: the colour round the front one.
-    #[allow(clippy::too_many_arguments)]
-    fn pile(&mut self, ui: &Ui, at: Pos2, side: f32, back: f32, who: &[(&str, Identity)], ring: Option<Color32>, alpha: f32) {
+    /// looking out behind it, on the left. One that comes to the front slides there. `ring`: the
+    /// colour round the front one.
+    fn pile(&mut self, ui: &Ui, at: Pos2, side: f32, who: &[(&str, Identity)], ring: Option<Color32>, alpha: f32) {
         const MOST: usize = 3;
         let (p, ctx) = (ui.painter(), ui.ctx());
         let ground = Color32::from_rgb(14, 13, 18).gamma_multiply(alpha);
         let more = who.len().saturating_sub(MOST);
         if more > 0 {
             let words = p.layout_no_wrap(format!("+{more}"), theme::mono_medium(11.0), color::WOOL.gamma_multiply(alpha));
-            let x = at.x + back * (side * (0.5 + 0.56 * (MOST - 1) as f32) + 5.0 + words.size().x / 2.0);
+            let x = at.x - (side * (0.5 + 0.56 * (MOST - 1) as f32) + 5.0 + words.size().x / 2.0);
             let tag = Rect::from_center_size(pos2(x, at.y), words.size() + vec2(8.0, 3.0));
             p.rect_filled(tag, radius::PILL, ground);
             p.galley(tag.center() - words.size() / 2.0, words, color::WOOL);
         }
         for (place, (id, face)) in who.iter().enumerate().take(MOST).rev() {
             let deep = ctx.animate_value_with_time(Id::new(("rider", *id)), place as f32, self.motion.fading(Duration::from_millis(240)).as_secs_f32());
-            let r = Rect::from_center_size(at + vec2(back * deep * side * 0.56, 0.0), Vec2::splat(side * (1.0 - 0.09 * deep)));
+            let r = Rect::from_center_size(at - vec2(deep * side * 0.56, 0.0), Vec2::splat(side * (1.0 - 0.09 * deep)));
             let edge = if place == 0 { ring.map_or(ground, |c| c.gamma_multiply(alpha)) } else { ground };
             p.circle_filled(r.center(), r.width() / 2.0 + 3.0, ground);
             p.circle_filled(r.center(), r.width() / 2.0 + 1.75, edge);
@@ -562,7 +564,7 @@ mod tests {
         // Two with us, one far ahead with another beside them; the most recently active leads.
         let piles = pile_up(100.0, &[104.0, 220.0, 96.0, 230.0]);
         assert_eq!(piles, [(100.0, vec![0, 2]), (220.0, vec![1, 3])]);
-        assert_eq!(pile_up(100.0, &[200.0]), [(200.0, vec![0])], "nobody here: the dot stays");
+        assert_eq!(pile_up(100.0, &[200.0]), [(200.0, vec![0])], "nobody here: no pile over the dot");
         assert!(pile_up(100.0, &[]).is_empty());
     }
 

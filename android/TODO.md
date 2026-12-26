@@ -36,6 +36,9 @@ reactions, the side chat and the keyboard, with double tap and holding while the
 (posters, an episode, resuming, a film whose file is gone, removing one). Sideways, this phone's keyboard
 floats, so a keyboard fixed to the bottom there was not seen.
 
+After that, on Hussam's wish: the timeline has its dot back for the finger, and the faces float over it in
+the same pile, as on the desktop.
+
 Still to try:
 
 - [ ] Another app's music, on a phone that lets one app play at a time. The A36 has Samsung's "several

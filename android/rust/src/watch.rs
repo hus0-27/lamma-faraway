@@ -3,6 +3,7 @@
 //! the reactions.
 
 use crate::app::{App, Ask};
+use crate::controls::FACES_H;
 use crate::emoji::{self, EmojiKit};
 use crate::home::{line, names};
 use crate::lobby::{everyone, tap};
@@ -200,8 +201,8 @@ impl App {
         p.rect_filled(at, 0.0, Color32::BLACK);
         let mut backdrop = Backdrop::None;
         let fill = self.watch.fill && self.watch.sideways;
-        // Subtitles step up while the timeline is under them.
-        let lift = if self.watch.alpha > 0.5 { (if self.watch.sideways { 120.0 } else { 46.0 } / at.height() * 100.0) as i64 } else { 0 };
+        // Subtitles step up while the timeline and the faces over it are under them.
+        let lift = if self.watch.alpha > 0.5 { (if self.watch.sideways { 132.0 } else { 64.0 } / at.height() * 100.0) as i64 } else { 0 };
         if let Some(player) = &mut self.session.player {
             if self.watch.told != (fill, lift) {
                 self.watch.told = (fill, lift);
@@ -310,7 +311,7 @@ impl App {
 
     /// "Catch up": only this phone jumps to where the others are; nobody waits.
     fn catch_up(&mut self, ui: &mut Ui, at: Pos2, backdrop: Backdrop) {
-        let Some(behind) = self.left_behind() else { return };
+        let Some(behind) = self.left_behind().filter(|_| self.watch.seeking.is_none()) else { return };
         let words = format!("Catch up · {behind:.0} s");
         let (_, go) = self.glass_pill(ui, at, false, 36.0, Icon::Forward10, &words, backdrop, 1.0, true);
         if go {
@@ -400,7 +401,7 @@ impl App {
         self.upright_controls(ui, l, backdrop);
         self.ripple(ui, l.film);
         self.buffering(ui, pos2(l.film.center().x, l.film.top() + 28.0), backdrop);
-        self.catch_up(ui, pos2(l.film.left() + 12.0, c.skip_intro.center().y), backdrop);
+        self.catch_up(ui, pos2(l.film.left() + 12.0, c.seek_row.center().y - FACES_H - 18.0), backdrop);
 
         // The room: who, how we are doing, and Sync.
         let strip = l.room_strip;
@@ -500,7 +501,10 @@ impl App {
         self.sideways_controls(ui, &l, right, backdrop);
         self.ripple(ui, screen);
         self.buffering(ui, pos2(screen.center().x, l.top_bar.bottom() + 18.0), backdrop);
-        self.catch_up(ui, pos2(l.dock.left(), l.seek_row.top() - 26.0), backdrop);
+        // Over the faces, and beside the lock where the screen is too low for both.
+        let y = l.seek_row.center().y - FACES_H - 20.0;
+        let x = if y - 20.0 < l.lock.bottom() { l.lock.right() + 10.0 } else { l.dock.left() };
+        self.catch_up(ui, pos2(x, y), backdrop);
         self.next_card(ui, l.next_card.with_max_y(l.next_card.top() + 84.0), backdrop);
         self.lines_over_film(ui, &l, backdrop);
         if chat > 0.0 {
