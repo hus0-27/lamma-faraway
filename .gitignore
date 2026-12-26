@@ -4,3 +4,12 @@ design/target/
 tmdb-key.txt
 dist/
 *.zip
+# Never in here: signing keys, built phone apps, copies of a phone's data
+*.p12
+*.pfx
+*.jks
+*.keystore
+*.apk
+*.aab
+*.tar
+*.tgz
