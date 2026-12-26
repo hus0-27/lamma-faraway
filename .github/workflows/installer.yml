@@ -19,11 +19,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       # Making them takes four minutes: kept until the installer itself changes.
-      - uses: actions/cache@v4
+      - uses: actions/cache/restore@v4
         id: made
         with:
           path: dist/*.exe
-          key: installers-${{ hashFiles('packaging/windows.iss', 'packaging/installer/windows/**', '.github/workflows/installer.yml') }}
+          key: installers-${{ hashFiles('packaging/windows.iss', 'packaging/installer/windows/**') }}
       - name: Make it
         if: steps.made.outputs.cache-hit != 'true'
         shell: pwsh
@@ -47,8 +47,15 @@ jobs:
           iscc /Q "/DVersion=0.0.2" "/DSize=$size" packaging\windows.iss
           if ($LASTEXITCODE -ne 0) { throw "the slow installer could not be made" }
           Get-ChildItem dist\*.exe | Format-Table Name, Length
+      - uses: actions/cache/save@v4
+        if: steps.made.outputs.cache-hit != 'true' && matrix.percent == 100
+        with:
+          path: dist/*.exe
+          key: ${{ steps.made.outputs.cache-primary-key }}
       - name: Walk through it
         shell: pwsh
+        env:
+          PYTHONUTF8: "1"
         run: |
           pip install --quiet pillow
           Set-DisplayResolution -Width 1920 -Height 1080 -Force

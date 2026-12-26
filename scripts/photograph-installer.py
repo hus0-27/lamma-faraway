@@ -89,7 +89,9 @@ def start(exe, *more):
 def folder(win, path):
     box = next(h for h in listed(win) if "Edit" in kind(h))
     if path:
-        u.SendMessageW(box, 0x000C, 0, ctypes.cast(ctypes.c_wchar_p(path), ctypes.c_void_p).value)
+        words = ctypes.create_unicode_buffer(path)
+        u.SendMessageW(box, 0x000C, 0, ctypes.addressof(words))
+        check(f"the folder is typed in: {path}", text(box) == path)
     return text(box)
 
 
@@ -204,7 +206,6 @@ check("the film runs from first to last", seen[0] == 1 and seen == sorted(seen))
 press(win, "Finish")
 p.wait(60)
 check("the shortcut is there now", os.path.exists(link))
-u.SystemParametersInfoW(0x14, 0, None, 0)
 
 # Taking Lamma away again, which borrows the dark look.
 gone = subprocess.Popen(home + r"\unins000.exe")
