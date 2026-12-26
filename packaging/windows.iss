@@ -87,7 +87,7 @@ const
   PageEnd = 388;
 
 var
-  Shortcut: TNewCheckBox;
+  Shortcut, OpenLamma: TNewCheckBox;
   Reason, Stuck: TNewStaticText;
   Steps: array[0..5] of TNewStaticText;
   { Why this folder will not do, or nothing. }
@@ -115,6 +115,15 @@ begin
   Text.StyleElements := Text.StyleElements - [seFont];
   Text.Font.Color := StrToColor(Color);
   Text.Font.Height := -ScaleY(Size);
+end;
+
+function TickBox(const Page: TNewNotebookPage; const Words: String; const Y: Integer): TNewCheckBox;
+begin
+  Result := TNewCheckBox.Create(WizardForm);
+  Result.Parent := Page;
+  Result.Caption := Words;
+  Result.Font.Height := -ScaleY(14);
+  Put(Result, 24, Y, 400, 20);
 end;
 
 { A line on the page that says what went wrong. }
@@ -179,9 +188,9 @@ procedure CurInstallProgressChanged(CurProgress, MaxProgress: Integer);
 var
   Want: Integer;
 begin
-  if WizardSilent or (MaxProgress <= 0) then Exit;
-  Want := Trunc(CurProgress / MaxProgress * 6) + 1;
-  if Want > 6 then Want := 6;
+  if WizardSilent then Exit;
+  { Whole numbers: here even "/" drops what is left over. From 1 to 6. }
+  Want := CurProgress div (MaxProgress div 6 + 1) + 1;
   if (Want > Shown) and (GetTickCount - ShownAt >= 1200) then ShowFilm(Want);
 end;
 
@@ -241,7 +250,9 @@ end;
 function NextButtonClick(CurPageID: Integer): Boolean;
 begin
   Result := True;
-  if not WizardSilent and (CurPageID = wpSelectDir) then Trouble := WhatIsWrong(WizardDirValue);
+  if WizardSilent then Exit;
+  if CurPageID = wpSelectDir then Trouble := WhatIsWrong(WizardDirValue);
+  if (CurPageID = wpFinished) and (WizardForm.RunList.Items.Count > 0) then WizardForm.RunList.Checked[0] := OpenLamma.Checked;
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
@@ -283,12 +294,8 @@ begin
     DirEdit.Font.Height := -ScaleY(13);
     Put(DirEdit, 24, 307 - PageTop, 448, 28);
     DirEdit.Top := DirBrowseButton.Top + (DirBrowseButton.Height - DirEdit.Height) div 2;
-    Shortcut := TNewCheckBox.Create(WizardForm);
-    Shortcut.Parent := SelectDirPage;
-    Shortcut.Caption := 'Create a desktop shortcut';
+    Shortcut := TickBox(SelectDirPage, 'Create a desktop shortcut', 348 - PageTop);
     Shortcut.Checked := not NoShortcutLastTime;
-    Shortcut.Font.Height := -ScaleY(14);
-    Put(Shortcut, 24, 348 - PageTop, 400, 20);
 
     { Copying }
     StatusLabel.Hide;
@@ -308,10 +315,9 @@ begin
       Steps[I].Font.Style := [fsBold];
     end;
     Steps[3] := Line('Press Back.', 42, 152, 300, 20, '#F2EBDD');
-    Steps[4] := Line('Pick another folder, or keep the one we suggest.', 42, 177, 300, 40, '#F2EBDD');
-    Steps[5] := Line('Press Install again.', 42, 222, 300, 20, '#F2EBDD');
-    Steps[2].Top := Steps[5].Top;
-    Stuck := Line('Still stuck? Write to contact@hesoken.com.', 24, 256, 318, 20, '#CFC8D8');
+    Steps[4] := Line('Pick another folder, or keep the one we suggest.', 42, 177, 330, 20, '#F2EBDD');
+    Steps[5] := Line('Press Install again.', 42, 202, 300, 20, '#F2EBDD');
+    Stuck := Line('Still stuck? Write to contact@hesoken.com.', 24, 236, 318, 20, '#CFC8D8');
 
     { Done }
     Put(WizardBitmapImage2, 518, 14, 58, 58);
@@ -321,7 +327,8 @@ begin
     Put(FinishedHeadingLabel, 24, 16, 440, 26);
     Dress(FinishedLabel, 14, '#CFC8D8');
     Put(FinishedLabel, 24, 44, 440, 20);
-    RunList.Font.Height := -ScaleY(14);
+    OpenLamma := TickBox(FinishedPage, 'Open Lamma Faraway', 352);
+    OpenLamma.Checked := True;
   end;
 end;
 
@@ -348,7 +355,7 @@ begin
           Scene('back-ready', 'Ready when you are', 'One click, and the bear lets everyone in.')
         else begin
           Scene('back-error', 'That didn’t work', 'The llama tripped on a cable. Nothing was installed.');
-          if Trouble <> CannotWrite then Stuck.Top := ScaleY(160 - PageTop) else Stuck.Top := ScaleY(256 - PageTop);
+          if Trouble = CannotWrite then Stuck.Top := ScaleY(236 - PageTop) else Stuck.Top := ScaleY(160 - PageTop);
           NextButton.Hide;
           CancelButton.Caption := 'Close';
           if BackButton.Visible then ActiveControl := BackButton;
@@ -360,7 +367,8 @@ begin
         FinishedHeadingLabel.Caption := 'All set';
         FinishedLabel.Caption := 'We saved you a seat. Bring someone along.';
         Put(FinishedLabel, 24, 44, 440, 20);
-        Put(RunList, 20, 350, 404, 26);
+        { Inno's list draws a strip of some other part of the picture under itself. Ours says the same. }
+        RunList.Hide;
         NextButton.Left := ScaleX(480);
       end;
     end;

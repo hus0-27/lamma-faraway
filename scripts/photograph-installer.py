@@ -15,6 +15,7 @@ u.SetWindowPos.argtypes = [w.HWND, w.HWND] + [ctypes.c_int] * 4 + [w.UINT]
 os.makedirs(out, exist_ok=True)
 home = os.path.join(os.environ["LOCALAPPDATA"], "Programs", "Lamma Faraway")
 link = os.path.join(os.environ["USERPROFILE"], "Desktop", "Lamma Faraway.lnk")
+told = os.path.join(os.environ["TEMP"], "told.txt")
 wrong = []
 
 
@@ -78,8 +79,8 @@ def photo(win, name):
     grab(win).save(f"{out}/{percent}-{name}.png")
 
 
-def start(exe, *more):
-    p = subprocess.Popen([exe, *more])
+def start(exe):
+    p = subprocess.Popen([exe, f"/LOG={told}"])
     win = wait(window("Set up Lamma Faraway", "TWizardForm"), "the window")
     u.SetWindowPos(win, -1, 60, 40, 0, 0, 1)
     wait(part(win, "Install"), "the first page")
@@ -158,9 +159,10 @@ press(win, "Create a desktop shortcut")
 time.sleep(0.3)
 install(win)
 photo(win, "done")
-check("Open Lamma Faraway is there", any("CheckListBox" in kind(h) for h in listed(win)))
+check("Open Lamma Faraway is ticked", ticked(win, "Open Lamma Faraway"))
 press(win, "Finish")
 p.wait(60)
+check("and it opened", "-- Run entry --" in open(told, encoding="utf-8", errors="replace").read())
 check("Lamma is installed", os.path.exists(home + r"\Lamma Faraway.exe"))
 check("no shortcut, as asked", not os.path.exists(link))
 
@@ -181,8 +183,11 @@ photo(win, "message-file-window")
 ctypes.windll.kernel32.CloseHandle(w.HANDLE(held))
 press(ask, "Try again")
 wait(part(win, "All set"), "the end after trying again", 60)
+press(win, "Open Lamma Faraway")
+time.sleep(0.3)
 press(win, "Finish")
 p.wait(60)
+check("unticked, it did not open", "-- Run entry --" not in open(told, encoding="utf-8", errors="replace").read())
 
 # A silent update shows nothing, loads no picture and keeps the choice.
 log = os.path.join(os.environ["TEMP"], f"silent-{percent}.txt")
@@ -202,7 +207,7 @@ p, win = start(slow)
 press(win, "Create a desktop shortcut")
 time.sleep(0.3)
 seen = install(win, "copying")
-check("the film runs from first to last", seen[0] == 1 and seen == sorted(seen))
+check("the film shows all six, in order", seen == [1, 2, 3, 4, 5, 6])
 press(win, "Finish")
 p.wait(60)
 check("the shortcut is there now", os.path.exists(link))
