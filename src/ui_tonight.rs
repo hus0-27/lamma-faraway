@@ -304,7 +304,8 @@ impl App {
         }
         let evening = choose.change.as_ref().and_then(|id| self.tonight.get(id)).cloned();
         let poster = entry.poster.clone().and_then(|p| self.list_poster(ctx, &p));
-        let people: Vec<lamma_core::lists::Person> = list.people().cloned().collect();
+        let mut people: Vec<lamma_core::lists::Person> = list.people().cloned().collect();
+        people.sort_by_key(|p| p.id != self.me);
         let has = |id: &str| if id == self.me { choose.file.is_some() } else { holders.iter().any(|h| h == id) };
         let lines: Vec<(String, Identity, String, bool)> = people
             .iter()

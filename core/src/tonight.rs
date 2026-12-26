@@ -634,8 +634,8 @@ pub mod words {
     /// Under "Everyone has it".
     pub fn ready(e: &Evening) -> String {
         match e.plan.when {
-            When::At(hour) => format!("{}, tonight at {}. Lamma will call you all in.", e.title, clock(hour)),
-            When::NoTime => format!("{}, tonight. Start when you're all there.", e.title),
+            When::At(hour) if hour > chrono::Utc::now().timestamp() => format!("{}, tonight at {}. Lamma will call you all in.", e.title, clock(hour)),
+            When::At(_) | When::NoTime => format!("{}, tonight. Start when you're all there.", e.title),
             When::Later => format!("{}, for another evening.", e.title),
         }
     }
@@ -853,6 +853,10 @@ mod tests {
         assert!(e.late().is_empty() && !e.everyone_has_it());
         e.parts.get_mut("b").unwrap().whole = true;
         assert!(e.everyone_has_it());
+        e.plan.when = When::At(chrono::Utc::now().timestamp() + 600);
+        assert!(words::ready(&e).ends_with("Lamma will call you all in."));
+        e.plan.when = When::At(chrono::Utc::now().timestamp() - 60);
+        assert!(words::ready(&e).ends_with("Start when you're all there."), "the call has been");
         assert_eq!(words::said_no(&e, "c").1, "The other one is still in. Go on without C, or keep the film for another evening.");
     }
 

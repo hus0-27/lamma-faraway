@@ -69,8 +69,6 @@ pub struct Doing {
     /// Questions put off, and trouble already read: (evening, what).
     put_off: HashSet<String>,
     seen: HashSet<(String, Wait)>,
-    /// The evening whose film is on the screen.
-    watching: Option<String>,
     last_tend: Option<Instant>,
     last_round: Option<Instant>,
     /// News goes round twice in quick succession: a door may not have opened the first time.
@@ -100,10 +98,11 @@ impl Session {
         }
     }
 
-    /// The evening set for an entry of a watch list, if there is one.
+    /// The evening set for an entry of a watch list, if there is one. One we watched is over: the
+    /// film can have another.
     pub fn evening_of(&self, list: &str, entry: &str) -> Option<&Evening> {
         let now = unix();
-        self.tonight.all.iter().find(|e| e.list == list && e.entry == entry && e.live(now))
+        self.tonight.all.iter().find(|e| e.list == list && e.entry == entry && e.live(now) && !self.tonight.mine(&e.id).watched)
     }
 
     /// A friend's question that waits for our answer.
@@ -495,7 +494,8 @@ impl Session {
         }
         let mut news = self.settle_film(id, now);
         let e = self.tonight.get(id).cloned().unwrap_or(e);
-        let wait = self.tend_copy(&e, live && answer == Answer::In);
+        // Whoever deletes the film after watching it doesn't get it again.
+        let wait = self.tend_copy(&e, live && answer == Answer::In && !self.tonight.mine(id).watched);
         self.measure_for(&e);
         news |= self.write_part(&e, live, wait, now);
         news |= self.call_in(id, now);
@@ -656,7 +656,8 @@ impl Session {
         let film = e.film.as_ref().map_or("", |f| f.fingerprint.as_str());
         let mine = self.tonight.mine(&e.id);
         let mut new = Part { wait, ..old.clone() };
-        new.whole = mine.path.is_some();
+        // Whoever has watched it needs nothing more, even with the film deleted since.
+        new.whole = mine.path.is_some() || mine.watched;
         if new.whole {
             (new.film, new.got, new.due, new.slow, new.wait) = (mine.film, mine.size, 0, false, Wait::No);
         } else {
@@ -676,7 +677,7 @@ impl Session {
                 new.got = 0;
             }
         }
-        let gives = live && new.whole && new.film == film && mine.gives.unwrap_or(self.prefs.share_file);
+        let gives = live && mine.path.is_some() && new.film == film && mine.gives.unwrap_or(self.prefs.share_file);
         // A phone on mobile data would send friends gigabytes unseen: it gives once it has Wi-Fi.
         let costs = self.doing.metered && !mine.mobile;
         new.gives = gives && !costs;
@@ -707,10 +708,9 @@ impl Session {
     fn call_in(&mut self, id: &str, now: i64) -> bool {
         let Some(e) = self.tonight.get(id).cloned().filter(|e| e.live(now) && e.answer(&self.me) == Answer::In) else { return false };
         let here = self.in_evening_room(&e);
-        if here && self.stage == Stage::Watching && !self.members.is_empty() {
-            self.doing.watching = Some(id.to_string());
-        } else if !here && self.doing.watching.as_deref() == Some(id) {
-            self.doing.watching = None;
+        // From the start of the film: many close Lamma at the end without leaving the room.
+        let mine = self.tonight.mine(id);
+        if here && self.stage == Stage::Watching && !self.members.is_empty() && mine.path.is_some() && !mine.watched {
             self.tonight.mine_mut(id).watched = true;
             self.save_evenings();
         }
@@ -863,6 +863,16 @@ mod tests {
     }
 
     #[test]
+    fn a_film_still_arriving_is_not_a_copy() {
+        let folder = std::env::temp_dir().join(format!("lamma-arriving-{}", std::process::id()));
+        let download = fetch::Download::create(&folder, "Moons.mkv", 3_000_000, "f-1").unwrap();
+        assert!(download.path.exists() && !super::at_hand(download.path.to_str().unwrap()));
+        std::fs::remove_file(fetch::marker_path(&download.path)).unwrap();
+        assert!(super::at_hand(download.path.to_str().unwrap()), "all of it is here");
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
     fn a_whole_evening_from_the_question_to_the_room() {
         let mut two = two();
         let film = two.2.join("The Long Ridge (2024).mkv").to_string_lossy().into_owned();
@@ -898,6 +908,10 @@ mod tests {
         two.until("they meet, each with the film open", 40, |a, b| a.members.len() == 1 && b.members.len() == 1 && [&*a, &*b].iter().all(|s| s.file.as_ref().is_some_and(|f| f.name.starts_with("The Long Ridge"))));
         assert!(two.0.is_owner() && !two.1.is_owner(), "the crown is with whoever set it");
         assert!(two.0.stage == Stage::Lobby && two.1.stage == Stage::Lobby, "and nothing plays by itself");
+        assert_eq!(two.0.evenings_here().len(), 1);
+        two.0.stage = Stage::Watching;
+        two.until("the film plays, and the evening is over for Home", 10, |a, _| a.evenings_here().is_empty());
+        assert!(two.0.evening_of("list", "entry").is_none() && two.1.evening_of("list", "entry").is_some(), "watched: the film can have another evening");
         two.0.leave_room();
         two.1.leave_room();
         two.until("both left", 10, |a, b| !a.in_room() && !b.in_room());
@@ -906,8 +920,13 @@ mod tests {
         // Tomorrow's Lamma remembers; called off, both know it.
         let kept = Tonight::load(&two.2.join("Yacine"));
         assert_eq!(kept.mine(&id).path.as_deref(), Some(copy.as_str()));
+        two.1.tonight.mine_mut(&id).watched = true;
+        std::fs::remove_file(&copy).unwrap();
+        two.until("it sees that the copy is deleted", 10, |_, b| b.tonight.mine(&id).path.is_none());
+        assert!(two.1.doing.coming.is_empty() && !std::path::Path::new(&copy).exists(), "watched and deleted: it doesn't come again");
+        two.until("nobody stays awake for it", 20, |a, _| a.tonight.get(&id).is_some_and(|e| e.everyone_has_it() && !e.givers().any(|p| p.name == "Yacine")));
         two.0.call_off(&id);
-        two.until("Yacine hears it is off", 40, |_, b| b.evenings_here().is_empty());
+        two.until("Yacine hears it is off", 40, |_, b| b.tonight.get(&id).is_some_and(|e| !e.live(unix())));
         let _ = std::fs::remove_dir_all(&two.2);
     }
 }

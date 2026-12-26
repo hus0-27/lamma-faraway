@@ -3174,10 +3174,12 @@ fn same_title(a: &str, a_year: &str, b: &str, b_year: &str) -> bool {
     (a_year.is_empty() || b_year.is_empty() || a_year == b_year) && norm(a) == norm(b)
 }
 
-/// Whether a film we have watched is still here to open. On a phone a film is an address
-/// ("content://…") that Android lends out, not a path that can be looked for on disk.
+/// Whether a film we have watched is still here to open: all of it, so not while it is being
+/// fetched again under the same name. On a phone a film is an address ("content://…") that
+/// Android lends out, not a path that can be looked for on disk.
 fn at_hand(path: &str) -> bool {
-    path.starts_with("content://") || std::path::Path::new(path).exists()
+    let file = std::path::Path::new(path);
+    path.starts_with("content://") || file.exists() && !fetch::marker_path(file).exists()
 }
 
 pub fn now_ms() -> u64 {

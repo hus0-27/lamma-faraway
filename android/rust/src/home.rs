@@ -25,6 +25,8 @@ const FACE: f32 = 50.0;
 
 #[derive(Default)]
 pub struct Home {
+    /// Something new stands at the top.
+    pub to_top: bool,
     films: Shelf,
     people: Shelf,
     pub scenes: Scenes,
@@ -160,7 +162,11 @@ impl App {
         let mut inside = ui.new_child(UiBuilder::new().max_rect(page));
         inside.set_clip_rect(Rect::from_min_max(pos2(page.left(), ui.max_rect().top()), page.max));
         let still = [&self.home.films, &self.home.people, &self.lists.tabs, &self.lists.films].iter().any(|s| s.dragging());
-        ScrollArea::vertical().auto_shrink(false).drag_to_scroll(!still).scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).show(&mut inside, |ui| {
+        let mut area = ScrollArea::vertical().auto_shrink(false).drag_to_scroll(!still).scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden);
+        if std::mem::take(&mut self.home.to_top) {
+            area = area.vertical_scroll_offset(0.0);
+        }
+        area.show(&mut inside, |ui| {
             let top = ui.cursor().top();
             let bottom = self.home_content(ui, Rect::from_min_size(pos2(page.left(), top), page.size()), &mut tapped);
             ui.allocate_space(vec2(page.width(), bottom - top));

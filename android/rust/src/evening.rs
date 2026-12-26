@@ -168,12 +168,15 @@ impl App {
             // A friend set it already: their question comes back, or Home shows the evening.
             self.session.ask_me_again(&e.id);
             self.overs.open = None;
+            self.home.to_top = true;
             return;
         }
         let Some(list) = self.session.lists.all.iter().find(|l| l.id == list) else { return };
         let Some(entry) = list.entries.iter().find(|e| e.id == entry).cloned() else { return };
         let holders: Vec<String> = list.holders(&entry.id).into_iter().filter(|p| p.id != self.session.me).map(|p| p.id.clone()).collect();
-        let (list, people) = (list.id.clone(), list.people().cloned().collect());
+        let mut people: Vec<Person> = list.people().cloned().collect();
+        people.sort_by_key(|p| p.id != self.session.me);
+        let list = list.id.clone();
         let hours = tonight::hours(chrono::Local::now());
         let when = evening.as_ref().map_or(When::NoTime, |e| e.plan.when);
         let file = self.session.copy_of_entry(&entry);
@@ -238,7 +241,9 @@ impl App {
                     let name = if mine { words::YOU } else { &person.name };
                     p.galley(at + vec2(46.0, 4.0), line(p, name, theme::semibold(15.0), color::WOOL, half - 46.0), color::WOOL);
                     let tone = if good { color::TEAL } else { color::TEXT_2 };
-                    p.galley(at + vec2(46.0, 24.0), line(p, &note, theme::body(13.0), tone, half - 46.0), tone);
+                    let small = |size: f32| p.layout_no_wrap(note.clone(), theme::body(size), tone).size().x <= half - 46.0;
+                    let size = [13.0, 12.0].into_iter().find(|s| small(*s)).unwrap_or(11.0);
+                    p.galley(at + vec2(46.0, 24.0), line(p, &note, theme::body(size), tone, half - 46.0), tone);
                 }
             }
         });
@@ -274,6 +279,7 @@ impl App {
             (None, true, _) => {
                 self.session.ask_tonight(&choose.list, &choose.entry.id, choose.when, choose.file.as_ref().map(|(path, _)| path.as_str()));
                 self.tab = lamma_design::mobile::navbar::Tab::Home;
+                self.home.to_top = true;
             }
             _ => {}
         }
@@ -364,6 +370,7 @@ impl App {
             }
         });
         if let Some(yes) = answer {
+            self.home.to_top = true;
             self.session.answer_tonight(&e.id, yes);
         }
     }
@@ -859,7 +866,8 @@ mod tests {
         let mut app = App::new(&Context::default(), Err("no player here".into()), folder.clone());
         let me = app.session.me.clone();
         let hour = chrono::Utc::now().timestamp() + 3600;
-        let person = |id: &str| Person { id: id.into(), name: id.into(), identity: app.session.prefs.identity };
+        let identity = app.session.prefs.identity;
+        let person = |id: &str| Person { id: id.into(), name: id.into(), identity };
         let whole = Part { at: 1, answer: Answer::In, film: "f".into(), whole: true, got: 1000, ..Default::default() };
         let mut e = Evening { id: "e".into(), title: "Ridge".into(), people: vec![person(&me), person("yacine")], by: "yacine".into(), made: hour - 7200, ..Default::default() };
         e.plan = Plan { at: 1, when: When::At(hour), ..Default::default() };
@@ -893,6 +901,20 @@ mod tests {
         app.tell_android_tonight();
         assert_eq!(app.evening.alarm.clone().flatten().map(|a| (a.from, a.at)), Some(("tonight-e".into(), hour)));
         assert!(app.evening_calls("tonight-e") && !app.evening_calls("tonight-x") && !app.evening_calls("e"));
+
+        // Nobody has the next one: the file that is picked is for the evening, not for a room.
+        let entry = |id: &str| lamma_core::lists::Entry { id: id.into(), series: false, tmdb: 0, title: "Moons".into(), year: String::new(), poster: None, backdrop: None, overview: String::new(), rating: 0.0, genres: Vec::new(), length: 0, trailer: None, source: None, added_by: me.clone(), added_at: 1, votes: Default::default(), removed_at: 0, watched_at: 0 };
+        let mut list = lamma_core::lists::WatchList::new("list".into(), "Friday", vec![person("yacine"), person(&me)], 1);
+        list.entries.push(entry("moons"));
+        app.session.lists.all.push(list);
+        let film = folder.join("moons.mkv");
+        std::fs::write(&film, [7u8; 90]).unwrap();
+        let film = film.to_str().unwrap();
+        assert!(!app.took_evening_film(film), "no evening is being set");
+        app.set_tonight("list", "moons");
+        assert!(app.overs.open == Some(Over::Small) && app.evening.choose.as_ref().unwrap().people[0].id == me);
+        assert!(app.took_evening_film(film) && app.overs.open == Some(Over::Tonight));
+        assert_eq!(app.evening.choose.as_ref().unwrap().file, Some((film.to_string(), 90)));
         std::fs::remove_dir_all(&folder).ok();
     }
 }
