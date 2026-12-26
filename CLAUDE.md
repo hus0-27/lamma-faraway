@@ -21,7 +21,7 @@ explain choices in plain words. Every feature is described in `README.md`; what 
 | Branch | For | State on 26 Dec 2026 |
 |---|---|---|
 | `main` | What friends and visitors get. A push deploys the website; a push that touches the app builds it, and publishes it **only when `version` in `Cargo.toml` went up** (its lines in `NEWS.md` are what friends read) | 0.2.0: updates itself, Windows fixes, the December website, the Android app |
-| `android` | The phone app, and small changes to `core/` and `design/` | Merged into `main` on 26 Dec 2026. Library and History are not built yet |
+| `android` | The phone app, and small changes to `core/` and `design/` | Merged into `main` on 26 Dec 2026. Library is not built yet |
 
 So work on a branch, and ask him before anything goes to `main`. Starting "Build apps" by hand on a branch makes a test build and never touches the release.
 

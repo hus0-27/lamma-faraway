@@ -100,6 +100,10 @@ is ready.
 - A file named like `Show S01E03`, `Show 1x03` or `[Group] Show - 03` is an episode. Lamma looks the
   show up on TMDB and shows the season, episode and episode name. A Japanese animated series is
   an anime; an anime film is a film.
+- Home has one switch, **Library** or **Watch lists**: what you watched (only on this computer),
+  or what you and your friends want to watch. The number on it counts films waiting for your vote.
+- A click beside the chat, the reactions, the emoji or the shortcuts closes them, one at a time.
+  The film and its controls carry on.
 - **Library** on Home shows films, series and anime together, newest first; press Films, Series
   or Anime to show only that kind, and press it again to show everything. A show is one card that opens
   into its seasons and episodes, with what you watched, where you stopped, and Play for episodes

@@ -31,6 +31,7 @@ The tests run on a computer:
 | `rust/src/you.rs` | the settings |
 | `rust/src/relay.rs` | a relay of one's own |
 | `rust/src/updates.rs` | new versions: the card on Home, and Settings → Updates |
+| `rust/src/past.rs` | History: what was watched, by week, and one card's sheet |
 | `rust/src/field.rs` | a text box; Android's own box sits over it while someone types |
 | `rust/src/friends.rs` | friends on Home, the sheet about one, asking them over |
 | `rust/src/invite.rs` | a friend's invitation: the full-screen scene, and ringing while Lamma is off the screen |

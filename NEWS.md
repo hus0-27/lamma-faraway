@@ -3,6 +3,14 @@
 Friends read the newest section in the app when an update arrives, so write it for them: short
 lines, no technical words. The heading must be the version in `Cargo.toml` (a test checks it).
 
+## 0.3.0
+- Computers: Library and Watch lists each have their own page, with one switch between them
+- Computers: click beside the chat, the reactions or the emoji to close them
+- Phones: History is here, week by week, with a button to go on together
+- Phones: choosing your character is much clearer, and shows you as you change
+- Phones: your friends' faces ride the timeline, whoever did something last in front
+- Phones: tap the film to close the chat or the reactions
+
 ## 0.2.0
 - Lamma updates itself: press Update and it opens again as the new version
 - Smoother films on Windows, with less memory used

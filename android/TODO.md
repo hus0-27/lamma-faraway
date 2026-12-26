@@ -36,6 +36,15 @@ Still to try:
 - [ ] An invite link opening Lamma by itself: only once `assetlinks.json` is on the live website.
 - [ ] The website's "Open in Lamma" button inside chat apps' own browsers.
 
+For 0.3.0, built and tested on a computer only, never on a phone yet:
+
+- [ ] The faces on the timeline (`controls.rs`, `pile`): two friends or more, one of them writing or
+  pausing, and one elsewhere in the film. Dragging the timeline still has to be easy.
+- [ ] The You page (`me.rs`): scrolling its panel, the keyboard over the name, sideways.
+- [ ] A tap on the film closes the reactions, then the side chat, then the keyboard; only then the
+  controls. Double tap and holding still work with the chat open.
+- [ ] History (`past.rs`): real posters, resuming, a film whose file is gone, removing one.
+
 Seen once or twice, not explained:
 
 - [ ] The 4K film fell 1.5 to 2.5 s further behind in one step, twice, while the screen was being turned
@@ -51,8 +60,8 @@ Seen once or twice, not explained:
 
 ## Not built
 
-- [ ] **Library** (guides 1b, 1c) and **History** (guide 4c). Both tabs only say "This screen isn't built yet",
-  and "See all" beside "Continue" on Home leads to that. The core keeps the history already.
+- [ ] **Library** (guides 1b, 1c). Its tab only says "This screen isn't built yet". The core keeps
+  what it needs already.
 
 ## Not decided
 
