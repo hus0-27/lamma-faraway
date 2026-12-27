@@ -273,12 +273,32 @@ pub struct Ready {
     /// The new app itself, already unpacked (Mac).
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     unpacked: Option<PathBuf>,
+    /// What the sealed list says the file is, to look once more right before it runs.
+    size: u64,
+    sha256: String,
 }
 
 impl Ready {
     /// The checked file, for a system that installs it itself (Android).
     pub fn file(&self) -> &Path {
         &self.file
+    }
+
+    /// The file has waited on the disk since it was checked. Is it still the sealed one?
+    /// If not, it is thrown away.
+    pub fn still_whole(&self) -> Result<(), String> {
+        if measure(&self.file).is_ok_and(|(size, sum)| size == self.size && sum == self.sha256) {
+            return Ok(());
+        }
+        let _ = std::fs::remove_file(&self.file);
+        Err("The download didn't arrive whole, so it was thrown away. Try again.".to_string())
+    }
+
+    /// Hand the new version over to what installs it, after one more look at the file.
+    /// Lamma must close right after this.
+    pub fn install(&self) -> Result<(), String> {
+        self.still_whole()?;
+        self.hand_over()
     }
 }
 
@@ -296,7 +316,7 @@ pub fn fetch(update: &Update, progress: impl Fn(f32)) -> Result<Ready, String> {
     let answer = agent.get(&format!("{}/get/{}", site(), update.kind)).call().map_err(explain)?;
     save_checked(answer.into_reader(), &file, update, progress)?;
     let unpacked = unpack(&file)?;
-    Ok(Ready { version: update.version.clone(), file, unpacked })
+    Ok(Ready { version: update.version.clone(), file, unpacked, size: update.size, sha256: update.sha256.clone() })
 }
 
 /// Write the download to `file`, and keep it only if it is exactly the published one.
@@ -348,8 +368,8 @@ fn unpack(_: &Path) -> Result<Option<PathBuf>, String> {
 
 #[cfg(windows)]
 impl Ready {
-    /// Hand over to the installer. Lamma must close right after this.
-    pub fn install(&self) -> Result<(), String> {
+    /// Hand over to the installer.
+    fn hand_over(&self) -> Result<(), String> {
         use std::os::windows::process::CommandExt;
         let home = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf)).ok_or("Lamma could not find its own folder")?;
         let mut setup = std::process::Command::new(&self.file);
@@ -422,11 +442,13 @@ fi
 
 #[cfg(target_os = "macos")]
 impl Ready {
-    /// Leave the swap to a helper. Lamma must close right after this.
-    pub fn install(&self) -> Result<(), String> {
+    /// Leave the swap to a helper.
+    fn hand_over(&self) -> Result<(), String> {
         use std::os::unix::process::CommandExt;
         let app = my_app().ok_or("Lamma could not find itself")?;
         let new = self.unpacked.as_ref().ok_or("The new version is missing")?;
+        // The app unpacked from the image has waited too: whole and unchanged since it was built?
+        run("/usr/bin/codesign", &["--verify".as_ref(), "--deep".as_ref(), new.as_os_str()]).map_err(|_| "The new version arrived damaged.".to_string())?;
         std::process::Command::new("/bin/sh")
             .args(["-c", SWAP, "lamma-update"])
             .arg(std::process::id().to_string())
@@ -455,7 +477,7 @@ fn unpack(_: &Path) -> Result<Option<PathBuf>, String> {
 
 #[cfg(not(any(windows, target_os = "macos")))]
 impl Ready {
-    pub fn install(&self) -> Result<(), String> {
+    fn hand_over(&self) -> Result<(), String> {
         Err(format!("{} can't be installed from here", self.file.display()))
     }
 }
@@ -578,6 +600,25 @@ mod tests {
             assert!(save_checked(wrong, &file, &abc(), |_| {}).is_err());
             assert!(!file.exists());
         }
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// A download waits on the disk until Lamma closes. If it is not the sealed file any more
+    /// by then, it is not handed over, and it is thrown away.
+    #[test]
+    fn a_download_is_looked_at_once_more_before_it_is_installed() {
+        let folder = std::env::temp_dir().join(format!("lamma-update-waits-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let file = folder.join("setup.exe");
+        save_checked(&b"abc"[..], &file, &abc(), |_| {}).unwrap();
+        let ready = Ready { version: "9.9.9".into(), file: file.clone(), unpacked: None, size: abc().size, sha256: abc().sha256 };
+        assert!(ready.still_whole().is_ok());
+        assert!(file.exists());
+        std::fs::write(&file, b"abd").unwrap();
+        let words = ready.install().unwrap_err();
+        assert!(words.contains("thrown away"), "a file that changed after its check went on to the installer: {words}");
+        assert!(!file.exists());
+        assert!(ready.install().is_err());
         std::fs::remove_dir_all(folder).unwrap();
     }
 
