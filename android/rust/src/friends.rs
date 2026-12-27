@@ -254,7 +254,8 @@ mod tests {
         let cat = Identity { character: Character::Cat, badge: Badge::Orange, face: Face::Laugh };
         let old = serde_json::json!({ "people": { "a": { "name": "Yacine", "identity": cat, "last": 1_000 }, "b": { "name": "Sara", "identity": cat, "last": 2_000 } } });
         std::fs::write(folder.join("friends.json"), old.to_string()).unwrap();
-        assert!(Friends::load(&folder).list.is_empty(), "the core cannot read the old one");
+        assert!(serde_json::from_str::<Friends>(&old.to_string()).is_err(), "the core cannot read the old one");
+        // Before the core reads the file, as in `App::new`: a file the core cannot read is set aside.
         bring_over(&folder);
         let mut friends = Friends::load(&folder);
         assert_eq!(friends.list.iter().map(|f| (f.name.as_str(), f.last)).collect::<Vec<_>>(), [("Sara", 2_000), ("Yacine", 1_000)]);

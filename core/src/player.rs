@@ -376,8 +376,9 @@ impl Player {
         self.asked.replace((0, Duration::ZERO))
     }
 
+    /// A number from the player. One that is not a number counts as not known.
     pub fn get_f64(&self, name: &str) -> Option<f64> {
-        self.ask(name)
+        self.ask(name).filter(|n: &f64| n.is_finite())
     }
 
     fn recent<T: libmpv2::GetData>(&self, name: &'static str, pack: impl Fn(T) -> Kept) -> Option<Kept> {
@@ -396,7 +397,7 @@ impl Player {
     /// on the thread that draws. Never for the place in the film or for whether it is paused.
     pub fn recent_f64(&self, name: &'static str) -> Option<f64> {
         match self.recent::<f64>(name, Kept::Number)? {
-            Kept::Number(n) => Some(n),
+            Kept::Number(n) => Some(n).filter(|n| n.is_finite()),
             Kept::Words(_) => None,
         }
     }

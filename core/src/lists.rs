@@ -39,6 +39,7 @@ pub struct Entry {
     pub poster: Option<String>,
     pub backdrop: Option<String>,
     pub overview: String,
+    #[serde(deserialize_with = "crate::saved::number")]
     pub rating: f32,
     pub genres: Vec<String>,
     /// Minutes for a film, seasons for a series.
@@ -202,6 +203,10 @@ fn clean(mut e: Entry) -> Entry {
     };
     cut(&mut e.title, 200);
     cut(&mut e.overview, 1200);
+    // Stars are a number from 0 to 10; anything else (not a number at all, say) is no stars.
+    if !(0.0..=10.0).contains(&e.rating) {
+        e.rating = 0.0;
+    }
     cut(&mut e.year, 8);
     if let Some(s) = &mut e.source {
         cut(s, 600);
@@ -219,14 +224,11 @@ pub struct Lists {
 
 impl Lists {
     pub fn load(folder: &Path) -> Self {
-        std::fs::read(folder.join("watch-lists.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+        crate::saved::read(&folder.join("watch-lists.json"))
     }
 
     pub fn save(&self, folder: &Path) -> std::io::Result<()> {
-        std::fs::create_dir_all(folder)?;
-        let side = folder.join("watch-lists.json.new");
-        std::fs::write(&side, serde_json::to_vec_pretty(self)?)?;
-        std::fs::rename(side, folder.join("watch-lists.json"))
+        crate::saved::write(&folder.join("watch-lists.json"), self)
     }
 
     pub fn get_mut(&mut self, id: &str) -> Option<&mut WatchList> {
@@ -516,6 +518,55 @@ mod tests {
         assert_eq!(lists.all.len(), 1);
         let other = WatchList::new("M".into(), "Not mine", vec![person("a"), person("b")], 1);
         assert!(!lists.receive("a", "me", vec![other]));
+    }
+
+    /// A friend's copy of a list is taken in as it comes. Whatever is in it, the lists
+    /// kept on this computer are still there the next time Lamma opens.
+    #[test]
+    fn the_lists_are_still_there_after_an_odd_copy_arrives() {
+        let folder = std::env::temp_dir().join(format!("lamma-lists-odd-{}", std::process::id()));
+        let mut lists = Lists::default();
+        let mut list = WatchList::new("L".into(), "Us", vec![person("a"), person("me")], 1);
+        list.entries.push(entry("x", 10));
+        lists.all.push(list.clone());
+        lists.save(&folder).unwrap();
+
+        let mut theirs = list.clone();
+        for (id, stars) in [("y", f32::NAN), ("z", f32::INFINITY), ("w", -3.0), ("v", 11.0)] {
+            let mut odd = entry(id, 11);
+            odd.rating = stars;
+            theirs.entries.push(odd);
+        }
+        lists.receive("a", "me", vec![theirs]);
+        lists.save(&folder).unwrap();
+        let back = Lists::load(&folder);
+        let _ = std::fs::remove_dir_all(&folder);
+        assert_eq!(back.all.len(), 1, "every watch list was gone after a restart");
+        assert_eq!(back.all[0].entries.iter().map(|e| (e.id.as_str(), e.rating)).collect::<Vec<_>>(), [("x", 7.0), ("y", 0.0), ("z", 0.0), ("w", 0.0), ("v", 0.0)]);
+        assert_eq!(back, lists);
+    }
+
+    /// Lists hurt by an earlier version (stars written as `null`) are read again, and a
+    /// friend's app still reads ours exactly as before.
+    #[test]
+    fn lists_hurt_before_are_read_again() {
+        let folder = std::env::temp_dir().join(format!("lamma-lists-hurt-{}", std::process::id()));
+        let mut list = WatchList::new("L".into(), "Us", vec![person("a"), person("me")], 1);
+        list.entries.push(entry("x", 10));
+        let mut odd = entry("y", 11);
+        odd.rating = f32::NAN;
+        list.entries.push(odd);
+        // Written the way an earlier version wrote it, odd stars and all.
+        Lists { all: vec![list.clone()] }.save(&folder).unwrap();
+        assert!(std::fs::read_to_string(folder.join("watch-lists.json")).unwrap().contains("\"rating\": null"));
+        let back = Lists::load(&folder);
+        let _ = std::fs::remove_dir_all(&folder);
+        assert_eq!(back.all[0].entries.iter().map(|e| (e.id.as_str(), e.rating)).collect::<Vec<_>>(), [("x", 7.0), ("y", 0.0)]);
+
+        // Between apps: the bytes are what they always were.
+        list.entries[1].rating = 6.5;
+        let bytes = postcard::to_stdvec(&list).unwrap();
+        assert_eq!(postcard::from_bytes::<WatchList>(&bytes).unwrap(), list);
     }
 
     #[test]

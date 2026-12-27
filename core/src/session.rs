@@ -1149,6 +1149,8 @@ impl Session {
         self.friends.forget(id);
         if let Some(folder) = &self.data_folder {
             let _ = self.friends.save(folder);
+            // Forgotten means gone from a list that was set aside as unreadable, too.
+            crate::saved::forget_set_aside(&folder.join("friends.json"));
         }
     }
 

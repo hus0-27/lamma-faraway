@@ -13,6 +13,7 @@ pub mod media;
 pub mod net;
 pub mod player;
 pub mod report;
+pub mod saved;
 pub mod session;
 pub mod settings;
 pub mod shows;

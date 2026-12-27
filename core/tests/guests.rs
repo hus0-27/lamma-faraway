@@ -1,8 +1,9 @@
 //! A guest whose app is not ours and does not keep to the room's manners: what the room
 //! does not let them do. Ana opens the room, Ben is her friend, Carl is the guest.
 
-use lamma_core::net::{Body, Cmd, Net, NetEvent};
+use lamma_core::net::{Body, Cmd, Net, NetEvent, Sticker};
 use lamma_core::session::{Link, Session};
+use lamma_core::settings;
 use std::time::{Duration, Instant};
 
 fn person(name: &str) -> Session {
@@ -85,7 +86,7 @@ fn someone_without_a_seat_is_not_heard() {
     let (unseen, unseen_id) = guest(&invite, None);
     std::thread::sleep(Duration::from_millis(500));
     unseen.send(Cmd::Send(chat(5, "from behind the curtain")));
-    unseen.send(Cmd::Send(Body::Reaction { sticker: lamma_core::net::Sticker::Emoji("👋".into()) }));
+    unseen.send(Cmd::Send(Body::Reaction { sticker: Sticker::Emoji("👋".into()) }));
     a_moment(&mut ana, &mut ben);
     // Longer than words wait for a seat.
     a_moment(&mut ana, &mut ben);
@@ -119,4 +120,58 @@ fn words_that_arrive_just_before_the_seat_are_heard() {
     carl.send(Cmd::Send(seat("Carl")));
     until("Carl's early line", &mut ana, &mut ben, |a, b| [a, b].iter().all(|s| s.members.contains_key(&carl_id) && s.messages.iter().any(|m| m.text == "am I early?" && m.who == "Carl")));
     assert!(ana.before_a_seat.is_empty() && ben.before_a_seat.is_empty());
+}
+
+/// A guest's app can put anything into the numbers it sends: "not a number", endless ones.
+/// None of it is heard, and what was saved with the film is still there afterwards.
+#[test]
+fn odd_numbers_from_a_guest_cost_nothing_that_was_saved() {
+    let data = std::env::temp_dir().join(format!("lamma-guests-data-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&data);
+    let mut ana = Session::new(egui::Context::default(), None, Some(data.clone()));
+    ana.name = "Ana".into();
+    ana.tmdb_key = None;
+    let mut ben = person("Ben");
+    let invite = room(&mut ana, &mut ben, "numbers");
+    ana.change_room(|room| room.save_chat = true);
+    until("the room's settings", &mut ana, &mut ben, |_, b| b.room.save_chat);
+    let (carl, carl_id) = guest(&invite, Some("Carl"));
+    until("Carl to be seen", &mut ana, &mut ben, |a, _| a.members.contains_key(&carl_id));
+    let film = ana.file.as_ref().unwrap().fingerprint.clone();
+    let wave = || Sticker::Emoji("👋".into());
+
+    // What a guest may well send.
+    carl.send(Cmd::Send(chat(1, "a line worth keeping")));
+    carl.send(Cmd::Send(Body::Moment { id: 1, at: 10.0, sticker: wave() }));
+    carl.send(Cmd::Send(Body::LastPlace { at: 600.0 }));
+    until("the guest's line, moment and place", &mut ana, &mut ben, |a, _| a.messages.len() == 1 && a.moments.len() == 1 && a.last_places.len() == 1);
+
+    // And what no film has.
+    for (n, odd) in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 1e300, -1e300].into_iter().enumerate() {
+        let id = 100 + n as u64;
+        carl.send(Cmd::Send(Body::Chat { id, author: "nobody".into(), text: "odd".into(), movie_time: odd, at: 2 }));
+        carl.send(Cmd::Send(Body::Moment { id, at: odd, sticker: wave() }));
+        carl.send(Cmd::Send(Body::LastPlace { at: odd }));
+        carl.send(Cmd::Send(Body::Intro { start: odd, length: 90.0 }));
+        carl.send(Cmd::Send(Body::Seek { position: odd }));
+        carl.send(Cmd::Send(Body::Start { position: odd }));
+        carl.send(Cmd::Send(Body::StartAt { position: odd }));
+    }
+    carl.send(Cmd::Send(chat(2, "the last line")));
+    until("the guest's last line", &mut ana, &mut ben, |a, _| a.messages.iter().any(|m| m.id == 2));
+    a_moment(&mut ana, &mut ben);
+
+    assert_eq!(ana.messages.iter().map(|m| m.id).collect::<Vec<_>>(), [1, 2], "a line with a time no film has was heard");
+    assert_eq!(ana.moments.iter().map(|m| m.id).collect::<Vec<_>>(), [1]);
+    assert_eq!(ana.last_places.iter().map(|p| p.at).collect::<Vec<_>>(), [600.0]);
+    assert!(ana.in_lobby() && ana.start_at.is_none(), "a start from a time no film has was followed");
+    // The same on disk, and nothing had to be set aside.
+    assert_eq!(settings::load_chat(&data, &film).iter().map(|m| m.id).collect::<Vec<_>>(), [1, 2]);
+    assert_eq!(settings::load_moments(&data, &film).len(), 1);
+    assert_eq!(settings::load_last_places(&data, &film).iter().map(|p| p.at).collect::<Vec<_>>(), [600.0]);
+    for kind in ["saved-chat", "moments", "places"] {
+        let names: Vec<String> = std::fs::read_dir(data.join(kind)).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        assert_eq!(names, [format!("{film}.json")], "in {kind}");
+    }
+    std::fs::remove_dir_all(&data).ok();
 }

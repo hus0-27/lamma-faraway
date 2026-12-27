@@ -17,6 +17,7 @@ pub struct Session {
     /// Names of the friends in the movie with us; empty when alone.
     pub with: Vec<String>,
     /// Where we stopped, in seconds.
+    #[serde(deserialize_with = "crate::saved::number")]
     pub position: f64,
 }
 
@@ -43,6 +44,7 @@ pub struct Movie {
     pub year: String,
     /// TMDB's poster path, if the movie was looked up.
     pub poster: Option<String>,
+    #[serde(deserialize_with = "crate::saved::number")]
     pub duration: f64,
     /// Oldest first.
     pub sessions: Vec<Session>,
@@ -102,16 +104,13 @@ pub fn data_folder(profile: Option<&str>) -> Option<PathBuf> {
 
 impl History {
     pub fn load(folder: &Path) -> Self {
-        std::fs::read(folder.join("history.json")).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default()
+        crate::saved::read(&folder.join("history.json"))
     }
 
-    /// Write to a side file first, then swap it in, so a crash mid-write
-    /// cannot leave a broken history behind.
+    /// Written to a side file first, then swapped in, so a crash mid-write
+    /// cannot leave a broken history behind (see `saved`).
     pub fn save(&self, folder: &Path) -> std::io::Result<()> {
-        std::fs::create_dir_all(folder)?;
-        let side = folder.join("history.json.new");
-        std::fs::write(&side, serde_json::to_vec_pretty(self)?)?;
-        std::fs::rename(side, folder.join("history.json"))
+        crate::saved::write(&folder.join("history.json"), self)
     }
 
     /// Note where we are in the movie. Called every few seconds while watching.
@@ -218,5 +217,20 @@ mod tests {
         assert_eq!(History::load(&folder.join("missing")), History::default());
         assert_eq!(poster_file(&folder, "/../ab12.jpg"), folder.join("posters").join("ab12.jpg"));
         std::fs::remove_dir_all(&folder).ok();
+    }
+
+    /// A history hurt by an earlier version (a time written as `null`) is read again.
+    #[test]
+    fn a_history_hurt_before_is_read_again() {
+        let folder = std::env::temp_dir().join(format!("lamma-history-hurt-{}", std::process::id()));
+        let mut history = History::default();
+        history.record(1000, now("aaaa", 12.5, &["Karim".to_string()]));
+        history.record(2000, now("bbbb", f64::NAN, &[]));
+        history.movies[0].duration = f64::INFINITY;
+        history.save(&folder).unwrap();
+        let back = History::load(&folder);
+        std::fs::remove_dir_all(&folder).ok();
+        assert_eq!(back.movies.iter().map(|m| m.fingerprint.as_str()).collect::<Vec<_>>(), ["bbbb", "aaaa"]);
+        assert_eq!((back.movies[0].duration, back.movies[0].sessions[0].position, back.movies[1].sessions[0].position), (0.0, 0.0, 12.5));
     }
 }

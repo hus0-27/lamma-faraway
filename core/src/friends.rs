@@ -69,15 +69,12 @@ pub struct Friends {
 
 impl Friends {
     pub fn load(folder: &Path) -> Self {
-        std::fs::read(folder.join("friends.json")).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default()
+        crate::saved::read(&folder.join("friends.json"))
     }
 
-    /// Written to a side file and swapped in, so a crash cannot leave a broken list.
+    /// Written to a side file and swapped in, so a crash cannot leave a broken list (see `saved`).
     pub fn save(&self, folder: &Path) -> std::io::Result<()> {
-        std::fs::create_dir_all(folder)?;
-        let side = folder.join("friends.json.new");
-        std::fs::write(&side, serde_json::to_vec_pretty(self)?)?;
-        std::fs::rename(side, folder.join("friends.json"))
+        crate::saved::write(&folder.join("friends.json"), self)
     }
 
     pub fn get(&self, id: &str) -> Option<&Friend> {

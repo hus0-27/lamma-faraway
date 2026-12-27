@@ -100,6 +100,33 @@ pub enum Body {
     SkipFilter { kinds: u8, from_level: u8, shift: i32 },
 }
 
+/// No film is this long, in seconds (about four months). A film time beyond it is no film time.
+const LONGEST: f64 = 1.0e7;
+
+impl Body {
+    /// Whether its numbers are numbers a film can have: a film time is a real number, not
+    /// "not a number" and not endless, and stars go from 0 to 10. A message that fails is
+    /// not heard at all, so nothing odd reaches the player, the screen or a saved file.
+    /// (Every kind is named here on purpose: a new kind has to be thought about too.)
+    pub fn numbers_make_sense(&self) -> bool {
+        let time = |t: &f64| t.is_finite() && t.abs() <= LONGEST;
+        let stars = |r: &f32| (0.0..=10.0).contains(r);
+        match self {
+            Body::Presence { position, file, .. } => position.as_ref().is_none_or(time) && file.as_ref().is_none_or(|f| time(&f.duration)),
+            Body::Chat { movie_time, .. } => time(movie_time),
+            Body::Moment { at, .. } | Body::LastPlace { at } => time(at),
+            Body::Seek { position } | Body::Start { position } | Body::SkipIntro { position } | Body::StartAt { position } => time(position),
+            Body::Intro { start, length } => time(start) && time(length),
+            Body::LastPlaces { places } => places.iter().all(|place| time(&place.3)),
+            Body::Movie(card) => stars(&card.rating),
+            Body::Show(card) => stars(&card.rating),
+            Body::Reaction { .. } | Body::Ping | Body::Pong { .. } | Body::Bye | Body::Play | Body::Pause | Body::SyncNow => true,
+            Body::Subtitle { .. } | Body::Settings(_) | Body::NextEpisode { .. } | Body::Host { .. } | Body::Address { .. } => true,
+            Body::Cover { .. } | Body::Skips { .. } | Body::SkipFilter { .. } => true,
+        }
+    }
+}
+
 /// A reaction sent over the film: the sender's character doing one of its
 /// twelve reactions, or an emoji.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -567,7 +594,7 @@ async fn room(invite: Option<String>, cmds: &mut mpsc::UnboundedReceiver<Cmd>, o
                 Some(Ok(Event::Received(message))) => {
                     let at = Instant::now();
                     let Ok((wire, rest)) = postcard::take_from_bytes::<Wire>(&message.content) else { continue };
-                    if wire.from == me {
+                    if wire.from == me || !wire.body.numbers_make_sense() {
                         continue;
                     }
                     let from = wire.from;
@@ -1072,6 +1099,61 @@ mod tests {
             assert!(ana.friends.get(&ben_id).is_none_or(|f| !f.signs));
         });
         std::fs::remove_dir_all(&folder).ok();
+    }
+
+    /// Film times and stars are numbers a film can have, or the message is not heard.
+    #[test]
+    fn a_number_no_film_has_is_not_heard() {
+        let presence = |position: Option<f64>, duration: Option<f64>| Body::Presence {
+            name: "a".into(),
+            position,
+            paused: true,
+            file: duration.map(|duration| FileInfo { name: "f.mkv".into(), size: 1, fingerprint: "x".into(), duration, fetching: None, sharing: true }),
+            ready: false,
+            watching: false,
+            identity: Default::default(),
+            since_ms: 1,
+        };
+        let movie = |rating: f32| Body::Movie(crate::tmdb::MovieCard { title: "t".into(), year: "2020".into(), runtime: 90, rating, genres: Vec::new(), overview: String::new(), poster: None, backdrop: None });
+        let show = |rating: f32| {
+            Body::Show(crate::tmdb::ShowCard { id: 1, title: "t".into(), year: "2020".into(), anime: false, rating, genres: Vec::new(), overview: String::new(), poster: None, backdrop: None, season: 1, episode: 1, episode_name: String::new(), episode_overview: String::new(), runtime: 24, episodes: Vec::new(), seasons: 1 })
+        };
+        let with_time = |t: f64| {
+            vec![
+                presence(Some(t), None),
+                presence(None, Some(t)),
+                Body::Chat { id: 1, author: "u".into(), text: "hi".into(), movie_time: t, at: 1 },
+                Body::Moment { id: 1, at: t, sticker: Sticker::Emoji("👋".into()) },
+                Body::Seek { position: t },
+                Body::Start { position: t },
+                Body::Intro { start: t, length: 90.0 },
+                Body::Intro { start: 0.0, length: t },
+                Body::SkipIntro { position: t },
+                Body::LastPlace { at: t },
+                Body::LastPlaces { places: vec![("a".into(), "A".into(), Default::default(), 5.0, 1), ("b".into(), "B".into(), Default::default(), t, 1)] },
+                Body::StartAt { position: t },
+            ]
+        };
+        for good in [0.0, -0.0, 12.5, -3.0, 7199.9, 95_443.7, 1.0e7] {
+            for body in with_time(good) {
+                assert!(body.numbers_make_sense(), "{body:?}");
+            }
+        }
+        for odd in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 1e300, -1e300, f64::MAX, f64::MIN, 1.1e7, -1.1e7] {
+            for body in with_time(odd) {
+                assert!(!body.numbers_make_sense(), "{body:?}");
+            }
+        }
+        for stars in [0.0, 6.9, 10.0] {
+            assert!(movie(stars).numbers_make_sense() && show(stars).numbers_make_sense());
+        }
+        for stars in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, -0.1, 10.1, 1e30] {
+            assert!(!movie(stars).numbers_make_sense() && !show(stars).numbers_make_sense(), "{stars}");
+        }
+        // What has no such number in it is heard as before.
+        for body in [presence(None, None), Body::Ping, Body::Bye, Body::Play, Body::Pause, Body::SyncNow, Body::Cover { on: true }, Body::NextEpisode { season: u32::MAX, episode: u32::MAX }, Body::SkipFilter { kinds: 255, from_level: 255, shift: i32::MIN }] {
+            assert!(body.numbers_make_sense(), "{body:?}");
+        }
     }
 
     /// The bytes of a signed message start with the message exactly as before, so an app

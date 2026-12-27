@@ -96,6 +96,7 @@ pub struct LastRoom {
 pub struct Moment {
     pub id: u64,
     /// Film time, seconds.
+    #[serde(deserialize_with = "crate::saved::number")]
     pub at: f64,
     pub sticker: crate::net::Sticker,
     pub who: String,
@@ -113,6 +114,7 @@ pub struct LastPlace {
     pub who: String,
     pub identity: lamma_design::identity::Identity,
     /// Film time, seconds.
+    #[serde(deserialize_with = "crate::saved::number")]
     pub at: f64,
     /// Unix time they left, seconds.
     pub when: i64,
@@ -124,7 +126,7 @@ fn places_file(folder: &Path, fingerprint: &str) -> PathBuf {
 }
 
 pub fn load_last_places(folder: &Path, fingerprint: &str) -> Vec<LastPlace> {
-    std::fs::read(places_file(folder, fingerprint)).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default()
+    crate::saved::read(&places_file(folder, fingerprint))
 }
 
 /// Keep `place` as that person's last place in this film, replacing an older one. Returns the
@@ -137,13 +139,7 @@ pub fn save_last_place(folder: &Path, fingerprint: &str, place: LastPlace) -> Ve
     all.retain(|p| p.id != place.id);
     all.push(place);
     all.sort_by(|a, b| a.at.total_cmp(&b.at));
-    let file = places_file(folder, fingerprint);
-    if let Some(parent) = file.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
-    if let Ok(bytes) = serde_json::to_vec_pretty(&all) {
-        let _ = std::fs::write(file, bytes);
-    }
+    let _ = crate::saved::write(&places_file(folder, fingerprint), &all);
     all
 }
 
@@ -153,7 +149,7 @@ fn moments_file(folder: &Path, fingerprint: &str) -> PathBuf {
 }
 
 pub fn load_moments(folder: &Path, fingerprint: &str) -> Vec<Moment> {
-    std::fs::read(moments_file(folder, fingerprint)).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default()
+    crate::saved::read(&moments_file(folder, fingerprint))
 }
 
 /// Add a moment to a film's file; one already there is not added twice.
@@ -164,13 +160,7 @@ pub fn save_moment(folder: &Path, fingerprint: &str, moment: &Moment) {
     }
     all.push(moment.clone());
     all.sort_by(|a, b| a.at.total_cmp(&b.at));
-    let file = moments_file(folder, fingerprint);
-    if let Some(parent) = file.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
-    if let Ok(bytes) = serde_json::to_vec_pretty(&all) {
-        let _ = std::fs::write(file, bytes);
-    }
+    let _ = crate::saved::write(&moments_file(folder, fingerprint), &all);
 }
 
 impl Default for Prefs {
@@ -181,14 +171,11 @@ impl Default for Prefs {
 
 impl Prefs {
     pub fn load(folder: &Path) -> Self {
-        std::fs::read(folder.join("settings.json")).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default()
+        crate::saved::read(&folder.join("settings.json"))
     }
 
     pub fn save(&self, folder: &Path) {
-        let _ = std::fs::create_dir_all(folder);
-        if let Ok(bytes) = serde_json::to_vec_pretty(self) {
-            let _ = std::fs::write(folder.join("settings.json"), bytes);
-        }
+        let _ = crate::saved::write(&folder.join("settings.json"), self);
     }
 }
 
@@ -202,6 +189,7 @@ pub struct SavedMessage {
     /// The sender's name at the time.
     pub who: String,
     pub text: String,
+    #[serde(deserialize_with = "crate::saved::number")]
     pub movie_time: f64,
     /// Unix time, in seconds.
     pub at: i64,
@@ -213,7 +201,7 @@ fn chat_file(folder: &Path, fingerprint: &str) -> PathBuf {
 }
 
 pub fn load_chat(folder: &Path, fingerprint: &str) -> Vec<SavedMessage> {
-    std::fs::read(chat_file(folder, fingerprint)).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default()
+    crate::saved::read(&chat_file(folder, fingerprint))
 }
 
 /// Add messages to a movie's saved chat. What is already in the file stays;
@@ -226,27 +214,26 @@ pub fn save_chat(folder: &Path, fingerprint: &str, messages: &[SavedMessage]) {
         }
     }
     all.sort_by_key(|m| m.at);
-    let messages = &all;
-    let file = chat_file(folder, fingerprint);
-    if let Some(parent) = file.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
-    if let Ok(bytes) = serde_json::to_vec_pretty(messages) {
-        let _ = std::fs::write(file, bytes);
-    }
+    let _ = crate::saved::write(&chat_file(folder, fingerprint), &all);
 }
 
-/// Forget a film's saved chat and its moments.
+/// Forget a film's saved chat and its moments. This is what taking a film out of the
+/// history calls, so a history that was set aside as unreadable goes too: it may name the film.
 pub fn delete_chat(folder: &Path, fingerprint: &str) {
-    let _ = std::fs::remove_file(chat_file(folder, fingerprint));
-    let _ = std::fs::remove_file(moments_file(folder, fingerprint));
+    crate::saved::forget(&chat_file(folder, fingerprint));
+    crate::saved::forget(&moments_file(folder, fingerprint));
+    crate::saved::forget_set_aside(&folder.join("history.json"));
 }
 
+/// Forget every saved chat and moment. This is what "Erase all" calls, so whatever was set
+/// aside as unreadable from the history and the friends list goes too.
 pub fn delete_all_chats(folder: &Path) {
     let _ = std::fs::remove_dir_all(folder.join("saved-chat"));
     let _ = std::fs::remove_dir_all(folder.join("moments"));
     // Left over from the first version of this feature.
     let _ = std::fs::remove_dir_all(folder.join("chats"));
+    crate::saved::forget_set_aside(&folder.join("history.json"));
+    crate::saved::forget_set_aside(&folder.join("friends.json"));
 }
 
 #[cfg(test)]
@@ -301,6 +288,61 @@ mod tests {
         assert_eq!(load_chat(&folder, "abcd-1234"), vec![chat[0].clone(), later]);
         delete_chat(&folder, "abcd-1234");
         assert!(load_chat(&folder, "abcd-1234").is_empty());
+        std::fs::remove_dir_all(&folder).ok();
+    }
+
+    /// Film times come from other people's apps. One that is not a number must not cost
+    /// what was already saved with the film.
+    #[test]
+    fn what_was_saved_survives_a_time_that_is_not_a_number() {
+        let folder = std::env::temp_dir().join(format!("lamma-odd-numbers-{}", std::process::id()));
+        let line = |id: u64, movie_time: f64| SavedMessage { id, author: "u2".into(), who: "Karim".into(), text: "salam".into(), movie_time, at: id as i64 };
+        save_chat(&folder, "film", &[line(1, 10.0)]);
+        save_chat(&folder, "film", &[line(2, f64::NAN)]);
+        save_chat(&folder, "film", &[line(3, 30.0)]);
+        let chat = load_chat(&folder, "film");
+
+        let pin = |id: u64, at: f64| Moment { id, at, sticker: crate::net::Sticker::Character(lamma_design::identity::Reaction::ALL[0]), who: "Karim".into(), character: lamma_design::identity::Character::ALL[0], when: 1 };
+        save_moment(&folder, "film", &pin(1, 10.0));
+        save_moment(&folder, "film", &pin(2, f64::INFINITY));
+        save_moment(&folder, "film", &pin(3, 30.0));
+        let moments = load_moments(&folder, "film");
+
+        let place = |who: &str, at: f64| LastPlace { id: who.into(), who: who.into(), identity: Default::default(), at, when: 1 };
+        save_last_place(&folder, "film", place("a", 600.0));
+        save_last_place(&folder, "film", place("b", f64::NAN));
+        let places = save_last_place(&folder, "film", place("c", 30.0));
+        let _ = std::fs::remove_dir_all(&folder);
+
+        assert_eq!(chat.iter().map(|m| m.id).collect::<Vec<_>>(), [1, 2, 3], "the chat saved earlier is gone");
+        assert_eq!(moments.iter().map(|m| m.id).collect::<Vec<_>>().len(), 3, "the moments saved earlier are gone");
+        assert!(["a", "b", "c"].iter().all(|id| places.iter().any(|p| p.id == *id)), "the last places saved earlier are gone");
+        assert!(chat.iter().chain([]).all(|m| m.movie_time.is_finite()) && moments.iter().all(|m| m.at.is_finite()) && places.iter().all(|p| p.at.is_finite()));
+    }
+
+    /// A chat file hurt by an earlier version (a time written as `null`) is read again, and
+    /// a file nobody can read is set aside, not written over.
+    #[test]
+    fn a_file_hurt_before_is_read_again_and_an_unreadable_one_is_kept() {
+        let folder = std::env::temp_dir().join(format!("lamma-hurt-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(folder.join("saved-chat")).unwrap();
+        let hurt = r#"[{"id":1,"author":"u2","who":"Karim","text":"salam","movie_time":912.0,"at":5},{"id":2,"author":"u2","who":"Karim","text":"still here","movie_time":null,"at":6}]"#;
+        std::fs::write(folder.join("saved-chat").join("film.json"), hurt).unwrap();
+        let chat = load_chat(&folder, "film");
+        assert_eq!(chat.iter().map(|m| (m.id, m.movie_time)).collect::<Vec<_>>(), [(1, 912.0), (2, 0.0)]);
+
+        std::fs::write(folder.join("saved-chat").join("other.json"), "[{\"id\":1, and then the disk was full").unwrap();
+        assert!(load_chat(&folder, "other").is_empty());
+        let line = SavedMessage { id: 7, author: "u1".into(), who: "Hussam".into(), text: "a new line".into(), movie_time: 1.0, at: 9 };
+        save_chat(&folder, "other", &[line.clone()]);
+        assert_eq!(load_chat(&folder, "other"), [line]);
+        let aside = folder.join("saved-chat").join("other.json.damaged");
+        assert!(std::fs::read_to_string(&aside).unwrap().contains("and then the disk was full"), "the unreadable file was written over");
+        // Erasing the film's chat erases what was set aside from it, too.
+        std::fs::write(folder.join("history.json.damaged"), "names the film").unwrap();
+        delete_chat(&folder, "other");
+        assert!(!aside.exists() && !folder.join("history.json.damaged").exists());
         std::fs::remove_dir_all(&folder).ok();
     }
 }

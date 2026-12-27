@@ -136,6 +136,12 @@ A profile keeps its own name, history and saved chat. Use one for the second
 window when trying a room on a single computer, so the two windows behave
 like two people.
 
+What Lamma saves (settings, history, friends, saved chat, moments, last
+places, watch lists) is written whole or not at all. A saved file that can't
+be read is never written over: it is set aside beside itself with `.damaged`
+after its name, and a fresh one is started. Erasing history, a film or a
+friend erases those set-aside copies too.
+
 To try a room alone, open two windows:
 
     cargo run --release -- --name Hussam
@@ -243,6 +249,7 @@ runs it too where there is a screen (elsewhere: set `LAMMA_WINDOW_TESTS=1`).
 - `core/src/subs.rs`    subtitle files shared through the room
 - `core/src/history.rs` private watch history
 - `core/src/settings.rs` room settings, personal settings, saved chat
+- `core/src/saved.rs`    how saved files are read and written so nothing is lost
 - `core/src/sync.rs`     the Sync now rules
 - `core/src/fetch.rs`    fetching the movie file from friends in the room
 

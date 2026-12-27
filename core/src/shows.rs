@@ -225,7 +225,9 @@ pub struct EpisodeInfo {
 /// Where a show's opening titles are: marked once, skipped in every later episode.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
 pub struct Intro {
+    #[serde(deserialize_with = "crate::saved::number")]
     pub start: f64,
+    #[serde(deserialize_with = "crate::saved::number")]
     pub length: f64,
 }
 
@@ -277,15 +279,11 @@ pub fn key_for(tmdb_id: Option<u64>, title: &str) -> String {
 
 impl Store {
     pub fn load(folder: &Path) -> Self {
-        std::fs::read(folder.join("shows.json")).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default()
+        crate::saved::read(&folder.join("shows.json"))
     }
 
     pub fn save(&self, folder: &Path) {
-        let _ = std::fs::create_dir_all(folder);
-        let side = folder.join("shows.json.new");
-        if serde_json::to_vec_pretty(self).ok().and_then(|bytes| std::fs::write(&side, bytes).ok()).is_some() {
-            let _ = std::fs::rename(side, folder.join("shows.json"));
-        }
+        let _ = crate::saved::write(&folder.join("shows.json"), self);
     }
 
     /// Once TMDB names a show, what was kept under its file-name key moves to the real one.
