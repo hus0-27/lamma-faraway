@@ -37,8 +37,8 @@ chat or who watches what. It costs nothing on Oracle Cloud's free plan.
 
 4. **Run the setup on the server.** Connect with SSH (`ssh -i the-key ubuntu@IP`), then:
 
-   While the repository is private, copy the script up from your own computer first
-   (run this on your computer, in the project folder):
+   Copy the script up from your own computer first, so that what runs on the server is
+   the script you have in front of you (run this on your computer, in the project folder):
 
    ```sh
    scp -i the-key server/relay/setup.sh ubuntu@IP:
@@ -49,10 +49,6 @@ chat or who watches what. It costs nothing on Oracle Cloud's free plan.
    ```sh
    bash setup.sh lamma-relay.duckdns.org you@example.com
    ```
-
-   (With a public repository, `curl -fsSL
-   https://raw.githubusercontent.com/hus0-27/lamma-faraway/main/server/relay/setup.sh -o setup.sh`
-   on the server does the same as the copy.)
 
    It builds and installs the relay, gets an HTTPS certificate, makes a token so only Lamma
    can use your relay, and starts it (also after every restart). At the end it prints an
@@ -77,6 +73,10 @@ rooms still work, only slower.
 - See whether it's running: `sudo systemctl status lamma-relay`
 - Its messages: `sudo journalctl -u lamma-relay -f`
 - Restart it: `sudo systemctl restart lamma-relay`
-- Update it later: run `setup.sh` again with the same name; the token stays the same.
+- Update it later: copy the newer `setup.sh` up and run it again with the same name. The
+  token stays the same, and the relay starts again with the new version.
+- The relay runs as a user of its own that cannot log in. It may listen on the web's ports
+  and write its certificates in `/var/lib/lamma-relay`; the rest of the server it can only
+  read, or not see at all.
 - Oracle may take back free machines it thinks are unused. Check their current rules for
   "idle" Always Free instances; a relay that's used for film nights may be judged idle.

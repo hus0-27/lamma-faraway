@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Sets up Lamma's own relay on a fresh Ubuntu server (for example Oracle Cloud's free
-# Ampere machine). Run it on the server as a normal user with sudo:
+# Ampere machine). Copy it there from your own copy of the project, then run it on the
+# server as a normal user with sudo:
 #
-#   curl -fsSL https://raw.githubusercontent.com/hus0-27/lamma-faraway/main/server/relay/setup.sh -o setup.sh
-#   bash setup.sh relay.example.duckdns.org you@example.com
+#   scp server/relay/setup.sh ubuntu@IP:                      (on your computer)
+#   bash setup.sh relay.example.duckdns.org you@example.com   (on the server)
 #
 # It installs the relay, gets a free HTTPS certificate from Let's Encrypt, makes a token so
 # only Lamma can use the relay, and starts it now and after every restart. At the end it
@@ -79,6 +80,28 @@ Restart=always
 RestartSec=3
 AmbientCapabilities=CAP_NET_BIND_SERVICE
 LimitNOFILE=65536
+# The relay may listen on the web's ports and keep its certificates in its own folder.
+# The rest of the machine it can only read, or not see at all.
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/lamma-relay
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+SystemCallArchitectures=native
+UMask=0077
 
 [Install]
 WantedBy=multi-user.target
@@ -87,16 +110,39 @@ UNIT
 echo "== Open the ports on this machine (80, 443 TCP and 7842 UDP)"
 # Oracle's Ubuntu images block everything but SSH in iptables; the cloud's own firewall
 # (the "security list") must allow the same ports too: see README.md.
+# Each door goes just above the first rule that turns everyone else away. A machine with
+# no such rule gets the doors at the end of its list.
 for rule in "-p tcp --dport 80" "-p tcp --dport 443" "-p udp --dport 7842"; do
   # shellcheck disable=SC2086
-  sudo iptables -C INPUT $rule -j ACCEPT 2>/dev/null || sudo iptables -I INPUT 5 $rule -j ACCEPT
+  if ! sudo iptables -C INPUT $rule -j ACCEPT 2>/dev/null; then
+    before="$(sudo iptables -L INPUT -n --line-numbers | awk '($2 == "REJECT" || $2 == "DROP") && !found { print $1; found = 1 }')"
+    if [[ -n "$before" ]]; then
+      # shellcheck disable=SC2086
+      sudo iptables -I INPUT "$before" $rule -j ACCEPT
+    else
+      # shellcheck disable=SC2086
+      sudo iptables -A INPUT $rule -j ACCEPT
+    fi
+  fi
 done
 sudo netfilter-persistent save
 
 sudo systemctl daemon-reload
-sudo systemctl enable --now lamma-relay
-sleep 5
+sudo systemctl enable lamma-relay
+# Start it, or start it again: a relay that was already running takes the new version now.
+sudo systemctl restart lamma-relay
+sleep 8
 sudo systemctl --no-pager status lamma-relay | head -n 5 || true
+restarts="$(systemctl show -p NRestarts --value lamma-relay 2>/dev/null || echo 0)"
+if ! systemctl is-active --quiet lamma-relay || [[ "${restarts:-0}" != "0" ]]; then
+  echo
+  echo "The relay did not stay up. Its last messages:"
+  sudo journalctl -u lamma-relay -n 20 --no-pager || true
+  echo
+  echo "Nothing is lost: Lamma keeps using the public relays. Keep these lines for"
+  echo "whoever helps you with the server."
+  exit 1
+fi
 
 echo
 echo "Done. Put this in Lamma (Settings > Sharing > Relay server):"
