@@ -172,6 +172,19 @@ pub struct Download {
     refused: AtomicBool,
 }
 
+/// How many films may share one name in the folder: "Film.mkv", "Film (2).mkv", and so on.
+const SAME_NAME: usize = 99;
+
+/// What a fetch finds under the name it wants.
+enum Found {
+    /// Nothing: the file is made new.
+    Free,
+    /// The unfinished fetch of this very film: these pieces are in.
+    Unfinished(Vec<bool>),
+    /// This very film, whole.
+    Whole,
+}
+
 #[derive(Serialize, Deserialize)]
 struct Marker {
     fingerprint: String,
@@ -217,28 +230,53 @@ pub fn film_name(offered: &str) -> String {
 
 impl Download {
     /// Start, or pick up again, fetching a file into `folder`.
+    ///
+    /// The friend's app says how the film is called. A file that is already in the folder
+    /// under that name is never written to, unless it is the unfinished fetch of this very film: the new film is saved
+    /// beside it as "Name (2).mkv". If this very film is already there, whole, it is used
+    /// as it is and nothing is fetched.
     pub fn create(folder: &Path, name: &str, size: u64, fingerprint: &str) -> std::io::Result<Arc<Self>> {
         std::fs::create_dir_all(folder)?;
-        let path = folder.join(film_name(name));
         let pieces = size.div_ceil(PIECE) as usize;
-        let marker: Option<Marker> = std::fs::read(marker_path(&path)).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok());
-        let mut have = match marker {
+        let wanted = film_name(name);
+        let (stem, ending) = wanted.rsplit_once('.').unwrap_or((&wanted, "mkv"));
+        let place = (1..=SAME_NAME).find_map(|n| {
+            let path = folder.join(if n == 1 { wanted.clone() } else { format!("{stem} ({n}).{ending}") });
+            let marker: Option<Marker> = std::fs::read(marker_path(&path)).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok());
+            // A link under that name leads to someone's file: it counts as taken.
+            let found = match (path.symlink_metadata(), marker) {
+                (Err(_), _) => Found::Free,
+                (Ok(there), Some(m)) if there.is_file() && m.fingerprint == fingerprint && m.size == size && m.have.len() == pieces => Found::Unfinished(m.have),
+                (Ok(there), None) if there.is_file() && there.len() == size && crate::media::LocalFile::open(&path.to_string_lossy()).is_ok_and(|film| film.fingerprint == fingerprint) => Found::Whole,
+                _ => return None,
+            };
+            Some((path, found))
+        });
+        let Some((path, found)) = place else { return Err(std::io::ErrorKind::AlreadyExists.into()) };
+        let (file, mut have) = match found {
+            Found::Free => {
+                let file = OpenOptions::new().read(true).write(true).create_new(true).open(&path)?;
+                // Pieces arrive out of order (the end of the film comes early). On Windows a
+                // plain file would be filled with zeros up to each piece first, which for a big
+                // film takes minutes; a sparse file skips that.
+                #[cfg(windows)]
+                mark_sparse(&file);
+                file.set_len(size)?;
+                (file, vec![false; pieces])
+            }
             // Pick up where an earlier fetch of the same file stopped.
-            Some(m) if m.fingerprint == fingerprint && m.size == size && m.have.len() == pieces && path.exists() => m.have,
-            _ => vec![false; pieces],
+            Found::Unfinished(have) => {
+                let file = OpenOptions::new().read(true).write(true).open(&path)?;
+                file.set_len(size)?;
+                (file, have)
+            }
+            Found::Whole => (File::open(&path)?, vec![true; pieces]),
         };
         // A start that arrived earlier is looked at like one that arrives now: if it is
         // not a film's, nothing of the earlier fetch is used.
         if have.first() == Some(&true) && !crate::media::start_of(&path.to_string_lossy()).is_ok_and(|start| crate::media::can_be_a_film(&start)) {
             have = vec![false; pieces];
         }
-        let file = OpenOptions::new().read(true).write(true).create(true).truncate(false).open(&path)?;
-        // Pieces arrive out of order (the end of the film comes early). On Windows a
-        // plain file would be filled with zeros up to each piece first, which for a big
-        // film takes minutes; a sparse file skips that.
-        #[cfg(windows)]
-        mark_sparse(&file);
-        file.set_len(size)?;
         let done = have.iter().enumerate().filter(|(_, h)| **h).map(|(i, _)| piece_len(size, i)).sum();
         let download = Arc::new(Self {
             fingerprint: fingerprint.to_string(),
@@ -568,11 +606,59 @@ mod tests {
         drop(first);
         let again = Download::create(&folder, "a.mkv", size, "aaaa-bbbb").unwrap();
         assert_eq!(again.progress(), (PIECE, size));
-        // A different movie under the same name starts over.
+        // A different movie under the same name starts from nothing, in a file of its own:
+        // the unfinished one stays as it is, and is picked up again later.
         let other = Download::create(&folder, "a.mkv", size, "cccc-dddd").unwrap();
         assert_eq!(other.progress().0, 0);
+        assert_eq!((again.path.clone(), other.path.clone()), (folder.join("a.mkv"), folder.join("a (2).mkv")));
+        drop((again, other));
+        assert_eq!(Download::create(&folder, "a.mkv", size, "aaaa-bbbb").unwrap().progress(), (PIECE, size));
+        assert_eq!(Download::create(&folder, "a.mkv", size, "cccc-dddd").unwrap().path, folder.join("a (2).mkv"));
         std::fs::remove_dir_all(&folder).ok();
     }
+
+    /// A film that is already in the folder under that name is someone's file: a fetch of
+    /// another film with the same name leaves it as it is.
+    #[test]
+    fn a_fetch_leaves_a_file_that_was_already_there() {
+        let folder = std::env::temp_dir().join(format!("lamma-kept-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("Wedding.mkv"), b"the only copy of this film").unwrap();
+        let download = Download::create(&folder, "Wedding.mkv", 5, "aaaa-bbbb").unwrap();
+        assert_eq!(std::fs::read(folder.join("Wedding.mkv")).unwrap(), b"the only copy of this film", "the file that was there was cut to the new film's size");
+        assert_eq!(download.path, folder.join("Wedding (2).mkv"), "the new film must get a name of its own");
+        // Not through a link either: what a link under that name leads to is someone's file.
+        #[cfg(unix)]
+        {
+            std::fs::write(folder.join("elsewhere"), b"another file altogether").unwrap();
+            std::os::unix::fs::symlink(folder.join("elsewhere"), folder.join("Linked.mkv")).unwrap();
+            let linked = Download::create(&folder, "Linked.mkv", 5, "aaaa-bbbb").unwrap();
+            assert_eq!(linked.path, folder.join("Linked (2).mkv"));
+            assert_eq!(std::fs::read(folder.join("elsewhere")).unwrap(), b"another file altogether");
+        }
+        std::fs::remove_dir_all(&folder).ok();
+    }
+
+    /// The very film that is asked for, already in the folder and whole, is used as it is.
+    #[test]
+    fn a_film_that_is_already_there_whole_is_not_fetched_again() {
+        let folder = std::env::temp_dir().join(format!("lamma-whole-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        let film: Vec<u8> = (0..2 * PIECE as usize + 77).map(|i| (i % 251) as u8).collect();
+        std::fs::write(folder.join("Film.mkv"), &film).unwrap();
+        let (size, fingerprint) = crate::media::fingerprint(&folder.join("Film.mkv").to_string_lossy()).unwrap();
+        let download = Download::create(&folder, "Film.mkv", size, &fingerprint).unwrap();
+        assert!(download.complete() && download.path == folder.join("Film.mkv") && download.next_piece().is_none());
+        assert_eq!(std::fs::read(folder.join("Film.mkv")).unwrap(), film);
+        // The same name and size with another film in it is another film.
+        let other = Download::create(&folder, "Film.mkv", size, "cccc-dddd").unwrap();
+        assert!(!other.complete() && other.path == folder.join("Film (2).mkv"));
+        assert_eq!(std::fs::read(folder.join("Film.mkv")).unwrap(), film);
+        std::fs::remove_dir_all(&folder).ok();
+    }
+
 
     /// The other side chooses the name. Whatever it is, what lands in the films folder is
     /// a video file and nothing a double click would run.
