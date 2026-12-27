@@ -220,7 +220,8 @@ impl App {
             (true, None) => "When two computers can't connect directly, films go through a free public relay, which is slow. A relay of your own is much faster: see the setup guide in the project.".to_string(),
         };
         common::setting_row(ui, "Relay server", &note, false, |_| {});
-        let draft = self.relay_draft.get_or_insert_with(|| self.session.prefs.relay.clone());
+        // The box shows the address without its token: once saved, a token stays out of sight.
+        let draft = self.relay_draft.get_or_insert_with(|| lamma_core::net::relay_shown(&self.session.prefs.relay).to_string());
         let mut save = false;
         let mut check = false;
         ui.horizontal(|ui| {
@@ -240,18 +241,20 @@ impl App {
         }
         ui.add_space(14.0);
         if check {
-            let url = self.relay_draft.clone().unwrap_or_default();
+            let url = lamma_core::net::relay_to_keep(&self.relay_draft.clone().unwrap_or_default(), &self.session.prefs.relay);
             self.relay_check = Some(match lamma_core::net::check_relay(&url) {
-                Ok(()) => (true, format!("{} answered. Save it to use it.", url.trim())),
+                Ok(()) => (true, format!("{} answered. Save it to use it.", lamma_core::net::relay_shown(&url))),
                 Err(error) => (false, error),
             });
         }
         if save {
-            let url = self.relay_draft.clone().unwrap_or_default().trim().trim_end_matches('/').to_string();
+            let url = lamma_core::net::relay_to_keep(&self.relay_draft.clone().unwrap_or_default(), &self.session.prefs.relay);
             if url.is_empty() || url.starts_with("https://") {
+                let hidden = url.contains("?token=");
+                self.relay_draft = Some(lamma_core::net::relay_shown(&url).to_string());
                 self.session.prefs.relay = url;
                 self.save_prefs();
-                self.relay_check = Some((true, "Saved. It's used the next time Lamma opens.".into()));
+                self.relay_check = Some((true, if hidden { "Saved, with its token kept out of sight. It's used the next time Lamma opens." } else { "Saved. It's used the next time Lamma opens." }.into()));
             } else {
                 self.relay_check = Some((false, "A relay address starts with https://".into()));
             }

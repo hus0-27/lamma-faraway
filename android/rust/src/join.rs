@@ -15,6 +15,12 @@ use lamma_design::{bidi, theme, tokens::color, tokens::radius};
 /// What comes before the code in an invite link, on the website and in `lamma://join/` alike.
 const LINK: &str = "/join/";
 
+/// Whether a text that is about to be copied holds an invite link. The link is the room's
+/// key, so Android is asked to keep it out of its preview of what was copied.
+pub fn holds_invite(text: &str) -> bool {
+    text.contains(LINK)
+}
+
 pub struct Join {
     pub open: bool,
     sheet: Sheet,
@@ -293,6 +299,17 @@ mod tests {
     fn code() -> String {
         let friend = format!("58{}", "66".repeat(31));
         net::rejoin_code(&"a".repeat(53), &[friend]).unwrap()
+    }
+
+    /// What "Copy invite" copies is marked private on the phone; other words would not be.
+    #[test]
+    fn a_copied_invite_is_told_apart_from_other_words() {
+        let link = net::invite_link_with_poster(&code(), "Ana", Some("The Long Ridge"), 2, None);
+        assert!(holds_invite(&link), "{link}");
+        assert!(holds_invite(&format!("lamma://join/{}", code())));
+        for words in ["", "Film at nine!", "https://relay.example.com", "The Long Ridge (2024)"] {
+            assert!(!holds_invite(words), "{words}");
+        }
     }
 
     #[test]

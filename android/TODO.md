@@ -51,6 +51,9 @@ Still to try:
 - [ ] After 0.3.1 (`offer.rs`, seen only in the pictures the tests make): a file shared to Lamma from
   another app opens the sheet "Share this with the room?". Share sends it; Not now, the back button
   and a swipe down do not. A file picked from the room's own sheet is sent without the question.
+- [ ] After 0.3.1: Copy invite, on Android 13 or newer: the small preview of what was copied shows dots,
+  and the link still pastes whole in a chat app. In "Your own relay", an address saved with a token
+  comes back without it, and Check it and Save still work.
 
 Seen once or twice, not explained:
 

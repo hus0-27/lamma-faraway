@@ -152,6 +152,8 @@ fn ask(env: &mut JNIEnv, density: f32, ask: Ask) {
         }
         Ask::Paste => 6,
         Ask::Copy(text) => {
+            // An invite link is marked private (`MainActivity.copy`).
+            how = i32::from(crate::join::holds_invite(&text));
             words = text;
             7
         }

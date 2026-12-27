@@ -30,7 +30,8 @@ pub fn shown(address: &str) -> &str {
 
 impl App {
     pub fn open_relay(&mut self) {
-        self.relay = Relay { words: self.session.prefs.relay.clone(), ..Default::default() };
+        // The box shows the address without its token: once saved, a token stays out of sight.
+        self.relay = Relay { words: net::relay_shown(&self.session.prefs.relay).to_string(), ..Default::default() };
         self.open_over(crate::room::Over::Relay);
     }
 
@@ -62,7 +63,7 @@ impl App {
         if widgets::button(&mut at, "Check it", None, Kind::Secondary, None, !asking && !tidy(&self.relay.words).is_empty()).clicked() {
             self.typing.close(&mut self.asks);
             let (tell, answer) = channel();
-            let (address, ctx) = (tidy(&self.relay.words), ui.ctx().clone());
+            let (address, ctx) = (net::relay_to_keep(&self.relay.words, &self.session.prefs.relay), ui.ctx().clone());
             // It may take some seconds to answer, or never do.
             std::thread::spawn(move || {
                 let said = match net::check_relay(&address) {
@@ -76,18 +77,24 @@ impl App {
         }
         let save = Rect::from_min_size(check.left_bottom() + vec2(0.0, 10.0), vec2(row.width(), BUTTON_H));
         let mut at = ui.new_child(UiBuilder::new().id_salt("save").max_rect(save));
-        let address = tidy(&self.relay.words);
+        let address = net::relay_to_keep(&self.relay.words, &self.session.prefs.relay);
         if widgets::button(&mut at, "Save", None, Kind::Primary, None, address != self.session.prefs.relay).clicked() {
             self.typing.close(&mut self.asks);
-            self.relay.said = Some(if address.is_empty() || address.starts_with("https://") {
-                self.session.prefs.relay = address;
-                self.session.save_prefs();
-                (true, "Saved. It's used the next time Lamma starts.".into())
-            } else {
-                (false, "A relay address starts with https://".into())
-            });
+            self.relay.said = Some(self.save_relay(address));
         }
         ui.allocate_rect(save, Sense::hover());
+    }
+
+    /// Keeps the address, and takes a token that was typed back out of the box.
+    fn save_relay(&mut self, address: String) -> (bool, String) {
+        if !address.is_empty() && !address.starts_with("https://") {
+            return (false, "A relay address starts with https://".into());
+        }
+        let hidden = address.contains("?token=");
+        self.relay.words = net::relay_shown(&address).to_string();
+        self.session.prefs.relay = address;
+        self.session.save_prefs();
+        (true, if hidden { "Saved, with its token kept out of sight. It's used the next time Lamma starts." } else { "Saved. It's used the next time Lamma starts." }.into())
     }
 }
 
@@ -100,5 +107,31 @@ mod tests {
         assert_eq!(tidy(" https://relay.example.com/ "), "https://relay.example.com");
         assert_eq!(shown("https://relay.example.com/?token=abc"), "relay.example.com");
         assert_eq!(shown(""), "");
+    }
+
+    /// The box opens without the token, and a relay saved again as the box shows it keeps the
+    /// token it had. A token that is typed leaves the box once it is saved.
+    #[test]
+    fn the_box_never_shows_a_saved_token() {
+        let folder = std::env::temp_dir().join(format!("lamma-relay-box-{}", std::process::id()));
+        std::fs::remove_dir_all(&folder).ok();
+        std::fs::create_dir_all(&folder).unwrap();
+        let mut app = App::new(&egui::Context::default(), Err("no player here".into()), folder.clone());
+        app.session.prefs.relay = "https://relay.example.com/?token=abc".into();
+        app.open_relay();
+        assert_eq!(app.relay.words, "https://relay.example.com");
+        let kept = net::relay_to_keep(&app.relay.words, &app.session.prefs.relay);
+        assert_eq!(app.save_relay(kept).0, true);
+        assert_eq!(app.session.prefs.relay, "https://relay.example.com/?token=abc");
+        // Another relay, typed with its token.
+        let said = app.save_relay("https://other.example.com/?token=xyz".into());
+        assert!(said.0 && said.1.contains("out of sight") && !said.1.contains("xyz"), "{}", said.1);
+        assert_eq!(app.relay.words, "https://other.example.com");
+        assert_eq!(app.session.prefs.relay, "https://other.example.com/?token=xyz");
+        assert_eq!(app.save_relay("relay.example.com".into()).0, false);
+        assert_eq!(app.session.prefs.relay, "https://other.example.com/?token=xyz");
+        assert_eq!(app.save_relay(String::new()).0, true);
+        assert_eq!(app.session.prefs.relay, "");
+        std::fs::remove_dir_all(&folder).ok();
     }
 }

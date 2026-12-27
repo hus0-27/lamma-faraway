@@ -414,6 +414,24 @@ fn relay_mode() -> Result<Option<RelayMode>, String> {
 }
 
 /// Ask a relay whether it's up (its health page), for the Settings check.
+/// A relay's address as it may be shown, or put in the box in Settings: without the token
+/// that lets Lamma in to a private relay.
+pub fn relay_shown(address: &str) -> &str {
+    address.trim().split("?token=").next().unwrap_or_default().trim_end_matches('/')
+}
+
+/// What to keep when `typed` is saved over the address kept so far. The same relay typed
+/// without a token keeps the token it had, so the box never has to show it again. Another
+/// relay, or this one typed with a token of its own, is kept as typed.
+pub fn relay_to_keep(typed: &str, kept: &str) -> String {
+    let typed = typed.trim().trim_end_matches('/');
+    // "?token=" with nothing after it takes a token away.
+    if let Some(address) = typed.strip_suffix("?token=") {
+        return address.trim_end_matches('/').to_string();
+    }
+    if !typed.is_empty() && !typed.contains("?token=") && typed == relay_shown(kept) { kept.to_string() } else { typed.to_string() }
+}
+
 pub fn check_relay(url: &str) -> Result<(), String> {
     let base = url.trim().split("?token=").next().unwrap_or("").trim_end_matches('/');
     if !base.starts_with("https://") {
@@ -762,6 +780,25 @@ impl Voice {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The box in Settings shows a relay without its token, and saving what the box shows
+    /// keeps the token. Only another relay, or a token typed anew, changes what is kept.
+    #[test]
+    fn a_saved_relays_token_stays_out_of_the_box() {
+        let kept = "https://relay.example.com/?token=Ab12cd34";
+        assert_eq!(relay_shown(kept), "https://relay.example.com");
+        assert_eq!(relay_shown(" https://relay.example.com/ "), "https://relay.example.com");
+        assert_eq!(relay_shown(""), "");
+        for typed in ["https://relay.example.com", " https://relay.example.com/ "] {
+            assert_eq!(relay_to_keep(typed, kept), kept, "{typed:?}");
+        }
+        assert_eq!(relay_to_keep("https://relay.example.com/?token=New99", kept), "https://relay.example.com/?token=New99");
+        assert_eq!(relay_to_keep("https://relay.example.com/?token=", kept), "https://relay.example.com", "a token is taken away by typing none");
+        assert_eq!(relay_to_keep("https://other.example.com/", kept), "https://other.example.com");
+        assert_eq!(relay_to_keep("", kept), "", "an empty box means no relay of one's own");
+        assert_eq!(relay_to_keep("https://relay.example.com/", ""), "https://relay.example.com");
+        assert_eq!(relay_to_keep("", ""), "");
+    }
 
     fn wait<T>(net: &Net, what: &str, mut pick: impl FnMut(NetEvent) -> Option<T>) -> T {
         let deadline = Instant::now() + Duration::from_secs(20);

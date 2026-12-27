@@ -4,6 +4,7 @@ import android.Manifest;
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.ClipData;
+import android.content.ClipDescription;
 import android.content.ClipboardManager;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -23,6 +24,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.Parcelable;
+import android.os.PersistableBundle;
 import android.provider.DocumentsContract;
 import android.provider.OpenableColumns;
 import android.provider.Settings;
@@ -242,7 +244,7 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
             case 4 -> holdBack(how != 0);
             case 5 -> pickFilm(text);
             case 6 -> paste();
-            case 7 -> getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("Lamma", text));
+            case 7 -> copy(text, how != 0);
             case 8 -> startActivity(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text), null));
             case 9 -> Native.phone(getFilesDir().getUsableSpace(), getSystemService(ConnectivityManager.class).isActiveNetworkMetered());
             case 10 -> startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), PICK_FILE);
@@ -448,6 +450,20 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
         // It may live in the cloud: never wait for it here.
         if (request == PICK_FILE) new Thread(() -> bringFile(picked, true)).start();
         if (request == PICK_FILM) new Thread(() -> bringFilm(picked)).start();
+    }
+
+    /**
+     * Copies text for pasting elsewhere. An invite link is the room's key, so it is marked private:
+     * Android's small preview of what was copied then shows dots instead of the link.
+     */
+    private void copy(String text, boolean secret) {
+        ClipData clip = ClipData.newPlainText("Lamma", text);
+        if (secret) {
+            PersistableBundle more = new PersistableBundle();
+            more.putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true);
+            clip.getDescription().setExtras(more);
+        }
+        getSystemService(ClipboardManager.class).setPrimaryClip(clip);
     }
 
     /** A film stays where it is. Rust gets its address, with its folders and name after "#/". */
