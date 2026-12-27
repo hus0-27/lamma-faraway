@@ -40,6 +40,10 @@ After that, on Hussam's wish: the timeline has its dot back for the finger, and 
 the same pile, as on the desktop.
 
 Still to try:
+- The paintings of 27 December: one of three while Lamma starts (never the same twice in a row,
+  none over a friend's invitation, none when Lamma was still running), and the curtain at the top
+  of the lobby (the llama for a moment, then empty, then a fade to the film's picture). Seen only
+  in pictures made without a phone so far; the start painting not at all.
 
 - [ ] Another app's music, on a phone that lets one app play at a time. The A36 has Samsung's "several
   apps at once" switched on, so Android never tells Lamma about the music and both play.

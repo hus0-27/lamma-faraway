@@ -38,6 +38,7 @@ mod behind;
 #[cfg(feature = "check")]
 mod check;
 mod controls;
+mod curtain;
 mod field;
 mod friends;
 mod home;

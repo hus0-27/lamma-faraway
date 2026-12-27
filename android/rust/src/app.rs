@@ -1,6 +1,7 @@
 //! Everything the phone app keeps between frames, and which screen shows.
 
 use crate::behind::{Behind, Card, Outside};
+use crate::curtain::Curtain;
 use crate::field::{Typed, Typing, Writing};
 use crate::home::{self, Home};
 use crate::invite::{Invite, Ring};
@@ -110,8 +111,7 @@ pub struct App {
     pub overs: Overs,
     /// What Android last said about its storage and connection.
     pub phone: Option<Phone>,
-    /// The landscape behind a lobby without a picture of its own.
-    pub ridge: Option<TextureHandle>,
+    pub curtain: Curtain,
     /// Where notices sit on this screen, when not above the bottom bar.
     pub toasts_above: Option<f32>,
     /// Over the film they hang from this line instead, with the newest one lowest.
@@ -181,7 +181,7 @@ impl App {
             pretend: None,
             overs: Overs::default(),
             phone: None,
-            ridge: None,
+            curtain: Curtain::default(),
             toasts_above: None,
             toasts_below: None,
             toasts_at: 0.0,
@@ -210,7 +210,7 @@ impl App {
         self.home = Home::default();
         self.posters.clear();
         self.veil = None;
-        self.ridge = None;
+        self.curtain = Curtain::default();
         self.me.pictures_lost();
         self.watch.pictures_lost();
         // It may be a new window, which knows nothing of what the old one was asked.
@@ -230,6 +230,8 @@ impl App {
             self.session.unread = 0;
         }
         self.session.tick(ctx);
+        let wanted = self.in_or_entering() && self.session.backdrop.is_none();
+        self.curtain.tend(ctx, self.session.in_room(), wanted, self.session.player_showing());
         self.mind_drift();
         self.mind_updates(ctx);
         // The core only looks at connections while in a room, so a notice about someone we lost

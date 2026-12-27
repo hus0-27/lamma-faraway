@@ -21,6 +21,7 @@ The tests run on a computer:
 | `rust/src/join.rs` | joining with a code or an invite link |
 | `rust/src/lists.rs` | watch lists with friends, and what other apps share with Lamma |
 | `rust/src/lobby.rs` | the lobby |
+| `rust/src/curtain.rs` | the curtain at its top until the film's picture is there |
 | `rust/src/skips.rs` | the scenes a room skips |
 | `rust/src/room.rs` | what opens over a room: leaving, settings, getting the film, chat, sound and subtitles |
 | `rust/src/watch.rs` | the film, its room and its chat, upright and sideways |
@@ -35,7 +36,7 @@ The tests run on a computer:
 | `rust/src/field.rs` | a text box; Android's own box sits over it while someone types |
 | `rust/src/friends.rs` | friends on Home, the sheet about one, asking them over |
 | `rust/src/invite.rs` | a friend's invitation: the full-screen scene, and ringing while Lamma is off the screen |
-| `app/.../MainActivity.java` | the window: files, sharing, typing, turning the screen |
+| `app/.../MainActivity.java` | the window: the painting while Lamma starts, files, sharing, typing, turning the screen |
 | `app/.../RoomService.java` | keeps a room open in the background, with the film's buttons on a notification |
 | `app/.../WaitService.java` | keeps Lamma reachable outside a room, so friends can ask you over |
 | `app/.../Invitation.java` | rings: the invitation's notification, and the way in front of the lock screen |

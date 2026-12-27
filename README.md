@@ -210,6 +210,7 @@ runs it too where there is a screen (elsewhere: set `LAMMA_WINDOW_TESTS=1`).
 - `src/ui_settings.rs` settings and the identity page
 - `src/ui_common.rs`   buttons, toggles and other shared controls
 - `src/emoji.rs`       emoji and character stickers inside chat text
+- `src/curtain.rs`     the painted curtain and how it opens
 - `src/art.rs`         lobby backdrop, identity doodles, TMDB mark
 - `assets/art/`        those pictures, from the design canvas (TMDB mark from
                        TMDB's logos page, via Simple Icons)

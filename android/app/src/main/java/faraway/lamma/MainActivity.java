@@ -12,6 +12,7 @@ import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.graphics.Insets;
 import android.graphics.Typeface;
+import android.graphics.drawable.Drawable;
 import android.graphics.fonts.Font;
 import android.graphics.fonts.FontFamily;
 import android.net.ConnectivityManager;
@@ -27,6 +28,7 @@ import android.provider.Settings;
 import android.text.Editable;
 import android.text.InputType;
 import android.text.TextWatcher;
+import android.util.DisplayMetrics;
 import android.util.Log;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -37,9 +39,11 @@ import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.view.inputmethod.EditorInfo;
+import android.view.animation.LinearInterpolator;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.window.OnBackInvokedCallback;
 import android.window.OnBackInvokedDispatcher;
 import androidx.core.content.FileProvider;
@@ -47,6 +51,7 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.util.Random;
 import javax.microedition.khronos.egl.EGLConfig;
 import javax.microedition.khronos.opengles.GL10;
 
@@ -59,6 +64,8 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
 
     /** The window on the screen, if any. */
     private static MainActivity shown;
+    /** A painting has greeted them since Lamma started. */
+    private static boolean greeted;
 
     GLSurfaceView surface;
     private final Handler later = new Handler(Looper.getMainLooper());
@@ -74,6 +81,8 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
     /** Turned by a button: sideways (true), upright (false), or not (null). */
     private Boolean wanted;
     private OrientationEventListener turned;
+    /** Over everything, until Rust has drawn its first picture. */
+    private volatile ImageView painting;
 
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
@@ -84,6 +93,9 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
                 | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
         }
         if (Build.VERSION.SDK_INT >= 29) getWindow().setNavigationBarContrastEnforced(false);
+        // Not over a friend's invitation, and not again while Lamma still runs.
+        if (saved == null && !greeted && !getIntent().hasExtra(Invitation.FROM)) painting = painting();
+        greeted = true;
         Native.app = getApplicationContext();
         Native.init(Native.app, getFilesDir().getPath());
 
@@ -103,6 +115,7 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
         FrameLayout root = new FrameLayout(this);
         root.addView(surface);
         root.addView(box, new FrameLayout.LayoutParams(0, 0, Gravity.TOP | Gravity.LEFT));
+        if (painting != null) root.addView(painting);
         root.setOnApplyWindowInsetsListener((v, in) -> edges(in));
         setContentView(root);
         if (Build.VERSION.SDK_INT >= 33) back = Native::back;
@@ -115,6 +128,43 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         arrived(intent);
+    }
+
+    /** One of the three, never the same twice in a row, slowly coming closer. It is unpacked beside the start, which never waits for it. */
+    // shortcut: it does not move on to the next painting after 6 s, for when a start ever takes that long
+    private ImageView painting() {
+        int[] all = {R.drawable.splash_door, R.drawable.splash_late, R.drawable.splash_seat};
+        float[][] towards = {{.58f, .62f}, {.55f, .40f}, {.50f, .62f}};
+        Random dice = new Random();
+        SharedPreferences kept = getPreferences(MODE_PRIVATE);
+        int which = (kept.getInt("last painting", dice.nextInt(all.length)) + 1 + dice.nextInt(all.length - 1)) % all.length;
+        kept.edit().putInt("last painting", which).apply();
+
+        ImageView view = new ImageView(this);
+        view.setBackgroundColor(getColor(R.color.night));
+        DisplayMetrics screen = getResources().getDisplayMetrics();
+        // Above and below it a tall screen goes on in the night the painting fades into.
+        boolean tall = screen.heightPixels * 9 >= screen.widthPixels * 16;
+        view.setScaleType(tall ? ImageView.ScaleType.FIT_CENTER : ImageView.ScaleType.CENTER_CROP);
+        view.setPivotX(screen.widthPixels * towards[which][0]);
+        view.setPivotY(screen.heightPixels * towards[which][1]);
+        // For someone who wants less motion it stands still.
+        if (Settings.Global.getFloat(getContentResolver(), Settings.Global.ANIMATOR_DURATION_SCALE, 1f) != 0f) {
+            view.animate().scaleX(1.075f).scaleY(1.075f).setDuration(7400).setInterpolator(new LinearInterpolator());
+        }
+        new Thread(() -> {
+            Drawable picture = getDrawable(all[which]);
+            runOnUiThread(() -> view.setImageDrawable(picture));
+        }).start();
+        return view;
+    }
+
+    /** Rust's first picture is there: away with the painting. */
+    private void uncover() {
+        ImageView view = painting;
+        if (view == null) return;
+        painting = null;
+        view.animate().alpha(0f).setDuration(300).withEndAction(() -> ((FrameLayout) view.getParent()).removeView(view));
     }
 
     /** Once, when there is a friend who could ask us over. Android remembers the answer. */
@@ -186,6 +236,7 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
 
     @Override public void onDrawFrame(GL10 gl) {
         int wait = Native.draw();
+        if (painting != null) later.post(this::uncover);
         if (wait == 0) {
             surface.requestRender();
         } else if (wait > 0) {
