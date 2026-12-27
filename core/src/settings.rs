@@ -159,17 +159,38 @@ pub fn load_last_places(folder: &Path, fingerprint: &str) -> Vec<LastPlace> {
     crate::saved::read(&places_file(folder, fingerprint))
 }
 
-/// Keep `place` as that person's last place in this film, replacing an older one. Returns the
-/// whole list. A place older than the one kept is ignored.
-pub fn save_last_place(folder: &Path, fingerprint: &str, place: LastPlace) -> Vec<LastPlace> {
-    let mut all = load_last_places(folder, fingerprint);
-    if all.iter().any(|p| p.id == place.id && p.when > place.when) {
-        return all;
+/// A film keeps this many people's last places, this many moments and this many lines of
+/// saved chat: far more than friends make, so that a program in the room cannot fill the
+/// disk. When moments or chat are full, nothing more is added (what is there stays).
+pub const MOST_PLACES: usize = 64;
+pub const MOST_MOMENTS: usize = 500;
+pub const MOST_CHAT: usize = 5000;
+
+/// Keep each of `places` as that person's last place in this film, replacing an older one.
+/// Returns the whole list. A place older than the one kept is ignored, and one said to be
+/// from later than `now` counts as from now. Of more than `MOST_PLACES`, the newest stay.
+pub fn save_last_places(folder: Option<&Path>, fingerprint: &str, had: &[LastPlace], places: Vec<LastPlace>, now: i64) -> Vec<LastPlace> {
+    let mut all = match folder {
+        Some(folder) => load_last_places(folder, fingerprint),
+        None => had.to_vec(),
+    };
+    let before = all.clone();
+    for mut place in places {
+        place.when = place.when.min(now);
+        if all.iter().any(|p| p.id == place.id && p.when > place.when) {
+            continue;
+        }
+        all.retain(|p| p.id != place.id);
+        all.push(place);
     }
-    all.retain(|p| p.id != place.id);
-    all.push(place);
+    if all.len() > MOST_PLACES {
+        all.sort_by_key(|p| std::cmp::Reverse(p.when));
+        all.truncate(MOST_PLACES);
+    }
     all.sort_by(|a, b| a.at.total_cmp(&b.at));
-    let _ = crate::saved::write(&places_file(folder, fingerprint), &all);
+    if let (Some(folder), true) = (folder, all != before) {
+        let _ = crate::saved::write(&places_file(folder, fingerprint), &all);
+    }
     all
 }
 
@@ -185,7 +206,7 @@ pub fn load_moments(folder: &Path, fingerprint: &str) -> Vec<Moment> {
 /// Add a moment to a film's file; one already there is not added twice.
 pub fn save_moment(folder: &Path, fingerprint: &str, moment: &Moment) {
     let mut all = load_moments(folder, fingerprint);
-    if all.iter().any(|m| m.id == moment.id) {
+    if all.len() >= MOST_MOMENTS || all.iter().any(|m| m.id == moment.id) {
         return;
     }
     all.push(moment.clone());
@@ -238,10 +259,16 @@ pub fn load_chat(folder: &Path, fingerprint: &str) -> Vec<SavedMessage> {
 /// a message is never stored twice.
 pub fn save_chat(folder: &Path, fingerprint: &str, messages: &[SavedMessage]) {
     let mut all = load_chat(folder, fingerprint);
+    let mut known: std::collections::HashSet<u64> = all.iter().map(|m| m.id).collect();
+    let before = all.len();
     for message in messages {
-        if !all.iter().any(|m| m.id == message.id) {
+        if all.len() < MOST_CHAT && known.insert(message.id) {
             all.push(message.clone());
         }
+    }
+    // Nothing new: the file is left as it is.
+    if all.len() == before {
+        return;
     }
     all.sort_by_key(|m| m.at);
     let _ = crate::saved::write(&chat_file(folder, fingerprint), &all);
@@ -273,6 +300,7 @@ mod tests {
         let folder = std::env::temp_dir().join(format!("lamma-places-{}", std::process::id()));
         let id = lamma_design::identity::Identity::default();
         let place = |who: &str, at: f64, when: i64| LastPlace { id: who.into(), who: who.into(), identity: id, at, when };
+        let save_last_place = |folder: &std::path::Path, film: &str, place: LastPlace| save_last_places(Some(folder), film, &[], vec![place], 100);
         save_last_place(&folder, "film", place("a", 600.0, 10));
         save_last_place(&folder, "film", place("b", 300.0, 11));
         save_last_place(&folder, "film", place("a", 900.0, 12));
@@ -352,6 +380,36 @@ mod tests {
         std::fs::remove_dir_all(&folder).ok();
     }
 
+    /// A program in the room cannot make what is saved with a film grow without end: each
+    /// file holds so much. What was saved first stays; a last place said to be from the
+    /// far future counts as from now, so a real one after it still wins.
+    #[test]
+    fn what_is_saved_with_a_film_holds_only_so_much() {
+        let folder = std::env::temp_dir().join(format!("lamma-holds-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        let line = |id: u64| SavedMessage { id, author: "u2".into(), who: "Carl".into(), text: "again and again".into(), movie_time: 1.0, at: id as i64 };
+        save_chat(&folder, "film", &(0..MOST_CHAT as u64 + 500).map(line).collect::<Vec<_>>());
+        save_chat(&folder, "film", &[line(999_999)]);
+        let chat = load_chat(&folder, "film");
+        assert_eq!((chat.len(), chat[0].id, chat.iter().any(|m| m.id == 999_999)), (MOST_CHAT, 0, false));
+
+        let pin = |id: u64| Moment { id, at: id as f64, sticker: crate::net::Sticker::Character(lamma_design::identity::Reaction::ALL[0]), who: "Carl".into(), character: lamma_design::identity::Character::ALL[0], when: 1 };
+        for id in 0..MOST_MOMENTS as u64 + 20 {
+            save_moment(&folder, "film", &pin(id));
+        }
+        assert_eq!(load_moments(&folder, "film").len(), MOST_MOMENTS);
+
+        let place = |who: &str, at: f64, when: i64| LastPlace { id: who.into(), who: who.into(), identity: Default::default(), at, when };
+        let crowd: Vec<LastPlace> = (0..200).map(|n| place(&format!("guest-{n}"), 10.0, n)).collect();
+        let kept = save_last_places(Some(&folder), "film", &[], crowd, 1000);
+        assert_eq!(kept.len(), MOST_PLACES);
+        assert!(kept.iter().all(|p| p.when >= 200 - MOST_PLACES as i64), "the newest places are the ones kept");
+        save_last_places(Some(&folder), "film", &[], vec![place("ben", 10.0, i64::MAX)], 1000);
+        let kept = save_last_places(Some(&folder), "film", &[], vec![place("ben", 700.0, 1001)], 1001);
+        let _ = std::fs::remove_dir_all(&folder);
+        assert_eq!(kept.iter().find(|p| p.id == "ben").map(|p| p.at), Some(700.0), "a place dated in the far future could not be moved any more");
+    }
+
     /// Film times come from other people's apps. One that is not a number must not cost
     /// what was already saved with the film.
     #[test]
@@ -370,6 +428,7 @@ mod tests {
         let moments = load_moments(&folder, "film");
 
         let place = |who: &str, at: f64| LastPlace { id: who.into(), who: who.into(), identity: Default::default(), at, when: 1 };
+        let save_last_place = |folder: &std::path::Path, film: &str, place: LastPlace| save_last_places(Some(folder), film, &[], vec![place], 100);
         save_last_place(&folder, "film", place("a", 600.0));
         save_last_place(&folder, "film", place("b", f64::NAN));
         let places = save_last_place(&folder, "film", place("c", 30.0));

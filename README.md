@@ -84,6 +84,15 @@ plugs in).
   handed the film. Newcomers who arrive together are told about the room
   together, and one evening adds at most 32 new people to your friends (the list
   holds 500).
+- How much: each person in a room is heard for so much of each kind at once, and
+  a little more every second: sixty lines of chat in a row, then one every two
+  seconds, and the same idea for film details, shared files and the room's
+  settings. It is far more than anyone does by hand and far less than a program
+  needs to keep everyone's app busy. Play, pause, seek and Sync are never held
+  back. A film keeps at most 5,000 lines of saved chat, 500 moments and 64 last
+  places; when chat or moments are full, what is there stays and nothing is
+  added. A friend's Lamma is answered twelve knocks in a row, then one every
+  three seconds.
 - Subtitles: add a subtitle file and everyone in the room gets it; each
   person picks their own track and sound track. A shared file has to read as
   subtitles (.srt, .vtt, .ass, .ssa, .sub): another kind of file that only has

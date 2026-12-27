@@ -383,3 +383,26 @@ fn a_crowd_coming_in_is_told_about_the_room_together() {
     let told = std::iter::from_fn(|| wendy.events.try_recv().ok()).filter(|event| matches!(event, NetEvent::Message { from, body: Body::Host { .. }, .. } if *from == me)).count();
     assert_eq!(told, 2, "Ben told the room about itself {told} times for one crowd");
 }
+
+/// A guest whose program writes a thousand lines of chat in one moment: the room hears the
+/// first sixty or so, and a friend's line after them arrives as always.
+#[test]
+fn a_flood_of_chat_from_a_guest_is_heard_only_so_far() {
+    let (mut ana, mut ben) = (person("Ana"), person("Ben"));
+    let invite = room(&mut ana, &mut ben, "flood");
+    let (carl, _) = guest(&invite, Some("Carl"));
+    until("Carl to be seen", &mut ana, &mut ben, |a, b| a.members.len() == 2 && b.members.len() == 2);
+    for n in 0..1000 {
+        carl.send(Cmd::Send(chat(5000 + n, &format!("line {n}"))));
+    }
+    carl.send(Cmd::Send(Body::Seek { position: 12.0 }));
+    a_moment(&mut ana, &mut ben);
+    ana.draft = "still here".into();
+    ana.send_message();
+    until("Ana's line to arrive", &mut ana, &mut ben, |_, b| b.messages.iter().any(|m| m.text == "still here"));
+    a_moment(&mut ana, &mut ben);
+    for (name, session) in [("Ana", &ana), ("Ben", &ben)] {
+        let from_carl = session.messages.iter().filter(|m| m.who == "Carl").count();
+        assert!((1..=75).contains(&from_carl), "{name} kept {from_carl} of Carl's thousand lines");
+    }
+}

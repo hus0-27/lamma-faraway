@@ -63,6 +63,9 @@ pub struct Toasts {
 }
 
 const MAX_VISIBLE: usize = 3;
+/// Three show at a time; this many wait behind them at most. When a crowd of notices comes
+/// in at once, the oldest that are not errors make room.
+const MAX_KEPT: usize = 24;
 
 impl Toasts {
     pub fn new() -> Self {
@@ -80,6 +83,10 @@ impl Toasts {
         }
         if let Some(k) = &key {
             self.items.retain(|x| x.key.as_ref() != Some(k));
+        }
+        if self.items.len() >= MAX_KEPT {
+            let oldest = self.items.iter().position(|x| x.level != Level::Error).unwrap_or(0);
+            self.items.remove(oldest);
         }
         self.next += 1;
         self.items.push(Toast {
@@ -377,5 +384,19 @@ mod tests {
         t.info("Hi");
         t.info("Hi");
         assert_eq!(t.items.iter().filter(|x| x.text == "Hi").count(), 1);
+    }
+
+    /// A thousand notices in one moment do not pile up behind the three on show, and what
+    /// went wrong stays up while they pass.
+    #[test]
+    fn notices_do_not_pile_up() {
+        let mut t = Toasts::new();
+        t.error("net", "Lost the room. Reconnecting…");
+        for n in 0..1000 {
+            t.info(format!("Guest {n} joined"));
+        }
+        assert_eq!(t.items.len(), MAX_KEPT);
+        assert!(t.items.iter().any(|x| x.key.as_deref() == Some("net")));
+        assert!(t.items.iter().any(|x| x.text == "Guest 999 joined"));
     }
 }

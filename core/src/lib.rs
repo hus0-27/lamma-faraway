@@ -11,6 +11,7 @@ pub mod knock;
 pub mod lists;
 pub mod media;
 pub mod net;
+pub mod pace;
 pub mod places;
 pub mod player;
 pub mod report;

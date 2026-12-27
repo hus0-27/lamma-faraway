@@ -11,9 +11,9 @@ use iroh::{Endpoint, EndpointId};
 use crate::lists::WatchList;
 use lamma_design::identity::Identity;
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 pub const ALPN: &[u8] = b"lamma/friend/1";
 
@@ -43,6 +43,11 @@ enum Knock {
 
 /// Largest knock or answer (watch lists can be a few hundred entries).
 const MAX_BYTES: usize = 1024 * 1024;
+/// A friend's Lamma knocks about twice a minute, and once more for each change to a shared
+/// list. Each friend is answered this many times in a row, and once more every few seconds:
+/// a knock can carry a megabyte of lists, and one that never stops is not taken in each time.
+const KNOCKS_AT_ONCE: f32 = 12.0;
+const ONE_MORE_KNOCK_EVERY: Duration = Duration::from_secs(3);
 
 /// Who may knock, and what they are told.
 #[derive(Debug, Default)]
@@ -52,11 +57,27 @@ pub struct FriendShare {
     pub status: Mutex<Option<Status>>,
     /// Every watch list, to hand each friend the ones they're in.
     pub lists: Mutex<Vec<WatchList>>,
+    /// How many more knocks each friend is answered right now, and as of when.
+    answered: Mutex<HashMap<EndpointId, (f32, Instant)>>,
 }
 
 impl FriendShare {
     pub fn set_friends(&self, ids: &[String]) {
-        *self.friends.lock().unwrap() = ids.iter().filter_map(|id| id.parse().ok()).collect();
+        let friends: HashSet<EndpointId> = ids.iter().filter_map(|id| id.parse().ok()).collect();
+        self.answered.lock().unwrap().retain(|id, _| friends.contains(id));
+        *self.friends.lock().unwrap() = friends;
+    }
+    /// Whether this friend's knock is answered now (see `KNOCKS_AT_ONCE`).
+    pub fn answers(&self, friend: EndpointId, now: Instant) -> bool {
+        let mut answered = self.answered.lock().unwrap();
+        let (left, as_of) = answered.entry(friend).or_insert((KNOCKS_AT_ONCE, now));
+        *left = (*left + now.saturating_duration_since(*as_of).as_secs_f32() / ONE_MORE_KNOCK_EVERY.as_secs_f32()).min(KNOCKS_AT_ONCE);
+        *as_of = now;
+        if *left < 1.0 {
+            return false;
+        }
+        *left -= 1.0;
+        true
     }
     pub fn set_status(&self, status: Option<Status>) {
         *self.status.lock().unwrap() = status;
@@ -91,6 +112,10 @@ impl ProtocolHandler for Door {
             connection.close(1u32.into(), b"not now");
             return Ok(());
         };
+        if !self.share.answers(remote, Instant::now()) {
+            connection.close(1u32.into(), b"not now");
+            return Ok(());
+        }
         if let Ok((mut send, mut recv)) = connection.accept_bi().await {
             let asked = tokio::time::timeout(Duration::from_secs(8), recv.read_to_end(MAX_BYTES)).await;
             if let Ok(Ok(bytes)) = asked {
@@ -150,4 +175,25 @@ pub async fn knock(endpoint: &Endpoint, friend: EndpointId, invite: Option<(Stri
         }
     };
     tokio::time::timeout(Duration::from_secs(12), exchange).await.ok().flatten()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A friend's app that knocks a thousand times in a second is answered twelve times, and
+    /// then once every three seconds. The usual knock, twice a minute, is always answered.
+    #[test]
+    fn a_friend_who_knocks_without_end_is_answered_only_so_often() {
+        let share = FriendShare::default();
+        let friend = iroh::SecretKey::from_bytes(&[5; 32]).public();
+        let start = Instant::now();
+        let answered = (0..1000u64).filter(|ms| share.answers(friend, start + Duration::from_millis(*ms))).count();
+        assert_eq!(answered, 12);
+        assert!(!share.answers(friend, start + Duration::from_secs(2)));
+        assert!(share.answers(friend, start + Duration::from_secs(5)));
+
+        let usual = FriendShare::default();
+        assert!((0..1000u64).all(|round| usual.answers(friend, start + Duration::from_secs(30 * round))));
+    }
 }

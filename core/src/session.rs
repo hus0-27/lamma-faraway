@@ -198,6 +198,11 @@ const KEPT_BEFORE_A_SEAT: usize = 64;
 const GREET_EVERY: Duration = Duration::from_secs(3);
 /// How many people's names are kept for coming back to a room, and for the history.
 const ROOM_PEOPLE: usize = 48;
+/// The chat panel holds this many lines; of more, the oldest go from the panel.
+const MOST_LINES: usize = settings::MOST_CHAT;
+/// Chat is saved with the film as it is written, but not more often than this: lines that
+/// come faster are saved together a moment later.
+const SAVE_CHAT_EVERY: Duration = Duration::from_secs(2);
 
 fn is_an_act(body: &Body) -> bool {
     matches!(body, Body::Chat { .. } | Body::Reaction { .. } | Body::Moment { .. } | Body::Play | Body::Pause | Body::Seek { .. } | Body::SyncNow | Body::Settings(_) | Body::SkipIntro { .. } | Body::NextEpisode { .. } | Body::Cover { .. })
@@ -383,6 +388,11 @@ pub struct Session {
     last_greeting: Option<Instant>,
     /// People who became friends in this room: one evening makes only so many (see `places`).
     new_friends: usize,
+    /// How much each person in the room has said lately (see `pace`).
+    pace: crate::pace::Pace,
+    /// Chat lines not yet saved with the film, and when chat was last saved.
+    chat_unsaved: bool,
+    chat_saved_at: Option<Instant>,
     /// What someone without a seat in the room said, kept for a moment in case their seat is
     /// on its way (their first hello can arrive after their first words): (who, what, when, signed).
     pub before_a_seat: std::collections::VecDeque<(String, Body, Instant, bool)>,
@@ -559,6 +569,9 @@ impl Session {
             greet_due: false,
             last_greeting: None,
             new_friends: 0,
+            pace: Default::default(),
+            chat_unsaved: false,
+            chat_saved_at: None,
             before_a_seat: Default::default(),
             waiting_for: Vec::new(),
             accent_by: None,
@@ -895,6 +908,7 @@ impl Session {
 
     /// Note in the private history where we are in the movie.
     pub fn record_history(&mut self) {
+        self.save_waiting_chat();
         self.last_record = Instant::now();
         let (true, Some(folder), Some(file), Some(position)) = (self.watched, &self.data_folder, &self.file, self.my_position()) else { return };
         let from_name = media::title_from_name(&file.name);
@@ -1409,7 +1423,13 @@ impl Session {
                 }
                 event => event,
             };
-            if let NetEvent::Message { from, body, signed, .. } = &event {
+            if let NetEvent::Message { from, body, at, signed } = &event {
+                // Each person is heard for so much of each kind, and no more (see `pace`).
+                // It is counted by when a message arrived, not by when this app got round to
+                // it, so a window that was hidden for a while hears everything it missed.
+                if crate::pace::Kind::of(body).is_some_and(|kind| !self.pace.hears(from, kind, *at)) {
+                    continue;
+                }
                 if is_an_act(body) {
                     self.last_act.insert(from.clone(), Instant::now());
                 }
@@ -1447,6 +1467,7 @@ impl Session {
                     self.older_noticed.clear();
                     self.before_a_seat.clear();
                     (self.greet_due, self.last_greeting, self.new_friends) = (false, None, 0);
+                    self.pace.clear();
                     self.unread = 0;
                     // Everyone enters a room through the lobby, paused, even if a
                     // movie was playing here. That way nobody is ever playing on
@@ -1498,7 +1519,8 @@ impl Session {
                         m.since_ms = since_ms;
                         m.ready = ready;
                         m.watching = watching;
-                        m.name = name;
+                        // (The apps let a name be 24 letters long.)
+                        m.name = name.chars().take(40).collect();
                         m.last_seen = at;
                         m.position = position;
                         m.paused = paused;
@@ -1561,7 +1583,9 @@ impl Session {
                             text,
                             movie_time,
                             local_time: wall_clock(),
-                            at,
+                            // Written "later than now" counts as written now, so it does not
+                            // stay the last line for ever.
+                            at: at.min(chrono::Utc::now().timestamp()),
                             id,
                             mine: author == self.prefs.user_id,
                             author,
@@ -1584,7 +1608,7 @@ impl Session {
                         if let Some(folder) = &self.data_folder {
                             settings::save_moment(folder, &file.fingerprint, &moment);
                         }
-                        if !self.moments.iter().any(|m| m.id == id) {
+                        if self.moments.len() < settings::MOST_MOMENTS && !self.moments.iter().any(|m| m.id == id) {
                             self.moments.push(moment);
                         }
                         self.float(who.clone(), identity.character, sticker);
@@ -1640,15 +1664,17 @@ impl Session {
                     Body::LastPlace { at } => {
                         if let Some(m) = self.members.get(&from) {
                             let place = settings::LastPlace { id: from.clone(), who: m.name.clone(), identity: self.identity_of(&from), at, when: chrono::Utc::now().timestamp() };
-                            self.keep_last_place(place);
+                            self.keep_last_places(vec![place]);
                         }
                     }
                     Body::LastPlaces { places } => {
-                        for (id, who, identity, at, when) in places.into_iter().take(64) {
-                            if id != self.me && at.is_finite() && at >= 0.0 {
-                                self.keep_last_place(settings::LastPlace { id, who: who.chars().take(40).collect(), identity, at, when });
-                            }
-                        }
+                        let places = places
+                            .into_iter()
+                            .take(settings::MOST_PLACES)
+                            .filter(|(id, _, _, at, _)| *id != self.me && id.len() <= 80 && at.is_finite() && *at >= 0.0)
+                            .map(|(id, who, identity, at, when)| settings::LastPlace { id, who: who.chars().take(40).collect(), identity, at, when })
+                            .collect();
+                        self.keep_last_places(places);
                     }
                     Body::StartAt { position } => {
                         if position.is_finite() && position >= 0.0 && self.stage == Stage::Lobby {
@@ -1831,6 +1857,8 @@ impl Session {
                         continue;
                     }
                     crate::report::note("left the room");
+                    self.save_waiting_chat();
+                    self.pace.clear();
                     self.room = RoomSettings { controller: None, ..self.prefs.room.clone() };
                     self.link = Link::Solo;
                     self.members.clear();
@@ -1895,6 +1923,7 @@ impl Session {
                 here
             });
             self.forget_who_left();
+            self.save_chat_when_due();
             self.watch_connections();
             self.maybe_start();
         }
@@ -1959,6 +1988,9 @@ impl Session {
         }
         if self.older_noticed.len() > most {
             self.older_noticed.retain(|id| self.members.contains_key(id));
+        }
+        if self.pace.len() > 8 * most {
+            self.pace.keep(|id| self.members.contains_key(id));
         }
     }
 
@@ -2784,7 +2816,26 @@ impl Session {
         // was offline): it slots in before the lines written after it.
         let at = self.messages.iter().rposition(|m| m.at <= message.at).map_or(0, |i| i + 1);
         self.messages.insert(at, message);
-        self.persist_chat();
+        if self.messages.len() > MOST_LINES {
+            self.messages.remove(0);
+        }
+        self.chat_unsaved = true;
+        self.save_chat_when_due();
+    }
+
+    /// Save the chat with the film now if a line is waiting and the last save was not just
+    /// a moment ago. Lines written at a person's speed are each saved at once.
+    fn save_chat_when_due(&mut self) {
+        if self.chat_unsaved && self.chat_saved_at.is_none_or(|at| at.elapsed() >= SAVE_CHAT_EVERY) {
+            self.persist_chat();
+        }
+    }
+
+    /// Whatever chat is not saved yet is saved now: before the film changes, on leaving, on closing.
+    fn save_waiting_chat(&mut self) {
+        if self.chat_unsaved {
+            self.persist_chat();
+        }
     }
 
     /// The open show's key in the shows store.
@@ -3008,7 +3059,9 @@ impl Session {
     }
 
     /// Write this movie's chat to its own file, if the room keeps chat.
-    pub fn persist_chat(&self) {
+    pub fn persist_chat(&mut self) {
+        self.chat_unsaved = false;
+        self.chat_saved_at = Some(Instant::now());
         let (true, Some(folder), Some(file)) = (self.room.save_chat, &self.data_folder, &self.file) else { return };
         let saved: Vec<SavedMessage> = self
             .messages
@@ -3036,13 +3089,14 @@ impl Session {
 
     /// Keep someone's last place in this film (ours or a friend's).
     pub fn keep_last_place(&mut self, place: settings::LastPlace) {
-        match (&self.data_folder, &self.file) {
-            (Some(folder), Some(file)) => self.last_places = settings::save_last_place(folder, &file.fingerprint, place),
-            _ => {
-                self.last_places.retain(|p| p.id != place.id);
-                self.last_places.push(place);
-            }
-        }
+        self.keep_last_places(vec![place]);
+    }
+
+    /// Several people's last places at once, saved with the film in one go.
+    fn keep_last_places(&mut self, places: Vec<settings::LastPlace>) {
+        let film = self.file.as_ref().map_or("", |file| file.fingerprint.as_str());
+        let folder = self.data_folder.as_deref().filter(|_| self.file.is_some());
+        self.last_places = settings::save_last_places(folder, film, &self.last_places, places, chrono::Utc::now().timestamp());
     }
 
     /// Where the room would continue from: the earliest of everyone's last places, so nobody
