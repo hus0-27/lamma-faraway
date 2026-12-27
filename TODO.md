@@ -4,8 +4,9 @@
 
 The tests that are left for Tonight (branch fetch-while-away), before it goes to `main` as 0.4.0. Hussam wants
 to do them on the 27th, not the night before. "Lamma test" has to be installed on the phone again for them.
-- [ ] A film of 100 MB to the phone with the screen off, phone lying still and on Wi-Fi. Hussam chose 100 MB
-  instead of 2 GB on the 27th: hours of copying (Android putting Lamma to sleep) stay untried.
+- [x] A film of 100 MB to the phone on Wi-Fi, part of it with the screen dark (up to 3 minutes at a time, on
+  the cable): it kept its speed and arrived whole. Hussam chose 100 MB instead of 2 GB on the 27th.
+- [ ] Not tried: hours of copying, and a dark screen on battery (Android putting Lamma to sleep).
 - [x] Mobile data: the phone waits and says so, "Use mobile data" goes on. It did give a film that way after
   "Use mobile data": put right in `core/`, and seen right on the phone.
 - [x] A phone with too little room for the film.

@@ -44,11 +44,11 @@ film arriving with Lamma left, and with Lamma swiped away from the recent apps, 
 byte; Pause and Carry on; the hour ringing with nothing of Lamma open; both landing in one lobby, and the film
 playing; an evening set, changed and called off from the phone, with and without a copy; a friend who says no;
 the phone giving the film to a friend while Lamma is closed; "Everyone has it". On 2026-12-27: mobile data
-(waiting for Wi-Fi, "Use mobile data", never giving that way); too little room; "You won't have it by".
+(waiting for Wi-Fi, "Use mobile data", never giving that way); too little room; "You won't have it by"; 100 MB on Wi-Fi, partly with the screen dark.
 
 Still to try:
 
-- [ ] Tonight: a long copy with the screen off and the phone lying still; "Choose the file" with Android's
+- [ ] Tonight: a copy over hours with the screen off, on battery too; "Choose the file" with Android's
   own picker; the notices "Tonight's film is on" and "Everyone has it" (this phone was in its sleep
   mode and put them aside). The hour's alarm is forgotten when the phone restarts, until Lamma is opened.
 
