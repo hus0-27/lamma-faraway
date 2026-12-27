@@ -5,6 +5,7 @@ import { test } from 'node:test';
 process.env.GITHUB_TOKEN = 'a-made-up-token-for-this-test';
 const { latest, downloadUrl, inside, REPO } = await import('../lib/release.ts');
 const { said, roomCode, posterPath, headcount, plain } = await import('../lib/words.ts');
+const { default: config, policy } = await import('../next.config.mjs');
 
 const API = `https://api.github.com/repos/${REPO}/`;
 const FILES = `https://github.com/${REPO}/releases/download/`;
@@ -89,5 +90,19 @@ test('words from a link read the way they are written', () => {
   assert.equal(said('👨‍👩‍👧 film night', 40), '👨‍👩‍👧 film night');
   assert.equal(said('😀😀😀', 2), '😀😀', 'a letter was cut in half');
   assert.equal(said('a'.repeat(500), 90).length, 90);
+});
+
+test('every page says what it may load and that nobody may frame it', async () => {
+  const all = (await config.headers()).find((rule) => rule.source === '/:path*').headers;
+  const header = (key) => all.find((h) => h.key === key)?.value ?? '';
+  assert.equal(header('Content-Security-Policy'), policy);
+  for (const part of ["default-src 'self'", "object-src 'none'", "base-uri 'self'", "form-action 'self'", "frame-ancestors 'none'", "frame-src 'none'", "connect-src 'self'", "font-src 'self'", "img-src 'self' data: https://image.tmdb.org"]) {
+    assert.ok(policy.split('; ').includes(part), part);
+  }
+  assert.ok(!/\*|vercel\.live|googleapis|unsafe-eval/.test(policy.replace("'unsafe-eval'", process.env.NODE_ENV === 'production' ? "'unsafe-eval'" : '')), policy);
+  assert.equal(header('X-Frame-Options'), 'DENY');
+  assert.equal(header('X-Content-Type-Options'), 'nosniff');
+  assert.match(header('Permissions-Policy'), /camera=\(\), microphone=\(\), geolocation=\(\)/);
+  assert.equal(config.poweredByHeader, false);
 });
 
