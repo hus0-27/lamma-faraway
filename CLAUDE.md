@@ -14,7 +14,7 @@ explain choices in plain words. Every feature is described in `README.md`; what 
 | `site/` | The website: Next.js, GSAP, Lenis, on Vercel. Pictures in `site/public/` |
 | `server/relay/` | Script and guide for a relay of our own, for friends who cannot connect directly |
 | `packaging/`, `scripts/` | Windows installer script, the read-me files, the Mac app script |
-| `android/` | The phone app: its `README.md` and `TODO.md` are the guide. GitHub does not build it: `./build.sh release` on his Mac, then `scripts/publish-release.sh` with the APK |
+| `android/` | The phone app: its `README.md` and `TODO.md` are the guide. GitHub does not build it: `./build.sh release` on his Mac, then `scripts/publish-release.sh` with the APK, then `scripts/seal-release.sh` |
 
 ## Branches
 
@@ -55,6 +55,8 @@ struct inside one (`Identity`, `FileInfo`, `RoomSettings`, `MovieCard`, `ShowCar
 - Never read, print, log or commit the TMDB key (`tmdb-key.txt`, or the GitHub secret `TMDB_KEY`). Errors never show the request address: the key is in it.
 - History, saved chat, moments, library and `network-key` stay on the device. Only people in the room can fetch the film.
 - Android signing keys are made on his machine and never committed.
+- A release reaches friends' apps only once he has sealed it on his Mac (`scripts/seal-release.sh`; README, "The seal"). The two release keys are made on his
+  machine and never committed: only their public halves are in `core/release-keys.txt`. Never weaken or skip the seal's check in `core/src/updates.rs`.
 
 **Working**
 - Commit as `Hussam <hus0-27@users.noreply.github.com>`. Push only to this repository.

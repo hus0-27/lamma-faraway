@@ -15,6 +15,8 @@ RELEASE= CHECK=
 for word in "$@"; do
   case $word in release) RELEASE=yes ;; check) CHECK=yes ;; *) echo "./build.sh [release] [check]"; exit 1 ;; esac
 done
+# A build that accepts a test seal on its updates (README, "Updates") is never one for friends.
+[ -z "${LAMMA_SEAL_TEST_KEY:-}" ] || [ -n "$CHECK" ] || { echo "LAMMA_SEAL_TEST_KEY is set: that is only for a check build (./build.sh release check)"; exit 1; }
 TOOLS=${LAMMA_ANDROID_TOOLS:-$HOME/Library/Caches/lamma-android-tools}
 export JAVA_HOME=${JAVA_HOME:-/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home}
 export ANDROID_HOME=${ANDROID_HOME:-/opt/homebrew/share/android-commandlinetools}

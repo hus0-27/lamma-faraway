@@ -79,16 +79,19 @@ copy the key file to the same place and run the third line.
 ## Updates
 
 As on the desktop ("Lamma updates itself" in the main README), with the kind `android`: a card on
-Home and Settings → Updates, never in a room. "Update" fetches the APK from the website, checks its
-SHA-256, and hands it to Android's own installer. The first time, Android asks whether Lamma may
-install apps. Android itself refuses a file that is not signed with the key above.
+Home and Settings → Updates, never in a room. "Update" fetches the APK from the website, keeps it
+only if it is the file of a sealed release (main README, "The seal"), and hands it to Android's own
+installer. The first time, Android asks whether Lamma may install apps. Android itself refuses a
+file that is not signed with the key above.
 
 To send a new version to friends: raise `version` in the main `Cargo.toml`, write its lines in
 `NEWS.md`, and once the Mac and Windows files of that version are out:
 
     ./build.sh release && ../scripts/publish-release.sh android/dist/Lamma-Faraway-<version>-Android.apk
+    bash ../scripts/seal-release.sh
 
-GitHub does not build the APK: the key would have to be there.
+GitHub does not build the APK: the key would have to be there. The second line seals the whole
+release, for the computers too; no friend's Lamma offers the version before it.
 
 To try an update on a phone with a cable, without publishing anything: set a lower `version` for a
 moment, `./build.sh release check`, put `version` back, `./build.sh release`. Android goes back to a
@@ -96,9 +99,17 @@ lower version, with its data, only from a build made for testing: sign `app-debu
 release key, `adb install -r` it, then `adb install -r -d` the lower one. Then
 
     adb reverse tcp:8899 tcp:8899
-    python3 ../scripts/pretend-site.py android dist/Lamma-Faraway-<version>-Android.apk <version>
+    python3 ../scripts/pretend-site.py android dist/Lamma-Faraway-<version>-Android.apk /tmp/release.seal.json
 
-Only a `check` build asks the pretend website; the version it becomes is the real one.
+Only a `check` build asks the pretend website; the version it becomes is the real one. It takes
+the pretend release only under a test seal, so make a throwaway key first, build the `check` build
+with its public half, and seal the real APK with it:
+
+    (cd .. && cargo run --release --example seal -- test-key /tmp/lamma-test.key)      prints one line
+    LAMMA_SEAL_TEST_KEY=<that line> ./build.sh release check
+    (cd .. && cargo run --release --example seal -- make /tmp/lamma-test.key /tmp --yes android/dist/Lamma-Faraway-<version>-Android.apk)
+
+`build.sh` refuses that setting for anything but a `check` build.
 
 ## Invite links
 

@@ -1,6 +1,8 @@
 # Builds the installable apps on real Windows and macOS machines.
-# From main: a new version (Cargo.toml) goes to the repository's Releases page, tag "latest", and
-# friends' apps offer it. With the version unchanged, the build only checks that all is well.
+# From main: a new version (Cargo.toml) goes to the repository's Releases page, tag "latest".
+# Friends' apps offer it once Hussam has sealed it on his Mac (scripts/seal-release.sh): the key for
+# that is not here, so nothing this build makes can reach a friend's computer on its own.
+# With the version unchanged, the build only checks that all is well.
 # Started by hand on another branch: a test build of the Windows app only. It is kept on that
 # run's own page (under "Artifacts") for three days and never touches the Releases page.
 name: Build apps
@@ -42,6 +44,14 @@ jobs:
           lib /def:mpv.def /name:libmpv-2.dll /out:mpv.lib /machine:x64
           "MPV_DIR=$PWD" >> $env:GITHUB_ENV
           "$PWD" >> $env:GITHUB_PATH
+      - name: A throwaway key to seal the test update with (test builds)
+        if: github.ref != 'refs/heads/main'
+        shell: bash
+        # The app built next also accepts a seal made with this key, so that its own update can be
+        # tried without Hussam's. A build from main never gets one, and is not published with one.
+        run: |
+          cargo build --release --example seal
+          echo "LAMMA_SEAL_TEST_KEY=$(target/release/examples/seal test-key seal-test/test.key | tr -d '\r\n')" >> "$GITHUB_ENV"
       - name: Build
         env:
           TMDB_KEY: ${{ secrets.TMDB_KEY }}
@@ -64,6 +74,31 @@ jobs:
           Compress-Archive -Path "dist\Lamma Faraway" -DestinationPath "dist\Lamma-Faraway-$version-Windows.zip"
           iscc "/DVersion=$version" packaging\windows.iss
           if ($LASTEXITCODE -ne 0) { throw "the installer could not be made" }
+      - name: A new version that is not sealed is not taken
+        shell: pwsh
+        env:
+          LAMMA_UPDATES: http://127.0.0.1:8899
+          LAMMA_CHECK_LOG: ${{ github.workspace }}\seal-check.txt
+        run: |
+          $setup = (Get-ChildItem dist\*-Setup.exe)[0].FullName
+          cargo build --release --example seal
+          # Offered twice: with no seal, and with one made by a key this build was never told about.
+          target\release\examples\seal.exe test-key seal-check\stranger.key
+          target\release\examples\seal.exe make seal-check\stranger.key seal-check --as-version 99.0.0 --yes "$setup"
+          if ($LASTEXITCODE -ne 0) { throw "the stranger's seal could not be made" }
+          foreach ($seal in "", "seal-check\release.seal.json") {
+            $words = @("scripts/pretend-site.py", "windows", "`"$setup`"")
+            if ($seal) { $words += $seal }
+            $site = Start-Process python -ArgumentList $words -PassThru
+            Start-Sleep 3
+            $app = Start-Process "dist\Lamma Faraway\Lamma Faraway.exe" -ArgumentList "--update-now" -PassThru -Wait
+            $site.Kill(); $site.WaitForExit()
+            $said = Get-Content $env:LAMMA_CHECK_LOG -Raw
+            $said
+            Remove-Item $env:LAMMA_CHECK_LOG
+            # Turned down, and for that reason: not because the pretend website was out of reach.
+            if ($app.ExitCode -ne 1 -or $said -notmatch "failed: (nothing newer|The list of versions could not be read)") { throw "this build would take a new version that Hussam did not seal" }
+          }
       - name: Update an installed Lamma, and an unzipped one (test builds)
         if: github.ref != 'refs/heads/main'
         shell: pwsh
@@ -72,7 +107,9 @@ jobs:
           LAMMA_CHECK_LOG: ${{ github.workspace }}\update-check.txt
         run: |
           $setup = (Get-ChildItem dist\*-Setup.exe)[0].FullName
-          $site = Start-Process python -ArgumentList "scripts/pretend-site.py", "windows", "`"$setup`"" -PassThru
+          target\release\examples\seal.exe make seal-test\test.key seal-test --as-version 99.0.0 --yes "$setup"
+          if ($LASTEXITCODE -ne 0) { throw "the test seal could not be made" }
+          $site = Start-Process python -ArgumentList "scripts/pretend-site.py", "windows", "`"$setup`"", "seal-test\release.seal.json" -PassThru
           Start-Process $setup -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" -Wait
           $installed = "$env:LOCALAPPDATA\Programs\Lamma Faraway"
           $unzipped = "$env:RUNNER_TEMP\My films\Lamma Faraway"
@@ -148,6 +185,12 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Get mpv
         run: brew install mpv dylibbundler
+      - name: A throwaway key to seal the test update with (test builds)
+        if: github.ref != 'refs/heads/main'
+        # As on Windows: only a test build accepts it.
+        run: |
+          cargo build --release --example seal
+          echo "LAMMA_SEAL_TEST_KEY=$(target/release/examples/seal test-key seal-test/test.key)" >> "$GITHUB_ENV"
       - name: Build the app and the .dmg
         env:
           TMDB_KEY: ${{ secrets.TMDB_KEY }}
@@ -159,12 +202,32 @@ jobs:
           ! otool -L "dist/Lamma Faraway.app/Contents/MacOS/lamma" | grep -q /opt/homebrew
           # Really start it: a library that can't be loaded only shows then.
           "dist/Lamma Faraway.app/Contents/MacOS/lamma" --version
+      - name: A new version that is not sealed is not taken
+        env:
+          LAMMA_UPDATES: http://127.0.0.1:8899
+        run: |
+          dmg=$(ls dist/*.dmg)
+          cargo build --release --example seal
+          # Offered twice: with no seal, and with one made by a key this build was never told about.
+          target/release/examples/seal test-key seal-check/stranger.key
+          target/release/examples/seal make seal-check/stranger.key seal-check --as-version 99.0.0 --yes "$dmg"
+          for seal in "" seal-check/release.seal.json; do
+            python3 scripts/pretend-site.py mac-arm "$dmg" $seal & site=$!
+            sleep 3
+            code=0
+            "dist/Lamma Faraway.app/Contents/MacOS/lamma" --update-now > seal-check.txt || code=$?
+            kill $site; wait $site 2>/dev/null || true
+            cat seal-check.txt
+            # Turned down, and for that reason: not because the pretend website was out of reach.
+            if [ $code != 1 ] || ! grep -Eq '^failed: (nothing newer|The list of versions could not be read)$' seal-check.txt; then echo "this build would take a new version that Hussam did not seal"; exit 1; fi
+          done
       - name: Update an installed Lamma (test builds)
         if: github.ref != 'refs/heads/main'
         env:
           LAMMA_UPDATES: http://127.0.0.1:8899
         run: |
-          python3 scripts/pretend-site.py mac-arm dist/*.dmg & site=$!
+          target/release/examples/seal make seal-test/test.key seal-test --as-version 99.0.0 --yes dist/*.dmg
+          python3 scripts/pretend-site.py mac-arm dist/*.dmg seal-test/release.seal.json & site=$!
           app="/Applications/Lamma Faraway.app"
           log="$HOME/Library/Application Support/Lamma Faraway/lamma-log.txt"
           cp -R "dist/Lamma Faraway.app" "$app"

@@ -1,16 +1,19 @@
 //! New versions: hearing about one, fetching it, and putting it in place of this one.
 //!
 //! The website says what the newest release is (`/api/release`) and hands out the files
-//! (`/get/<kind>`), so this works whether or not the code on GitHub is private. A download is
-//! kept only if its SHA-256 is the one GitHub published for that file.
+//! (`/get/<kind>`). What it says counts only under a seal: the list of files, with each one's
+//! size and SHA-256, signed on Hussam's Mac with a key that is on no server
+//! (`scripts/seal-release.sh`). The public halves of his two keys are in `release-keys.txt`. A
+//! download is kept only if it is exactly a file from a sealed list, wherever it came from.
 //!
 //! Nothing is replaced while Lamma runs. `Ready::install` is called on the way out: it starts a
 //! small helper (the Windows installer, or a few lines of shell on a Mac) that waits for Lamma to
 //! close, swaps the app and opens it again. On a phone Android itself installs `Ready::file`.
 
-use serde::Deserialize;
+use iroh::{PublicKey, SecretKey, Signature};
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -59,8 +62,21 @@ pub struct Update {
     pub kind: &'static str,
 }
 
+/// What the website answers. Everything else in it is for the download page and for older
+/// versions of Lamma, and is not looked at here.
 #[derive(Deserialize)]
 struct Answer {
+    /// The list of files, word for word as it was sealed.
+    #[serde(default)]
+    sealed: Option<String>,
+    /// The seal on it.
+    #[serde(default)]
+    seal: Option<String>,
+}
+
+/// The sealed list.
+#[derive(Deserialize)]
+struct List {
     #[serde(default)]
     notes: Vec<String>,
     files: HashMap<String, Listed>,
@@ -71,6 +87,113 @@ struct Listed {
     version: Option<String>,
     size: u64,
     sha256: Option<String>,
+}
+
+// --- The seal ---
+
+/// The public halves of the keys a release is sealed with, one line each. They are not secret.
+const RELEASE_KEYS: &str = include_str!("../release-keys.txt");
+
+/// Signed together with the list, so that a signature made for anything else is not a seal.
+const SEAL_OF: &[u8] = b"Lamma Faraway release list 1\n";
+
+fn key_of(line: &str) -> Option<PublicKey> {
+    let bytes: [u8; 32] = data_encoding::HEXLOWER_PERMISSIVE.decode(line.trim().as_bytes()).ok()?.try_into().ok()?;
+    PublicKey::from_bytes(&bytes).ok()
+}
+
+/// The keys in `release-keys.txt`: the one in use and the spare.
+pub fn release_keys() -> Vec<PublicKey> {
+    RELEASE_KEYS.lines().filter(|line| !line.trim_start().starts_with('#')).filter_map(key_of).collect()
+}
+
+/// The keys this build accepts a seal from. A test build can be given one more when it is built
+/// (LAMMA_SEAL_TEST_KEY), to try an update without the real keys; `is_test_build` says so.
+pub fn keys() -> Vec<PublicKey> {
+    let mut keys = release_keys();
+    keys.extend(option_env!("LAMMA_SEAL_TEST_KEY").and_then(key_of));
+    keys
+}
+
+/// Whether this build also accepts a seal that is not Hussam's. Such a build is never published.
+pub fn is_test_build() -> bool {
+    option_env!("LAMMA_SEAL_TEST_KEY").and_then(key_of).is_some()
+}
+
+/// A key's public half, as it is written in `release-keys.txt`.
+pub fn public_line(key: &PublicKey) -> String {
+    data_encoding::HEXLOWER.encode(key.as_bytes())
+}
+
+/// Seal `list` with `key`: 128 letters to keep beside it.
+pub fn seal(list: &str, key: &SecretKey) -> String {
+    data_encoding::HEXLOWER.encode(&key.sign(&[SEAL_OF, list.as_bytes()].concat()).to_bytes())
+}
+
+/// Which of `keys` sealed exactly this `list`, if any did.
+pub fn sealed_by(list: &str, seal: &str, keys: &[PublicKey]) -> Option<usize> {
+    let bytes: [u8; 64] = data_encoding::HEXLOWER_PERMISSIVE.decode(seal.trim().as_bytes()).ok()?.try_into().ok()?;
+    let (seal, signed) = (Signature::from_bytes(&bytes), [SEAL_OF, list.as_bytes()].concat());
+    keys.iter().position(|key| key.verify(&signed, &seal).is_ok())
+}
+
+/// One file of a release, as it goes into the list that gets sealed.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Sealing {
+    pub name: String,
+    pub version: String,
+    pub size: u64,
+    pub sha256: String,
+}
+
+/// Which kind of download a release file is, by its name. The website sorts them the same way
+/// (`kindOf` in site/lib/release.ts).
+pub fn kind_of(name: &str) -> Option<&'static str> {
+    let name = name.to_lowercase();
+    if name.ends_with(".dmg") {
+        Some(if ["x86_64", "x64", "intel"].iter().any(|word| name.contains(word)) { "mac-intel" } else { "mac-arm" })
+    } else if name.ends_with("setup.exe") {
+        Some("windows")
+    } else if name.ends_with("windows.zip") {
+        Some("windows-zip")
+    } else if name.ends_with(".apk") {
+        Some("android")
+    } else {
+        None
+    }
+}
+
+/// The version in a release file's name: "0.3.1" in "Lamma-Faraway-0.3.1-Setup.exe".
+pub fn version_in(name: &str) -> Option<String> {
+    name.split(|c: char| !(c.is_ascii_digit() || c == '.')).map(|part| part.trim_matches('.')).find(|part| numbers(part).is_some()).map(str::to_string)
+}
+
+/// The list to seal: every file by its kind, and what is new. The same files and notes always
+/// give the same text.
+pub fn list_of(files: &BTreeMap<&'static str, Sealing>, notes: &[String]) -> String {
+    #[derive(Serialize)]
+    struct Out<'a> {
+        lamma: &'static str,
+        notes: &'a [String],
+        files: &'a BTreeMap<&'static str, Sealing>,
+    }
+    let mut text = serde_json::to_string_pretty(&Out { lamma: "release", notes, files }).unwrap_or_default();
+    text.push('\n');
+    text
+}
+
+/// SHA-256 and size of a file on this computer.
+pub fn measure(file: &Path) -> std::io::Result<(u64, String)> {
+    let mut from = std::fs::File::open(file)?;
+    let (mut sum, mut piece, mut size) = (Sha256::new(), vec![0u8; 128 * 1024], 0u64);
+    loop {
+        let n = from.read(&mut piece)?;
+        if n == 0 {
+            return Ok((size, data_encoding::HEXLOWER.encode(&sum.finalize())));
+        }
+        sum.update(&piece[..n]);
+        size += n as u64;
+    }
 }
 
 /// "0.10.2" as numbers, so that 0.10 comes after 0.9.
@@ -84,9 +207,15 @@ pub fn is_newer(theirs: &str, mine: &str) -> bool {
     matches!((numbers(theirs), numbers(mine)), (Some(a), Some(b)) if a > b)
 }
 
-/// What the website's answer means for this computer.
-fn read_answer(answer: &str, kind: &'static str, mine: &str) -> Result<Option<Update>, String> {
-    let answer: Answer = serde_json::from_str(answer).map_err(|_| "The list of versions could not be read".to_string())?;
+/// What the website's answer means for this computer. Only a list sealed with one of `keys`
+/// says anything: the version, the size and the SHA-256 all come from inside the seal.
+pub fn read_answer(answer: &str, kind: &'static str, mine: &str, keys: &[PublicKey]) -> Result<Option<Update>, String> {
+    let unread = || "The list of versions could not be read".to_string();
+    let answer: Answer = serde_json::from_str(answer).map_err(|_| unread())?;
+    // A release that is not sealed yet is not out yet.
+    let (Some(list), Some(seal)) = (answer.sealed, answer.seal) else { return Ok(None) };
+    sealed_by(&list, &seal, keys).ok_or_else(unread)?;
+    let answer: List = serde_json::from_str(&list).map_err(|_| unread())?;
     let Some(file) = answer.files.get(kind) else { return Ok(None) };
     let (Some(version), Some(sha256)) = (&file.version, &file.sha256) else { return Ok(None) };
     let proper = sha256.len() == 64 && sha256.bytes().all(|b| b.is_ascii_hexdigit());
@@ -100,9 +229,14 @@ fn read_answer(answer: &str, kind: &'static str, mine: &str) -> Result<Option<Up
 /// Ask whether there is a version newer than `mine`. Waits for the answer: call it from a thread.
 pub fn look(mine: &str) -> Result<Option<Update>, String> {
     let Some(kind) = kind() else { return Ok(None) };
+    // A build that was given no keys has nobody to believe, so it never offers an update.
+    let keys = keys();
+    if keys.is_empty() {
+        return Ok(None);
+    }
     let agent = ureq::AgentBuilder::new().timeout(Duration::from_secs(15)).build();
     let answer = agent.get(&format!("{}/api/release", site())).call().map_err(explain)?.into_string().map_err(|_| "The answer stopped halfway".to_string())?;
-    read_answer(&answer, kind, mine)
+    read_answer(&answer, kind, mine, &keys)
 }
 
 fn explain(error: ureq::Error) -> String {
@@ -345,19 +479,91 @@ mod tests {
         assert!(!is_newer("latest", "0.2.0"));
     }
 
+    /// Two keys made up for these tests: the one that seals, and somebody else's.
+    fn test_keys() -> (SecretKey, SecretKey) {
+        (SecretKey::from_bytes(&[7; 32]), SecretKey::from_bytes(&[8; 32]))
+    }
+
+    /// The website's answer with `list` in it, sealed with `key`.
+    fn answer_with(list: &str, key: &SecretKey) -> String {
+        serde_json::json!({ "sealed": list, "seal": seal(list, key) }).to_string()
+    }
+
     #[test]
     fn only_a_newer_checked_file_for_this_computer_is_an_update() {
-        let answer = |version: &str, sum: &str| format!(r#"{{"version":"v9.0.0","macMin":"15","notes":[" One ","","Two"],"files":{{"windows":{{"version":{version},"size":3,"sha256":{sum}}}}}}}"#);
+        let (mine, _) = test_keys();
+        let keys = [mine.public()];
+        let answer = |version: &str, sum: &str| answer_with(&format!(r#"{{"notes":[" One ","","Two"],"files":{{"windows":{{"version":{version},"size":3,"sha256":{sum}}}}}}}"#), &mine);
         let sum = format!("\"{SUM}\"");
-        let found = read_answer(&answer("\"0.3.0\"", &sum), "windows", "0.2.0").unwrap().unwrap();
+        let found = read_answer(&answer("\"0.3.0\"", &sum), "windows", "0.2.0", &keys).unwrap().unwrap();
         assert_eq!((found.version.as_str(), found.notes), ("0.3.0", vec!["One".to_string(), "Two".to_string()]));
-        assert_eq!(read_answer(&answer("\"0.2.0\"", &sum), "windows", "0.2.0"), Ok(None));
+        assert_eq!(read_answer(&answer("\"0.2.0\"", &sum), "windows", "0.2.0", &keys), Ok(None));
         // The Mac's build may come later than the Windows one: nothing to say there yet.
-        assert_eq!(read_answer(&answer("\"0.3.0\"", &sum), "mac-arm", "0.2.0"), Ok(None));
+        assert_eq!(read_answer(&answer("\"0.3.0\"", &sum), "mac-arm", "0.2.0", &keys), Ok(None));
         // A file without a published sum, or without a version of its own, is left alone.
-        assert_eq!(read_answer(&answer("\"0.3.0\"", "null"), "windows", "0.2.0"), Ok(None));
-        assert_eq!(read_answer(&answer("null", &sum), "windows", "0.2.0"), Ok(None));
-        assert!(read_answer("<html>", "windows", "0.2.0").is_err());
+        assert_eq!(read_answer(&answer("\"0.3.0\"", "null"), "windows", "0.2.0", &keys), Ok(None));
+        assert_eq!(read_answer(&answer("null", &sum), "windows", "0.2.0", &keys), Ok(None));
+        assert!(read_answer("<html>", "windows", "0.2.0", &keys).is_err());
+    }
+
+    /// The website only passes the list on. What counts is the seal made with a key that is on
+    /// no server: without it, or with anything changed under it, there is no new version.
+    #[test]
+    fn a_list_of_versions_nobody_sealed_is_not_an_update() {
+        let (mine, other) = test_keys();
+        let keys = [mine.public()];
+        let list = format!(r#"{{"notes":["Faster"],"files":{{"windows":{{"version":"0.3.1","size":3,"sha256":"{SUM}"}}}}}}"#);
+        // The answer as it was before there were seals.
+        let bare = format!(r#"{{"notes":["Faster"],"files":{{"windows":{{"version":"9.9.9","size":3,"sha256":"{SUM}"}}}}}}"#);
+        assert_eq!(read_answer(&bare, "windows", "0.3.0", &keys), Ok(None));
+        // Sealed with the right key: this is one.
+        let good = answer_with(&list, &mine);
+        assert_eq!(read_answer(&good, "windows", "0.3.0", &keys).unwrap().unwrap().version, "0.3.1");
+        // Whatever stands beside the seal is not looked at.
+        let beside = serde_json::json!({ "sealed": list, "seal": seal(&list, &mine), "version": "v9.9.9", "files": { "windows": { "version": "9.9.9", "size": 5, "sha256": "00" } } }).to_string();
+        assert_eq!(read_answer(&beside, "windows", "0.3.0", &keys).unwrap().unwrap().version, "0.3.1");
+        // Sealed by somebody else, a letter changed under the seal, a seal taken from another
+        // list, half a seal, and a build that was given no key at all.
+        let changed = list.replace("0.3.1", "0.3.2");
+        assert!(read_answer(&answer_with(&list, &other), "windows", "0.3.0", &keys).is_err());
+        assert!(read_answer(&serde_json::json!({ "sealed": changed, "seal": seal(&list, &mine) }).to_string(), "windows", "0.3.0", &keys).is_err());
+        assert!(read_answer(&serde_json::json!({ "sealed": list, "seal": seal(&changed, &mine) }).to_string(), "windows", "0.3.0", &keys).is_err());
+        assert!(read_answer(&serde_json::json!({ "sealed": list, "seal": &seal(&list, &mine)[..64] }).to_string(), "windows", "0.3.0", &keys).is_err());
+        assert!(read_answer(&good, "windows", "0.3.0", &[]).is_err());
+        // Either of the two keys will do: the spare seals when the first is lost.
+        assert!(read_answer(&answer_with(&list, &other), "windows", "0.3.0", &[mine.public(), other.public()]).unwrap().is_some());
+    }
+
+    /// What the sealing tool writes is what the app reads.
+    #[test]
+    fn a_sealed_release_reads_back() {
+        let (mine, _) = test_keys();
+        let names = ["Lamma-Faraway-0.3.1-Setup.exe", "Lamma-Faraway-0.3.1-Windows.zip", "Lamma-Faraway-0.3.1-macOS-arm64.dmg", "Lamma-Faraway-0.3.1-macOS-x86_64.dmg", "Lamma-Faraway-0.3.1-Android.apk"];
+        let kinds: Vec<_> = names.iter().map(|name| kind_of(name).unwrap()).collect();
+        assert_eq!(kinds, ["windows", "windows-zip", "mac-arm", "mac-intel", "android"]);
+        assert_eq!((kind_of("release.json"), kind_of("release.sealed.json")), (None, None));
+        assert_eq!(version_in("Lamma-Faraway-0.10.2-Setup.exe").as_deref(), Some("0.10.2"));
+        assert_eq!(version_in("Lamma-Faraway-Setup.exe"), None);
+        let files: BTreeMap<_, _> = names.iter().map(|name| (kind_of(name).unwrap(), Sealing { name: name.to_string(), version: version_in(name).unwrap(), size: 3, sha256: SUM.into() })).collect();
+        let list = list_of(&files, &["Sealed releases".to_string()]);
+        assert_eq!(list, list_of(&files, &["Sealed releases".to_string()]));
+        assert_eq!(sealed_by(&list, &seal(&list, &mine), &[mine.public()]), Some(0));
+        let found = read_answer(&answer_with(&list, &mine), "android", "0.3.0", &[mine.public()]).unwrap().unwrap();
+        assert_eq!(found, Update { version: "0.3.1".into(), notes: vec!["Sealed releases".into()], size: 3, sha256: SUM.into(), kind: "android" });
+        // A key's line in release-keys.txt gives the key back.
+        assert_eq!(key_of(&public_line(&mine.public())), Some(mine.public()));
+        assert_eq!(key_of("not a key"), None);
+    }
+
+    /// A version after 0.3.0 has both of Hussam's keys in it, or it could never be told about
+    /// the next one. (Made with `cargo run --release -p lamma_core --example seal -- new-keys`.)
+    #[test]
+    fn a_new_version_carries_both_keys() {
+        let cargo = include_str!("../../Cargo.toml");
+        let version = cargo.lines().find_map(|l| l.strip_prefix("version = \"")).unwrap().trim_end_matches('"');
+        let keys = release_keys();
+        assert!(version == "0.3.0" || keys.len() == 2, "core/release-keys.txt needs the two public keys before {version} goes out");
+        assert!(keys.len() < 2 || keys[0] != keys[1], "the key in use and the spare must be two different keys");
     }
 
     #[test]
@@ -367,6 +573,7 @@ mod tests {
         let file = folder.join("setup.exe");
         assert!(save_checked(&b"abc"[..], &file, &abc(), |_| {}).is_ok());
         assert_eq!(std::fs::read(&file).unwrap(), b"abc");
+        assert_eq!(measure(&file).unwrap(), (3, SUM.to_string()));
         for wrong in [&b"abd"[..], b"ab", b"abcd"] {
             assert!(save_checked(wrong, &file, &abc(), |_| {}).is_err());
             assert!(!file.exists());

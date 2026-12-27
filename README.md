@@ -166,12 +166,23 @@ only checks that everything works.
 A few seconds after opening, and every six hours, Lamma asks the website (`/api/release`) for the
 newest version. If there is one, a card in the library shows what is new (from `NEWS.md`), with
 "Update" and "Later"; it is also in Settings → Updates, where the asking can be switched off.
-"Update" fetches the installer from the website and checks its SHA-256 against the one GitHub
-published. "Restart now" closes Lamma, changes it over and opens it again. Nothing of this shows
-in a room. The code is `core/src/updates.rs` and `src/ui_updates.rs`; `scripts/pretend-site.py`
+"Update" fetches the installer from the website and keeps it only if it is exactly a file of a
+sealed release. "Restart now" closes Lamma, changes it over and opens it again. Nothing of this
+shows in a room. The code is `core/src/updates.rs` and `src/ui_updates.rs`; `scripts/pretend-site.py`
 stands in for the website in tests.
 
+**The seal.** A release counts only once Hussam has sealed it. On his Mac,
+`bash scripts/seal-release.sh` lists the release's files with their sizes and SHA-256, asks, signs
+that list with a key that is on no server, and puts it beside the files. The website passes it
+on; the app checks it against the two public keys inside it (`core/release-keys.txt`: the key in
+use and a spare) and takes the version, the size and the SHA-256 from the sealed list alone. So
+neither the website nor GitHub can make a friend's Lamma install anything by itself. The keys are
+made once (the top of `core/examples/seal.rs` says how) and are never committed. If the key in use
+is lost, the spare seals; if both are lost, friends install the next version by hand, once.
+
 - The website must be able to read the releases: a public repository, or `GITHUB_TOKEN` in Vercel.
+- Seals start with 0.3.1. The website still answers 0.3.0 and older the way they expect, so they
+  can move up to it.
 - Versions before 0.2.0 can't update themselves: those friends install 0.2.0 by hand, once.
 
 ### Test builds

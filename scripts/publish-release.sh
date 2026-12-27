@@ -6,6 +6,7 @@
 #
 # Only a new version is published: raise `version` in Cargo.toml and write its lines in NEWS.md.
 # With the version unchanged nothing happens, so every push doesn't tell friends to update.
+# Friends' apps offer it once it is sealed too: scripts/seal-release.sh, on Hussam's Mac.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 VERSION=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
@@ -31,6 +32,11 @@ if [ $new = no ]; then
   exit 0
 fi
 
+# A version goes out only with Hussam's two public keys inside it (core/release-keys.txt). Without
+# them it could never be told about the version after it.
+[ "$(grep -cE '^[0-9a-f]{64}$' core/release-keys.txt || true)" = 2 ] || { echo "Nothing was published: core/release-keys.txt needs its two keys first (the top of core/examples/seal.rs says how they are made)."; exit 1; }
+[ -z "${LAMMA_SEAL_TEST_KEY:-}" ] || { echo "Nothing was published: this build accepts a test seal."; exit 1; }
+
 gh release upload latest "$@" --clobber
 # What friends read in the app before they update.
 awk '/^## /{n++} n==1 && /^- /' NEWS.md | tr -d '\r' > news.txt
@@ -48,4 +54,5 @@ for file in "$@"; do
   done <<<"$have"
 done
 write_list
-echo "Lamma $VERSION is out: $*"
+echo "Lamma $VERSION is on the Releases page: $*"
+echo "::notice::Friends' apps offer Lamma $VERSION once it is sealed. When every file is there, on your Mac: bash scripts/seal-release.sh"

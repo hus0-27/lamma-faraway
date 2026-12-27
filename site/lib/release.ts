@@ -2,8 +2,9 @@
 // five minutes), /api/release and /get/<kind>.
 // GITHUB_TOKEN (optional, a fine-grained token with read-only "Contents" access to the
 // repository) lets the site read releases while the repository is private.
-// The app itself reads /api/release too, to offer updates (core/src/updates.rs): keep `notes`, and
-// each file's `version`, `size` and `sha256`.
+// The app itself reads /api/release too, to offer updates (core/src/updates.rs). Since 0.3.1 it
+// believes only `sealed` and `seal`, which this site passes on and cannot make (see `seal` below).
+// Versions before that read `notes` and each file's `version`, `size` and `sha256`: keep them.
 
 export const REPO = process.env.LAMMA_REPO || 'hus0-27/lamma-faraway';
 export const MAC_MIN = process.env.MAC_MIN || '15';
@@ -80,6 +81,26 @@ export async function publicRelease(): Promise<PublicRelease | null> {
     const files: PublicRelease['files'] = {};
     for (const [k, f] of Object.entries(rel.files)) if (f) files[k as Kind] = { version: f.version, size: f.size, sha256: f.sha256 };
     return { version: rel.version, notes: rel.notes, macMin: MAC_MIN, files };
+  } catch {
+    return null;
+  }
+}
+
+export type Seal = { sealed: string; seal: string };
+
+/**
+ * The list of the release's files as Hussam sealed it on his Mac, and the seal on it
+ * (scripts/seal-release.sh puts them beside the files as release.seal.json). Both are passed on
+ * letter for letter: the app checks the seal itself, against keys that are inside it, so nothing
+ * this site or GitHub says without it can make a friend's Lamma install anything.
+ */
+export async function seal(): Promise<Seal | null> {
+  try {
+    const r = await fetch(`https://github.com/${REPO}/releases/download/latest/release.seal.json`, { next: { revalidate: 300 } });
+    if (!r.ok) return null;
+    const j = await r.json();
+    if (typeof j?.sealed !== 'string' || typeof j?.seal !== 'string' || j.sealed.length > 20000 || j.seal.length > 200) return null;
+    return { sealed: j.sealed, seal: j.seal };
   } catch {
     return null;
   }

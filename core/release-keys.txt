@@ -1,0 +1,7 @@
+# The keys a Lamma release is sealed with: their public halves, one per line, the key in use
+# first and the spare second. These lines are not secret. The keys themselves stay on Hussam's
+# Mac (and the spare in a drawer); they are made once, with
+#
+#   cargo run --release -p lamma_core --example seal -- new-keys ~/lamma-keys
+#
+# which also writes the two lines here. A build with no lines below never offers an update.
