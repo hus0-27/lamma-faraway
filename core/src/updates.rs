@@ -430,7 +430,7 @@ fn unpack(dmg: &Path) -> Result<Option<PathBuf>, String> {
 /// old app is put back and the disk image opens, to drag it over by hand.
 #[cfg(any(target_os = "macos", test))]
 const SWAP: &str = r#"
-pid="$1"; app="$2"; new="$3"; dmg="$4"; old="$(dirname "$dmg")/old.app"; open="${LAMMA_OPEN:-/usr/bin/open}"
+pid="$1"; app="$2"; new="$3"; dmg="$4"; old="$(dirname "$dmg")/old.app"; open="${5:-/usr/bin/open}"
 n=0; while kill -0 "$pid" 2>/dev/null && [ $n -lt 150 ]; do sleep 0.2; n=$((n+1)); done
 rm -rf "$old"
 if mv "$app" "$old"; then
@@ -642,7 +642,9 @@ mod tests {
             // A pid that has already ended.
             let mut gone = std::process::Command::new("true").spawn().unwrap();
             gone.wait().unwrap();
-            let out = std::process::Command::new("sh").args(["-c", SWAP, "x"]).arg(gone.id().to_string()).args([app, new, dmg]).env("LAMMA_OPEN", "echo").output().unwrap();
+            // What opens the app afterwards is the script's own. Here `echo` stands in for it, as a
+            // fifth word that Lamma itself never gives; nothing around the script can name another.
+            let out = std::process::Command::new("sh").args(["-c", SWAP, "x"]).arg(gone.id().to_string()).args([app, new, dmg]).arg("echo").env("LAMMA_OPEN", "false").output().unwrap();
             String::from_utf8(out.stdout).unwrap()
         };
         let write = |path: &Path, words: &str| {
