@@ -31,6 +31,23 @@ fn a_moment(a: &mut Session, b: &mut Session) {
     until("a moment to pass", a, b, |_, _| start.elapsed() > Duration::from_secs(3));
 }
 
+/// What a test here puts in the temp folder, cleared away when the test is over.
+struct Made(Vec<std::path::PathBuf>);
+
+impl Drop for Made {
+    fn drop(&mut self) {
+        for folder in &self.0 {
+            let _ = std::fs::remove_dir_all(folder);
+        }
+        // Every test here shares this one, so it only goes once it is empty.
+        let _ = std::fs::remove_dir(fetched());
+    }
+}
+
+thread_local! {
+    static MADE: std::cell::RefCell<Made> = const { std::cell::RefCell::new(Made(Vec::new())) };
+}
+
 /// Ana's room with Ben in it; returns the invite.
 fn room(ana: &mut Session, ben: &mut Session, tag: &str) -> String {
     // SAFETY: every test here sets the same values before anything reads them.
@@ -38,6 +55,7 @@ fn room(ana: &mut Session, ben: &mut Session, tag: &str) -> String {
     unsafe { std::env::set_var("LAMMA_FETCH_FOLDER", fetched()) };
     let folder = std::env::temp_dir().join(format!("lamma-guests-{tag}-{}", std::process::id()));
     std::fs::create_dir_all(&folder).unwrap();
+    MADE.with(|made| made.borrow_mut().0.push(folder.clone()));
     let film = folder.join("Some Film 2020.mkv");
     std::fs::write(&film, vec![7u8; 300_000]).unwrap();
     ana.open_path(&film.to_string_lossy());
