@@ -93,6 +93,10 @@ plugs in).
   places; when chat or moments are full, what is there stays and nothing is
   added. A friend's Lamma is answered twelve knocks in a row, then one every
   three seconds.
+- Shared files: one person shares three subtitle or skip files in a row, then
+  one every ten seconds, so nobody's program can swap the room's subtitles over
+  and over. The sixteen newest shared subtitle files are kept in the computer's
+  temporary folder; older ones are cleared away when a new one arrives.
 - Subtitles: add a subtitle file and everyone in the room gets it; each
   person picks their own track and sound track. A shared file has to read as
   subtitles (.srt, .vtt, .ass, .ssa, .sub): another kind of file that only has

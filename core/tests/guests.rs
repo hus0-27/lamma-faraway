@@ -325,7 +325,7 @@ fn where_nothing_proves_who_opened_the_room_the_first_crown_stays() {
     }
     let (arrive, events) = std::sync::mpsc::channel();
     ben.net.events = events;
-    let mut hears = |ben: &mut Session, from: &str, body: Body| {
+    let hears = |ben: &mut Session, from: &str, body: Body| {
         arrive.send(NetEvent::Message { from: from.to_string(), body, at: Instant::now(), signed: true }).unwrap();
         ben.tick(&ctx);
     };
@@ -404,5 +404,33 @@ fn a_flood_of_chat_from_a_guest_is_heard_only_so_far() {
     for (name, session) in [("Ana", &ana), ("Ben", &ben)] {
         let from_carl = session.messages.iter().filter(|m| m.who == "Carl").count();
         assert!((1..=75).contains(&from_carl), "{name} kept {from_carl} of Carl's thousand lines");
+    }
+}
+
+/// A guest whose program shares fifty subtitle files one after the other: the room takes
+/// the first few, not each of them in turn.
+#[test]
+fn a_guest_cannot_swap_the_subtitles_over_and_over() {
+    let (mut ana, mut ben) = (person("Ana"), person("Ben"));
+    let invite = room(&mut ana, &mut ben, "subs");
+    let (carl, _) = guest(&invite, Some("Carl"));
+    until("Carl to be seen", &mut ana, &mut ben, |a, b| a.members.len() == 2 && b.members.len() == 2);
+    let text = std::env::temp_dir().join(format!("lamma-guests-subs-{}.srt", std::process::id()));
+    std::fs::write(&text, "1\n00:00:01,000 --> 00:00:02,000\nHello\n").unwrap();
+    let mut shared = Vec::new();
+    for _ in 0..50 {
+        let file = lamma_core::subs::Subtitle::from_file(&text.to_string_lossy(), "Carl").unwrap();
+        for (index, total, data) in file.pieces() {
+            carl.send(Cmd::Send(Body::Subtitle { id: file.id, name: file.name.clone(), index, total, data }));
+        }
+        shared.push(file.id);
+    }
+    carl.send(Cmd::Send(chat(77, "that is all of them")));
+    until("Carl's last word", &mut ana, &mut ben, |a, b| a.messages.iter().any(|m| m.id == 77) && b.messages.iter().any(|m| m.id == 77));
+    a_moment(&mut ana, &mut ben);
+    let _ = std::fs::remove_file(&text);
+    for (name, session) in [("Ana", &ana), ("Ben", &ben)] {
+        let took = session.subtitle.as_ref().map(|s| s.id).and_then(|id| shared.iter().position(|shared| *shared == id));
+        assert!(took.is_some_and(|nth| nth < 3), "{name} took Carl's subtitle file number {:?} of 50", took.map(|nth| nth + 1));
     }
 }

@@ -240,6 +240,11 @@ pub const MAX_BYTES: usize = 256 * 1024;
 pub const PIECE: usize = 900;
 
 impl Inbox {
+    /// Whether pieces of this file have arrived already.
+    pub fn knows(&self, id: u64) -> bool {
+        self.partial.contains_key(&id)
+    }
+
     pub fn add(&mut self, id: u64, name: &str, index: u16, total: u16, data: Vec<u8>) -> Option<Result<(String, String), String>> {
         if total == 0 || usize::from(total) > MAX_BYTES / PIECE + 1 || index >= total || data.len() > PIECE {
             return None;

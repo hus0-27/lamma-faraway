@@ -24,6 +24,8 @@ pub enum Kind {
     Card,
     /// A piece of a shared subtitle or skip file.
     Piece,
+    /// A shared subtitle or skip file as a whole, counted when its first piece arrives.
+    File,
     /// Everything else the room is told: settings, the host, addresses, last places.
     Word,
 }
@@ -56,6 +58,7 @@ impl Kind {
             Kind::Moment => (20.0, 0.5),
             Kind::Card => (6.0, 0.5),
             Kind::Piece => (2000.0, 400.0),
+            Kind::File => (3.0, 0.1),
             Kind::Word => (60.0, 6.0),
         }
     }

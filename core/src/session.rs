@@ -1634,6 +1634,10 @@ impl Session {
                         if self.skip_text.as_ref().is_some_and(|(mine, _)| *mine == id) {
                             continue;
                         }
+                        // One person shares only so many files in a row (see `pace`).
+                        if !self.skip_inbox.knows(id) && !self.pace.hears(&from, crate::pace::Kind::File, at) {
+                            continue;
+                        }
                         match self.skip_inbox.add(id, &name, index, total, data) {
                             Some(Ok((name, text))) => match crate::skips::parse(&name, &text) {
                                 Ok(list) => {
@@ -1754,6 +1758,10 @@ impl Session {
                     }
                     Body::Subtitle { id, name, index, total, data } => {
                         if self.subtitle.as_ref().is_some_and(|s| s.id == id) {
+                            continue;
+                        }
+                        // One person shares only so many files in a row (see `pace`).
+                        if !self.sub_inbox.knows(id) && !self.pace.hears(&from, crate::pace::Kind::File, at) {
                             continue;
                         }
                         let who = self.members.get(&from).map_or("Someone".to_string(), |m| m.name.clone());

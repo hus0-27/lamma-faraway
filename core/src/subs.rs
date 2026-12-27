@@ -106,9 +106,26 @@ fn clean_name(name: &str) -> String {
     clean
 }
 
+/// Shared subtitles are kept as files for the player, in the temporary folder. This many
+/// of the newest stay; older ones are cleared away whenever one more is saved.
+const KEPT: usize = 16;
+
 fn save(id: u64, name: &str, content: &[u8]) -> Result<PathBuf, String> {
-    let folder = std::env::temp_dir().join("lamma-subtitles");
-    std::fs::create_dir_all(&folder).map_err(|e| format!("Could not save the subtitles: {e}"))?;
+    save_in(&std::env::temp_dir().join("lamma-subtitles"), id, name, content)
+}
+
+fn save_in(folder: &Path, id: u64, name: &str, content: &[u8]) -> Result<PathBuf, String> {
+    std::fs::create_dir_all(folder).map_err(|e| format!("Could not save the subtitles: {e}"))?;
+    let mut old: Vec<(std::time::SystemTime, PathBuf)> = std::fs::read_dir(folder)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|file| Some((file.metadata().ok().filter(|m| m.is_file())?.modified().ok()?, file.path())))
+        .collect();
+    old.sort();
+    for (_, path) in old.iter().rev().skip(KEPT - 1) {
+        let _ = std::fs::remove_file(path);
+    }
     let path = folder.join(format!("{id:016x}-{name}"));
     std::fs::write(&path, content).map_err(|e| format!("Could not save the subtitles: {e}"))?;
     Ok(path)
@@ -154,6 +171,11 @@ pub struct Inbox {
 }
 
 impl Inbox {
+    /// Whether pieces of this file have arrived already.
+    pub fn knows(&self, id: u64) -> bool {
+        self.partial.contains_key(&id)
+    }
+
     /// Add one piece. Returns the finished subtitle once all pieces are in.
     pub fn add(&mut self, id: u64, name: &str, index: u16, total: u16, data: Vec<u8>, from: &str) -> Option<Result<Subtitle, String>> {
         let limit = MAX_BYTES as usize / PIECE + 1;
@@ -322,4 +344,23 @@ mod tests {
         let broken = inbox.add(2, "a.srt", 0, 1, vec![9, 9, 9], "x");
         assert!(matches!(broken, Some(Err(_))));
     }
+    /// Shared subtitles are files in the temporary folder. However many arrive, only the
+    /// newest few stay there.
+    #[test]
+    fn shared_subtitles_do_not_pile_up() {
+        let folder = std::env::temp_dir().join(format!("lamma-test-kept-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        let mut last = PathBuf::new();
+        for id in 0..60u64 {
+            last = save_in(&folder, id, "film.srt", b"1\n00:00:01,000 --> 00:00:02,000\nHello\n").unwrap();
+            // (File times are coarse on some disks.)
+            std::thread::sleep(std::time::Duration::from_millis(3));
+        }
+        let kept = std::fs::read_dir(&folder).unwrap().count();
+        let newest_is_there = last.exists();
+        let _ = std::fs::remove_dir_all(&folder);
+        assert_eq!(kept, KEPT, "{kept} shared subtitle files were left in the temporary folder");
+        assert!(newest_is_there);
+    }
+
 }
