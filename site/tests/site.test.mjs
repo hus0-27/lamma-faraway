@@ -115,3 +115,12 @@ test('the invite picture is made from the site\'s own files', async () => {
     assert.ok((await readFile(new URL('../public/og/' + font, import.meta.url))).length > 100_000, font);
   }
 });
+
+test('the join page says plainly what an invite link is', async () => {
+  const page = await readFile(new URL('../app/join/[code]/page.tsx', import.meta.url), 'utf8');
+  // The link is a key, and its words travel inside it.
+  assert.ok(page.includes('This link is the key to the room. It works whenever the room is open, for anyone who has it'));
+  assert.ok(page.includes('are written in the link itself, so this website and the app that carried the link can read them too.'));
+  // And nothing on the page or in its notes promises more than that.
+  assert.ok(!/nothing is looked up or kept/i.test(page));
+});
