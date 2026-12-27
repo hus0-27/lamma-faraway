@@ -22,7 +22,7 @@ explain choices in plain words. Every feature is described in `README.md`; what 
 |---|---|---|
 | `main` | What friends and visitors get. A push deploys the website; a push that touches the app builds it, and publishes it **only when `version` in `Cargo.toml` went up** (its lines in `NEWS.md` are what friends read) | 0.2.0: updates itself, Windows fixes, the December website, the Android app |
 | `android` | The phone app, and small changes to `core/` and `design/` | Merged into `main` on 26 Dec 2026. Library is not built yet |
-| `hardening-0.3.1` | The fixes from the security review of 0.3.0 (27 Dec 2026): sealed releases, signed room messages, limits on what a room and a friend can send. Nearly all in `core/`, so in all three apps | Pushed, not merged. Before it is released: his two release keys in `core/release-keys.txt`, a test build, and his try on a Mac, a Windows PC and the phone |
+| `hardening-0.3.1` | The fixes from the security review of 0.3.0 (27 Dec 2026): sealed releases, signed room messages, limits on what a room and a friend can send. Nearly all in `core/`, so in all three apps | Merged into `main` on 27 Dec 2026 at his word, with the version still 0.3.0: nothing is released yet. His two keys are in `core/release-keys.txt` and a test build passed on GitHub. Before 0.3.1 goes out: his try on a Mac, a Windows PC and the phone, then the version and `NEWS.md`, the APK, the seal |
 
 So work on a branch, and ask him before anything goes to `main`. Starting "Build apps" by hand on a branch makes a test build and never touches the release.
 
