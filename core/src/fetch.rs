@@ -168,6 +168,8 @@ pub struct Download {
     changed: Condvar,
     file: Mutex<File>,
     pub cancelled: AtomicBool,
+    /// What arrived first is not a film (see `media::can_be_a_film`): the fetch has stopped.
+    refused: AtomicBool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -220,11 +222,16 @@ impl Download {
         let path = folder.join(film_name(name));
         let pieces = size.div_ceil(PIECE) as usize;
         let marker: Option<Marker> = std::fs::read(marker_path(&path)).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok());
-        let have = match marker {
+        let mut have = match marker {
             // Pick up where an earlier fetch of the same file stopped.
             Some(m) if m.fingerprint == fingerprint && m.size == size && m.have.len() == pieces && path.exists() => m.have,
             _ => vec![false; pieces],
         };
+        // A start that arrived earlier is looked at like one that arrives now: if it is
+        // not a film's, nothing of the earlier fetch is used.
+        if have.first() == Some(&true) && !crate::media::start_of(&path.to_string_lossy()).is_ok_and(|start| crate::media::can_be_a_film(&start)) {
+            have = vec![false; pieces];
+        }
         let file = OpenOptions::new().read(true).write(true).create(true).truncate(false).open(&path)?;
         // Pieces arrive out of order (the end of the film comes early). On Windows a
         // plain file would be filled with zeros up to each piece first, which for a big
@@ -242,6 +249,7 @@ impl Download {
             changed: Condvar::new(),
             file: Mutex::new(file),
             cancelled: AtomicBool::new(false),
+            refused: AtomicBool::new(false),
         });
         download.save_marker();
         Ok(download)
@@ -249,7 +257,7 @@ impl Download {
 
     fn save_marker(&self) {
         let state = self.state.lock().unwrap();
-        if state.have.iter().all(|h| *h) {
+        if self.refused() || state.have.iter().all(|h| *h) {
             let _ = std::fs::remove_file(marker_path(&self.path));
         } else if let Ok(bytes) = serde_json::to_vec(&Marker { fingerprint: self.fingerprint.clone(), size: self.size, have: state.have.clone() }) {
             let _ = std::fs::write(marker_path(&self.path), bytes);
@@ -300,9 +308,25 @@ impl Download {
         self.state.lock().unwrap().asked[piece] = None;
     }
 
+    /// True once the film's start has arrived and is not a film's: the fetch has stopped
+    /// by itself, and nothing of it was given to the player.
+    pub fn refused(&self) -> bool {
+        self.refused.load(Ordering::Relaxed)
+    }
+
     pub fn store(&self, piece: usize, data: &[u8]) -> std::io::Result<()> {
         if data.len() as u64 != piece_len(self.size, piece) {
             return Err(std::io::Error::other("piece has the wrong length"));
+        }
+        // The film's start is looked at before it is kept, and so before the player (which
+        // waits for it) reads a byte: text or a list of other files is not a film. Nothing
+        // of such a fetch is kept, and nothing more of it is written.
+        if self.refused() || (piece == 0 && !crate::media::can_be_a_film(data)) {
+            self.refused.store(true, Ordering::Relaxed);
+            self.cancelled.store(true, Ordering::Relaxed);
+            let _ = self.file.lock().unwrap().set_len(0);
+            self.changed.notify_all();
+            return Err(std::io::ErrorKind::InvalidData.into());
         }
         {
             let mut file = self.file.lock().unwrap();
@@ -364,6 +388,14 @@ impl Download {
 
     /// Stop any player read that is waiting on this download.
     pub fn wake(&self) {
+        self.changed.notify_all();
+    }
+
+    /// For the player's own tests: count a piece written straight into the file as arrived,
+    /// without the look that `store` takes at it.
+    #[cfg(test)]
+    pub(crate) fn arrived_unchecked(&self, piece: usize) {
+        self.state.lock().unwrap().have[piece] = true;
         self.changed.notify_all();
     }
 }
@@ -568,5 +600,50 @@ mod tests {
         assert_eq!(film_name("nul"), "_nul.mkv");
         assert_eq!(film_name("Console.mkv"), "Console.mkv");
         assert!(film_name(&"a".repeat(500)).chars().count() <= 124);
+    }
+
+    /// The film's start is looked at as it arrives. If it is text (a list of other files
+    /// or addresses, say), the fetch stops there: nothing is kept for the player to read,
+    /// and an earlier fetch that got such a start is not picked up again.
+    #[test]
+    fn a_fetched_film_that_is_text_is_refused() {
+        let folder = std::env::temp_dir().join(format!("lamma-fetch-text-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        let mut list = b"#EXTM3U\nhttp://example.invalid/a.mkv\n".to_vec();
+        list.resize(PIECE as usize + 5000, b'\n');
+        let download = Download::create(&folder, "Film.mkv", list.len() as u64, "aaaa-bbbb").unwrap();
+        // The end may arrive first, as it does; it says nothing yet.
+        download.store(1, &list[PIECE as usize..]).unwrap();
+        assert!(!download.refused() && !download.cancelled.load(Ordering::Relaxed));
+        let kept = download.store(0, &list[..PIECE as usize]);
+        assert_eq!(kept.map_err(|e| e.kind()), Err(std::io::ErrorKind::InvalidData));
+        assert!(download.refused() && download.cancelled.load(Ordering::Relaxed));
+        assert_eq!(download.progress().0, 5000, "the start was kept all the same");
+        // The player's read of the start, which was waiting, ends without a byte.
+        assert_eq!(download.read_at(0, &mut [0u8; 64], &AtomicBool::new(false)), -1);
+        // Nothing of it stays: no bytes in the file, no marker to pick it up from, and a
+        // piece that was still on its way is not written.
+        assert!(download.store(1, &list[PIECE as usize..]).is_err());
+        assert_eq!(std::fs::metadata(&download.path).unwrap().len(), 0);
+        download.save_marker();
+        assert!(!marker_path(&download.path).exists());
+        drop(download);
+
+        // A real film's start is kept as ever.
+        let mut film = vec![7u8; PIECE as usize + 5000];
+        film[..4].copy_from_slice(&[0x1A, 0x45, 0xDF, 0xA3]);
+        let download = Download::create(&folder, "Real.mkv", film.len() as u64, "cccc-dddd").unwrap();
+        download.store(0, &film[..PIECE as usize]).unwrap();
+        assert!(!download.refused() && download.progress().0 == PIECE);
+        drop(download);
+
+        // A fetch from before, whose start is text on disk: none of it counts.
+        let before = folder.join("Before.mkv");
+        std::fs::write(&before, &list).unwrap();
+        std::fs::write(marker_path(&before), serde_json::to_vec(&Marker { fingerprint: "eeee-ffff".into(), size: list.len() as u64, have: vec![true, false] }).unwrap()).unwrap();
+        let download = Download::create(&folder, "Before.mkv", list.len() as u64, "eeee-ffff").unwrap();
+        assert_eq!(download.progress().0, 0);
+        assert!(!download.playable());
+        std::fs::remove_dir_all(&folder).ok();
     }
 }

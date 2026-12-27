@@ -72,7 +72,16 @@ plugs in).
   until they update. Once a friend's Lamma has signed, nothing unsigned is taken as
   theirs again.
 - Subtitles: add a subtitle file and everyone in the room gets it; each
-  person picks their own track and sound track.
+  person picks their own track and sound track. A shared file has to read as
+  subtitles (.srt, .vtt, .ass, .ssa, .sub): another kind of file that only has
+  a subtitle's name is neither sent nor kept.
+- The player plays the one film it is given and nothing else. It follows
+  nothing written inside a file (a list of other files or web addresses, parts
+  kept in other files), opens no network connection because a file says so,
+  and runs no helper programs or scripts. A "film" that is text is not opened
+  at all, from disk, from the phone's picker or from a friend, where the first
+  piece that arrives is looked at before anything is kept or played. One cost:
+  a film split into linked files ("ordered chapters") plays only its main file.
 - Fetch the film from friends: someone in the lobby without the file sees
   "Fetch from <names>". The file comes straight from the friends who have
   it whole, in the original quality, into `Movies/Lamma`. Once the
@@ -241,10 +250,10 @@ runs it too where there is a screen (elsewhere: set `LAMMA_WINDOW_TESTS=1`).
 - `assets/emoji/`      the Noto Emoji 3D pictures, packed (see NOTICE.txt)
 - `core/`          what every Lamma app shares, with nothing drawn: the files below
 - `core/src/session.rs` what happens in a room: people, chat, ready check, syncing, history
-- `core/src/player.rs`  mpv engine rendering into an OpenGL texture
+- `core/src/player.rs`  mpv engine rendering into an OpenGL texture; `only_the_film` is its guard
 - `core/src/net.rs`     rooms over iroh (peer-to-peer) and gossip
 - `core/src/signed.rs`  the signature after each room message, and hearing each one once
-- `core/src/media.rs`   file fingerprint and title from the file name
+- `core/src/media.rs`   file fingerprint, title from the file name, and telling a film from text
 - `core/src/tmdb.rs`    movie details and poster from TMDB
 - `core/src/subs.rs`    subtitle files shared through the room
 - `core/src/history.rs` private watch history

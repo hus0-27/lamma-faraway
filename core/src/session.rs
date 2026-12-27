@@ -824,6 +824,22 @@ impl Session {
         if f.finished {
             return;
         }
+        if f.download.refused() {
+            // What arrived first is text or a list of other files, not a film. The fetch
+            // stopped by itself before the player read a byte; put away what is left of it.
+            let path = f.download.path.clone();
+            self.fetch = None;
+            let _ = std::fs::remove_file(&path);
+            let _ = std::fs::remove_file(fetch::marker_path(&path));
+            if self.file.as_ref().is_some_and(|file| std::path::Path::new(&file.path) == path) {
+                // As it was before the fetch, for someone who has no film yet.
+                self.file = None;
+                self.episode = None;
+            }
+            self.toast(format!("Could not open that file: {}", std::io::Error::from(std::io::ErrorKind::InvalidData)));
+            self.send_presence();
+            return;
+        }
         let holders: Vec<iroh::EndpointId> = self.members.iter().filter(|(_, m)| m.fresh() && m.file.as_ref().is_some_and(|file| file.fingerprint == f.download.fingerprint && file.fetching.is_none() && file.sharing)).filter_map(|(id, _)| id.parse().ok()).collect();
         *f.providers.lock().unwrap() = holders;
         if f.download.complete() {

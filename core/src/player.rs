@@ -2,7 +2,7 @@
 //! the UI then draws like any other image. No separate player window.
 
 use glow::HasContext as _;
-use libmpv2::Mpv;
+use libmpv2::{Mpv, MpvInitializer};
 use libmpv2_sys as sys;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -137,27 +137,54 @@ const KEEP: Duration = Duration::from_millis(500);
 /// A film that was just opened is asked about afresh every time.
 const SETTLING: Duration = Duration::from_secs(4);
 
+/// How Lamma sets mpv up: its own settings, then any extra ones (`LAMMA_MPV`, for
+/// troubleshooting and for the phone's fonts), and last of all the guard, so that nothing
+/// set before it can undo it.
+fn set_up(init: &MpvInitializer, extra: Option<&str>) -> libmpv2::Result<()> {
+    init.set_property("vo", "libmpv")?;
+    // Hardware decoding, with frames copied back to normal memory.
+    init.set_property("hwdec", "auto-copy-safe")?;
+    init.set_property("keep-open", "yes")?;
+    init.set_property("osc", "no")?;
+    init.set_property("input-default-bindings", "no")?;
+    init.set_property("video-timing-offset", "0")?;
+    // Extra mpv options: LAMMA_MPV="name=value,name=value"
+    for (name, value) in extra.unwrap_or_default().split(',').filter_map(|kv| kv.split_once('=')) {
+        init.set_property(name.trim(), value.trim())?;
+    }
+    only_the_film(init)
+}
+
+/// The player plays the one film it is given, and nothing else. A film can be written so
+/// that it names other things to open (a list of files or web addresses, parts kept in
+/// other files); mpv follows none of that here. If mpv cannot promise it, Lamma has no player.
+fn only_the_film(init: &MpvInitializer) -> libmpv2::Result<()> {
+    // Follow nothing written inside a file.
+    init.set_property("access-references", "no")?;
+    // And reach for nothing over the network because a file says so: the part of mpv that
+    // reads film files may open files, and no kind of network connection.
+    init.set_property("demuxer-lavf-o", "protocol_whitelist=file")?;
+    // Hand no address to a download helper on this computer, and run no script from the
+    // folders of an mpv that may be installed here.
+    init.set_property("ytdl", "no")?;
+    init.set_property("load-scripts", "no")?;
+    // The rest is off already in an mpv that lives inside an app; say so all the same. These
+    // and mpv's own helpers (its menus and statistics, never shown in Lamma) have names
+    // that differ between versions of mpv: one that this mpv does not know is skipped.
+    for (name, value) in [("config", "no"), ("resume-playback", "no"), ("input-ipc-server", "")] {
+        let _ = init.set_property(name, value);
+    }
+    for helper in ["load-stats-overlay", "load-osd-console", "load-console", "load-auto-profiles", "load-select", "load-positioning", "load-commands", "load-context-menu"] {
+        let _ = init.set_property(helper, "no");
+    }
+    Ok(())
+}
+
 impl Player {
     /// `loader` finds OpenGL's functions by name; `ctx` is asked to draw again for each new frame.
     pub fn new(gl: Arc<glow::Context>, loader: GlLoader<'_>, ctx: egui::Context, frame_tex: &mut dyn FnMut(glow::Texture) -> egui::TextureId) -> Result<Self, String> {
-
-        let mpv = Mpv::with_initializer(|init| {
-            init.set_property("vo", "libmpv")?;
-            // Hardware decoding, with frames copied back to normal memory.
-            init.set_property("hwdec", "auto-copy-safe")?;
-            init.set_property("keep-open", "yes")?;
-            init.set_property("osc", "no")?;
-            init.set_property("input-default-bindings", "no")?;
-            init.set_property("video-timing-offset", "0")?;
-            // Extra mpv options for troubleshooting: LAMMA_MPV="name=value,name=value"
-            if let Ok(extra) = std::env::var("LAMMA_MPV") {
-                for (name, value) in extra.split(',').filter_map(|kv| kv.split_once('=')) {
-                    init.set_property(name.trim(), value.trim())?;
-                }
-            }
-            Ok(())
-        })
-        .map_err(|e| format!("could not start mpv: {e}"))?;
+        let extra = std::env::var("LAMMA_MPV").ok();
+        let mpv = Mpv::with_initializer(|init| set_up(&init, extra.as_deref())).map_err(|e| format!("could not start mpv: {e}"))?;
         // The render context borrows mpv; both live for the whole app.
         let mpv: &'static Mpv = Box::leak(Box::new(mpv));
         unsafe { sys::mpv_stream_cb_add_ro(mpv.ctx.as_ptr(), c"lamma".as_ptr(), std::ptr::null_mut(), Some(stream_open)) };
@@ -571,4 +598,159 @@ fn language(code: &str) -> Option<&'static str> {
         "ice" | "isl" | "is" => "Icelandic",
         _ => return None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use libmpv2::events::Event;
+
+    /// mpv as `Player::new` sets it up, without a picture or sound.
+    fn player() -> Mpv {
+        let mpv = Mpv::with_initializer(|init| set_up(&init, Some("vo=null,ao=null"))).unwrap();
+        unsafe { sys::mpv_stream_cb_add_ro(mpv.ctx.as_ptr(), c"lamma".as_ptr(), std::ptr::null_mut(), Some(stream_open)) };
+        mpv
+    }
+
+    /// "Films" that are in fact lists of other things to open, each naming `address`; the
+    /// last one asks the player to listen on `port` for a film sent over the network.
+    fn lists(address: &str, port: u16) -> Vec<(&'static str, String)> {
+        vec![
+            ("a list", format!("#EXTM3U\n{address}\n")),
+            ("a list that starts with one of the player's own sources", format!("#EXTM3U\nav://lavfi:testsrc=duration=2\n{address}\n")),
+            ("a list, the other kind", format!("[playlist]\nFile1={address}\nNumberOfEntries=1\n")),
+            ("a cutting list", format!("# mpv EDL v0\n{address}\n")),
+            ("a list of stream parts", format!("#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:10\n#EXT-X-MEDIA-SEQUENCE:0\n#EXTINF:10.0,\n{address}.ts\n#EXT-X-ENDLIST\n")),
+            ("a list of files to join", format!("ffconcat version 1.0\nfile '{address}'\n")),
+            ("a disc's track sheet", format!("FILE \"{address}\" WAVE\n  TRACK 01 AUDIO\n    INDEX 01 00:00:00\n")),
+            (
+                "a list of stream parts, the other kind",
+                format!("<?xml version=\"1.0\"?>\n<MPD xmlns=\"urn:mpeg:dash:schema:mpd:2011\" profiles=\"urn:mpeg:dash:profile:isoff-on-demand:2011\" type=\"static\" mediaPresentationDuration=\"PT2S\"><Period><AdaptationSet mimeType=\"video/mp4\"><Representation id=\"1\" bandwidth=\"1000\"><BaseURL>{address}.mp4</BaseURL><SegmentBase indexRange=\"0-100\"/></Representation></AdaptationSet></Period></MPD>\n"),
+            ),
+            ("a note of a film sent over the network", format!("v=0\no=- 0 0 IN IP4 127.0.0.1\ns=film\nc=IN IP4 127.0.0.1\nt=0 0\nm=video {port} RTP/AVP 96\na=rtpmap:96 H264/90000\n")),
+        ]
+    }
+
+    /// A port nothing on this computer listens on, outside the ones a computer hands out by itself.
+    fn quiet_port() -> u16 {
+        (0..200u16).map(|n| 21_000 + (std::process::id() as u16 % 5000) + n * 2).find(|port| std::net::UdpSocket::bind(("0.0.0.0", *port)).is_ok() && std::net::UdpSocket::bind(("0.0.0.0", *port + 1)).is_ok()).expect("a free port")
+    }
+
+    /// What the player did with a "film" beyond playing it.
+    #[derive(Default, Debug, PartialEq)]
+    struct Done {
+        /// It visited the address written inside.
+        visited: bool,
+        /// It started to listen on the network.
+        listening: bool,
+        /// It opened something else.
+        opened: Vec<String>,
+    }
+
+    /// Give something to the player and wait until it has made up its mind about it.
+    fn open(mpv: &Mpv, given: &str, door: &std::net::TcpListener, port: u16) -> Done {
+        let name = given.rsplit(['/', '\\']).next().unwrap_or(given);
+        mpv.command("loadfile", &[given, "replace"]).unwrap();
+        let (start, mut started, mut over, mut done) = (Instant::now(), false, None::<Instant>, Done::default());
+        while start.elapsed() < Duration::from_secs(4) && !done.visited && !done.listening && over.is_none_or(|at| at.elapsed() < Duration::from_millis(300)) {
+            match mpv.wait_event(0.05) {
+                Some(Ok(Event::StartFile)) => started = true,
+                // The end of this file. (One that ends with an error arrives here as an error.)
+                Some(Ok(Event::EndFile(_))) | Some(Err(_)) if started => {
+                    over.get_or_insert_with(Instant::now);
+                }
+                _ => {}
+            }
+            done.visited = door.accept().is_ok();
+            done.listening = start.elapsed() > Duration::from_millis(200) && std::net::UdpSocket::bind(("0.0.0.0", port)).is_err_and(|e| e.kind() == std::io::ErrorKind::AddrInUse);
+            if let Ok(path) = mpv.get_property::<String>("path") {
+                if !path.ends_with(name) && !done.opened.contains(&path) {
+                    done.opened.push(path);
+                }
+            }
+        }
+        done
+    }
+
+    /// A "film" that is in fact a list of other things to open: by all three ways a film
+    /// reaches the player, it plays the one file it is given and follows nothing written
+    /// inside it. No address is visited, no other file or source is opened, and the
+    /// player does not start to listen on the network.
+    #[test]
+    fn a_film_that_is_a_list_opens_nothing_else() {
+        let folder = std::env::temp_dir().join(format!("lamma-player-list-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        // Something on this computer that notices a visit.
+        let door = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        door.set_nonblocking(true).unwrap();
+        let address = format!("http://127.0.0.1:{}/visit", door.local_addr().unwrap().port());
+        let port = quiet_port();
+        let mpv = player();
+        let mut followed = Vec::new();
+        for (n, (kind, list)) in lists(&address, port).into_iter().enumerate() {
+            let film = folder.join(format!("Film {n}.mkv"));
+            std::fs::write(&film, &list).unwrap();
+            // 1. Opened from this computer's disk.
+            let from_disk = open(&mpv, film.to_str().unwrap(), &door, port);
+            // 2. Still arriving from a friend, read through Lamma's own door. (The fetch
+            //    itself refuses a film that is text; here the player is on its own.)
+            let download = crate::fetch::Download::create(&folder, &format!("Fetched {n}.mkv"), list.len() as u64, "ab12-cd34").unwrap();
+            let mut file = std::fs::OpenOptions::new().write(true).open(&download.path).unwrap();
+            std::io::Write::write_all(&mut file, list.as_bytes()).unwrap();
+            download.arrived_unchecked(0);
+            *FETCHING.lock().unwrap() = Some(download);
+            let from_a_friend = open(&mpv, "lamma://movie", &door, port);
+            *FETCHING.lock().unwrap() = None;
+            // 3. Handed over as an open file, as a phone's picker does.
+            #[cfg(unix)]
+            let picked = {
+                use std::os::fd::IntoRawFd;
+                open(&mpv, &format!("fdclose://{}", std::fs::File::open(&film).unwrap().into_raw_fd()), &door, port)
+            };
+            #[cfg(not(unix))]
+            let picked = Done::default();
+            for (way, done) in [("from disk", from_disk), ("from a friend", from_a_friend), ("from the picker", picked)] {
+                if done != Done::default() {
+                    followed.push(format!("{kind}, {way}: {done:?}"));
+                }
+            }
+        }
+        drop(mpv);
+        let _ = std::fs::remove_dir_all(&folder);
+        assert!(followed.is_empty(), "the player did more than play the film it was given:\n{}", followed.join("\n"));
+    }
+
+    /// The guard does not stop a plain file from playing: here a second of silence.
+    #[test]
+    fn a_plain_file_still_plays() {
+        let folder = std::env::temp_dir().join(format!("lamma-player-plain-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let (rate, seconds) = (8000u32, 2u32);
+        let mut sound = Vec::new();
+        sound.extend_from_slice(b"RIFF");
+        sound.extend_from_slice(&(36 + rate * seconds * 2).to_le_bytes());
+        sound.extend_from_slice(b"WAVEfmt ");
+        for field in [16u32.to_le_bytes().to_vec(), 1u16.to_le_bytes().to_vec(), 1u16.to_le_bytes().to_vec(), rate.to_le_bytes().to_vec(), (rate * 2).to_le_bytes().to_vec(), 2u16.to_le_bytes().to_vec(), 16u16.to_le_bytes().to_vec()] {
+            sound.extend_from_slice(&field);
+        }
+        sound.extend_from_slice(b"data");
+        sound.extend_from_slice(&(rate * seconds * 2).to_le_bytes());
+        sound.resize(sound.len() + (rate * seconds * 2) as usize, 0);
+        assert!(crate::media::can_be_a_film(&sound));
+        let file = folder.join("Silence.wav");
+        std::fs::write(&file, &sound).unwrap();
+
+        let mpv = player();
+        mpv.set_property("pause", true).unwrap();
+        mpv.command("loadfile", &[file.to_str().unwrap(), "replace"]).unwrap();
+        let start = Instant::now();
+        let mut length = None;
+        while start.elapsed() < Duration::from_secs(8) && length.is_none() {
+            let _ = mpv.wait_event(0.05);
+            length = mpv.get_property::<f64>("duration").ok();
+        }
+        drop(mpv);
+        let _ = std::fs::remove_dir_all(&folder);
+        assert!(length.is_some_and(|l| (l - 2.0).abs() < 0.1), "a plain file did not open: {length:?}");
+    }
 }

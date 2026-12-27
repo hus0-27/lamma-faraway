@@ -32,6 +32,67 @@ pub fn is_subtitle(path: &str) -> bool {
     Path::new(path).extension().is_some_and(|e| KINDS.contains(&e.to_string_lossy().to_ascii_lowercase().as_str()))
 }
 
+/// A time as subtitle files write it: "00:01:02,500", "1:02.5", "00:01:02".
+fn is_time(text: &[u8]) -> bool {
+    let text = text.trim_ascii();
+    text.len() <= 16 && text.iter().all(|b| b.is_ascii_digit() || b":.,".contains(b)) && text.contains(&b':') && text.iter().filter(|b| b.is_ascii_digit()).count() >= 3
+}
+
+/// "{120}{180}" or "[120][180]" at the start of a line: frames or tenths of a second.
+fn two_numbers(line: &[u8], open: u8, close: u8) -> bool {
+    let mut rest = line;
+    for part in 0..2 {
+        let Some(inside) = rest.strip_prefix(&[open]) else { return false };
+        let digits = inside.iter().take_while(|b| b.is_ascii_digit()).count();
+        if (part == 0 && digits == 0) || digits > 9 || inside.get(digits) != Some(&close) {
+            return false;
+        }
+        rest = &inside[digits + 1..];
+    }
+    true
+}
+
+/// Whether a file's content reads as subtitles, in one of the kinds friends share: lines
+/// with their times (.srt, .vtt, the two kinds of text .sub), the headings and lines of
+/// .ass and .ssa, or subtitle pictures from a disc. A file of another kind that only has
+/// a subtitle's name is neither sent to the room nor handed to the player.
+pub fn looks_like_subtitles(content: &[u8]) -> bool {
+    // Subtitle pictures from a disc (.sub beside an .idx).
+    if content.starts_with(&[0, 0, 1, 0xBA]) {
+        return true;
+    }
+    // Text in two-byte letters reads as plain letters once the empty halves are dropped;
+    // the times and headings looked for here are plain letters in every way text is saved.
+    let marked = content.strip_prefix(&[0xFF, 0xFE]).or_else(|| content.strip_prefix(&[0xFE, 0xFF]));
+    let two_byte = marked.is_some() || content.iter().take(64).filter(|b| **b == 0).count() >= 16;
+    let plain: Vec<u8>;
+    let text = if two_byte {
+        plain = marked.unwrap_or(content).iter().copied().filter(|b| *b != 0).collect();
+        &plain[..]
+    } else {
+        content.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(content)
+    };
+    let starts = |line: &[u8], word: &str| line.len() >= word.len() && line[..word.len()].eq_ignore_ascii_case(word.as_bytes());
+    text.split(|b| *b == b'\n' || *b == b'\r').enumerate().any(|(number, line)| {
+        let line = line.trim_ascii();
+        // .srt and .vtt: "00:00:01,000 --> 00:00:02,500", and .vtt's first line.
+        let arrow = line.windows(3).position(|w| w == b"-->").is_some_and(|at| is_time(&line[..at]) && is_time(line[at + 3..].trim_ascii_start().split(|b| b.is_ascii_whitespace()).next().unwrap_or_default()));
+        // The text kinds of .sub: "{120}{180}Words", "[120][180]Words", "00:00:01.00,00:00:02.50".
+        let mut halves = line.splitn(3, |b| *b == b',');
+        let pair = matches!((halves.next(), halves.next(), halves.next()), (Some(from), Some(to), None) if is_time(from) && is_time(to));
+        arrow
+            || pair
+            || two_numbers(line, b'{', b'}')
+            || two_numbers(line, b'[', b']')
+            || (number == 0 && starts(line, "WEBVTT"))
+            // .ass and .ssa
+            || starts(line, "[Script Info]")
+            || starts(line, "[Events]")
+            || (starts(line, "Dialogue:") && line.iter().filter(|b| **b == b',').count() >= 8)
+            || starts(line, "<SAMI")
+    })
+}
+
 /// A file name that is safe to create on any computer: letters, digits and a
 /// few marks only, a known subtitle ending, and not too long.
 fn clean_name(name: &str) -> String {
@@ -61,6 +122,10 @@ impl Subtitle {
             return Err("That subtitle file is too large to share (over 2 MB)".into());
         }
         let content = std::fs::read(path).map_err(|e| format!("Could not open the subtitles: {e}"))?;
+        if !looks_like_subtitles(&content) {
+            // Some other kind of file with a subtitle's name: it stays on this computer.
+            return Err(format!("Could not open the subtitles: {}", std::io::Error::from(std::io::ErrorKind::InvalidData)));
+        }
         let mut packer = GzEncoder::new(Vec::new(), Compression::best());
         packer.write_all(&content).map_err(|e| e.to_string())?;
         let packed = packer.finish().map_err(|e| e.to_string())?;
@@ -113,6 +178,10 @@ impl Inbox {
         if GzDecoder::new(packed.as_slice()).take(MAX_BYTES + 1).read_to_end(&mut content).is_err() || content.len() as u64 > MAX_BYTES {
             return Some(Err("A shared subtitle file arrived damaged".into()));
         }
+        // What arrives is handed to the player only if it reads as subtitles.
+        if !looks_like_subtitles(&content) {
+            return Some(Err("A shared subtitle file arrived damaged".into()));
+        }
         Some(save(id, &done.name, &content).map(|path| Subtitle { id, name: done.name, from: from.to_string(), path, packed }))
     }
 }
@@ -160,6 +229,88 @@ mod tests {
         assert_eq!(clean_name("C:\\Users\\x\\English.SRT"), "English.SRT");
         assert_eq!(clean_name("ترجمة الفيلم.ass"), "ترجمة الفيلم.ass");
         assert!(is_subtitle("movie.en.VTT") && !is_subtitle("movie.mkv"));
+    }
+
+    /// Subtitles of every kind friends share read as subtitles, however the text was
+    /// saved; other files do not, whatever they are called.
+    #[test]
+    fn a_subtitle_must_read_as_one() {
+        let srt = "1\n00:00:01,000 --> 00:00:02,500\nمرحبا\n\n2\n00:00:03,000 --> 00:00:04,000\nHello\n";
+        let two_byte = |text: &str, big: bool| -> Vec<u8> {
+            let mark: [u8; 2] = if big { [0xFE, 0xFF] } else { [0xFF, 0xFE] };
+            mark.into_iter().chain(text.encode_utf16().flat_map(|unit| if big { unit.to_be_bytes() } else { unit.to_le_bytes() })).collect()
+        };
+        let mut arabic_as_windows_saves_it = b"1\r\n00:00:01,000 --> 00:00:02,500\r\n".to_vec();
+        arabic_as_windows_saves_it.extend_from_slice(&[0xE3, 0xD1, 0xCD, 0xC8, 0xC7, b'\r', b'\n']);
+        let subtitles: Vec<(&str, Vec<u8>)> = vec![
+            ("srt", srt.into()),
+            ("srt with Windows line ends", srt.replace('\n', "\r\n").into()),
+            ("srt with old Mac line ends", srt.replace('\n', "\r").into()),
+            ("srt with a mark at the start", [&[0xEF, 0xBB, 0xBF][..], srt.as_bytes()].concat()),
+            ("srt in two-byte letters", two_byte(srt, false)),
+            ("srt in two-byte letters, the other way round", two_byte(srt, true)),
+            ("srt in two-byte letters without a mark", two_byte(srt, false)[2..].to_vec()),
+            ("srt in Windows Arabic", arabic_as_windows_saves_it),
+            ("srt with places on the time line", "1\n00:00:01,000 --> 00:00:02,500  X1:10 X2:20 Y1:1 Y2:2\nHi\n".into()),
+            ("srt without spaces or thousandths", "1\n0:00:01-->0:00:02\nHi\n".into()),
+            ("vtt", "WEBVTT\n\nNOTE made by hand\n\n00:01.000 --> 00:02.500 align:start\nHi\n".into()),
+            ("vtt, first line only", "WEBVTT - a title\n".into()),
+            ("ass", "[Script Info]\nScriptType: v4.00+\n\n[V4+ Styles]\n\n[Events]\nDialogue: 0,0:00:01.00,0:00:02.50,Default,,0,0,0,,Hi\n".into()),
+            ("ass without its headings", "Dialogue: 0,0:00:01.00,0:00:02.50,Default,,0,0,0,,Hi\n".into()),
+            ("ssa", "; a comment\n[script info]\nScriptType: v4.00\n".into()),
+            ("sub, by frames", "{1}{1}23.976\n{25}{75}Hi|there\n".into()),
+            ("sub, by frames, open end", "{25}{}Hi\n".into()),
+            ("sub, by tenths", "[10][25] Hi\n".into()),
+            ("sub, by times", "[INFORMATION]\n[TITLE]x\n00:00:01.00,00:00:02.50\nHi\n".into()),
+            ("sub, pictures from a disc", vec![0, 0, 1, 0xBA, 0x44, 0, 4, 0, 4, 1]),
+        ];
+        for (kind, content) in &subtitles {
+            assert!(looks_like_subtitles(content), "{kind}");
+        }
+        let others: Vec<(&str, Vec<u8>)> = vec![
+            ("nothing", Vec::new()),
+            ("words", "just some words\nand more of them\n".into()),
+            ("an arrow without times", "a --> b\nthis --> 00:00:01,000\n".into()),
+            ("a saved list", r#"{"films":[{"title":"A","at":12.5,"note":"00:00:01,000 --> 00:00:02,000"}]}"#.into()),
+            ("a saved list, spread over lines", "{\n  \"people\": [\n    {\n      \"id\": \"ab12\",\n      \"seen\": 1766800000\n    }\n  ]\n}\n".into()),
+            ("a key", (0..32u8).map(|n| n.wrapping_mul(37).wrapping_add(11)).collect()),
+            ("a list of films", "#EXTM3U\nhttp://example.invalid/a.mkv\n".into()),
+            ("a cutting list", "# mpv EDL v0\n/etc/hostname,0,10\n".into()),
+            ("a note of a film sent over the network", "v=0\nc=IN IP4 127.0.0.1\nm=video 5004 RTP/AVP 96\n".into()),
+            ("a page", "<html><body>00:00 --> soon</body></html>".into()),
+            ("a film", vec![0x1A, 0x45, 0xDF, 0xA3, 0x9F, 0x42, 0x86, 0x81, 0x01]),
+            ("settings", "[playlist]\nFile1=a\n[1]\n{a}{b}\n".into()),
+        ];
+        for (kind, content) in &others {
+            assert!(!looks_like_subtitles(content), "{kind}");
+        }
+    }
+
+    /// A file of another kind with a subtitle's name is not sent from this computer, and
+    /// one that arrives from the room is not kept or handed to the player.
+    #[test]
+    fn what_is_not_subtitles_is_neither_sent_nor_kept() {
+        let folder = std::env::temp_dir().join(format!("lamma-not-subtitles-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let other = folder.join("history.srt");
+        std::fs::write(&other, r#"{"movies":[{"title":"A film","position":12.5}]}"#).unwrap();
+        let refused = Subtitle::from_file(other.to_str().unwrap(), "You").map(|s| s.name);
+        assert_eq!(refused, Err("Could not open the subtitles: invalid data".to_string()));
+
+        let pack = |content: &[u8]| {
+            let mut packer = GzEncoder::new(Vec::new(), Compression::best());
+            packer.write_all(content).unwrap();
+            packer.finish().unwrap()
+        };
+        let mut inbox = Inbox::default();
+        let kept = |id: u64| std::fs::read_dir(std::env::temp_dir().join("lamma-subtitles")).map_or(0, |files| files.flatten().filter(|f| f.file_name().to_string_lossy().starts_with(&format!("{id:016x}-"))).count());
+        let list = inbox.add(0x51ab_0000_0000_0001, "Film.srt", 0, 1, pack(b"#EXTM3U\nhttp://example.invalid/a.mkv\n"), "x");
+        assert!(matches!(list, Some(Err(_))));
+        assert_eq!(kept(0x51ab_0000_0000_0001), 0, "nothing was written for it");
+        let real = inbox.add(0x51ab_0000_0000_0002, "Film.srt", 0, 1, pack(b"1\n00:00:01,000 --> 00:00:02,000\nHi\n"), "x").expect("complete").expect("subtitles");
+        assert_eq!(kept(0x51ab_0000_0000_0002), 1);
+        std::fs::remove_file(&real.path).ok();
+        std::fs::remove_dir_all(&folder).ok();
     }
 
     #[test]

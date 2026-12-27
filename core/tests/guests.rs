@@ -33,8 +33,9 @@ fn a_moment(a: &mut Session, b: &mut Session) {
 
 /// Ana's room with Ben in it; returns the invite.
 fn room(ana: &mut Session, ben: &mut Session, tag: &str) -> String {
-    // SAFETY: every test here sets the same value before anything reads it.
+    // SAFETY: every test here sets the same values before anything reads them.
     unsafe { std::env::set_var("LAMMA_NO_RELAY", "1") };
+    unsafe { std::env::set_var("LAMMA_FETCH_FOLDER", fetched()) };
     let folder = std::env::temp_dir().join(format!("lamma-guests-{tag}-{}", std::process::id()));
     std::fs::create_dir_all(&folder).unwrap();
     let film = folder.join("Some Film 2020.mkv");
@@ -48,6 +49,11 @@ fn room(ana: &mut Session, ben: &mut Session, tag: &str) -> String {
     until("both to see each other", ana, ben, |a, b| a.members.values().any(|m| m.name == "Ben") && b.members.values().any(|m| m.name == "Ana"));
     until("the crown", ana, ben, |a, b| b.room_host.as_deref() == Some(a.me.as_str()));
     invite
+}
+
+/// Where these tests keep what they fetch, instead of the computer's own film folder.
+fn fetched() -> std::path::PathBuf {
+    std::env::temp_dir().join(format!("lamma-guests-fetched-{}", std::process::id()))
 }
 
 fn seat(name: &str) -> Body {
@@ -174,4 +180,54 @@ fn odd_numbers_from_a_guest_cost_nothing_that_was_saved() {
         assert_eq!(names, [format!("{film}.json")], "in {kind}");
     }
     std::fs::remove_dir_all(&data).ok();
+}
+
+/// Two guests offer a "film" that is in fact text: a list of other things to open. Ben
+/// presses Fetch. What arrives first is looked at before anything is kept or played: the
+/// fetch stops by itself, nothing of it stays on Ben's computer, and Ben is as he was.
+#[test]
+fn a_film_from_a_guest_that_is_text_is_not_kept() {
+    let (mut ana, mut ben) = (person("Ana"), person("Ben"));
+    let invite = room(&mut ana, &mut ben, "text-film");
+    let folder = std::env::temp_dir().join(format!("lamma-guests-list-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let list = folder.join("Other Film 2021.mkv");
+    std::fs::write(&list, "#EXTM3U\nhttp://example.invalid/a.mkv\n").unwrap();
+    let (size, fingerprint) = lamma_core::media::fingerprint(&list.to_string_lossy()).unwrap();
+    let offer = |name: &str| Body::Presence {
+        name: name.into(),
+        position: None,
+        paused: true,
+        file: Some(lamma_core::net::FileInfo { name: "Other Film 2021.mkv".into(), size, fingerprint: fingerprint.clone(), duration: 0.0, fetching: None, sharing: true }),
+        ready: false,
+        watching: false,
+        identity: Default::default(),
+        since_ms: 1,
+    };
+    // Two of them, so that theirs is the film most people in the room have.
+    let guests: Vec<(Net, &str)> = ["Carl", "Dora"].into_iter().map(|name| (guest(&invite, Some(name)).0, name)).collect();
+    for (net, _) in &guests {
+        net.share.offer(Some((fingerprint.clone(), list.clone())));
+        net.share.set_allowed(true);
+    }
+    let say = |guests: &[(Net, &str)]| guests.iter().for_each(|(net, name)| net.send(Cmd::Send(offer(name))));
+    let start = Instant::now();
+    while ben.fetchable().is_none_or(|(film, _)| film.fingerprint != fingerprint) {
+        assert!(start.elapsed() < Duration::from_secs(40), "Ben never saw the guests' film");
+        say(&guests);
+        a_moment(&mut ana, &mut ben);
+    }
+    assert!(ben.file.is_none() && ben.fetch.is_none());
+    ben.start_fetch();
+    assert!(ben.fetch.is_some(), "the fetch did not start");
+    let start = Instant::now();
+    while ben.fetch.is_some() {
+        assert!(start.elapsed() < Duration::from_secs(40), "a film that is text was fetched like any other");
+        say(&guests);
+        until("a little while", &mut ana, &mut ben, |_, _| start.elapsed().subsec_millis() > 500);
+    }
+    assert!(ben.file.is_none(), "Ben still counts it as his film");
+    let left: Vec<String> = std::fs::read_dir(fetched()).map_or(Vec::new(), |files| files.flatten().map(|f| f.file_name().to_string_lossy().into_owned()).filter(|name| name.contains("Other Film")).collect());
+    assert!(left.is_empty(), "something of it was kept: {left:?}");
+    std::fs::remove_dir_all(&folder).ok();
 }
