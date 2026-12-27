@@ -634,7 +634,7 @@ fn shots_tonight() {
     let nine = if nine > now.timestamp() + 60 { nine } else { nine + 86_400 };
     let clock = move |hour: i64, minute: i64| nine + (hour - 21) * 3600 + minute * 60;
     let whole = move || Part { at: 1, answer: Answer::In, film: "f".into(), whole: true, gives: true, got: SIZE_OF_IT, ..Default::default() };
-    let some = move |got: f64, due: i64| Part { at: 1, answer: Answer::In, film: "f".into(), got: (got * 1e9) as u64, due, ..Default::default() };
+    let some = move |got: f64, due: i64| Part { at: 1, answer: Answer::In, film: "f".into(), got: (got * 1e9) as u64, due, rate: if due > 0 { 1_240_000 } else { 0 }, ..Default::default() };
     let evening = move |by: &str, parts: Vec<(&str, Part)>| Evening {
         id: "tonight".into(),
         list: "list".into(),

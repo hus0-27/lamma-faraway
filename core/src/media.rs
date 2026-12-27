@@ -123,6 +123,15 @@ pub fn size_text(bytes: u64) -> String {
     if gb >= 1.0 { format!("{gb:.1} GB") } else { format!("{:.0} MB", bytes as f64 / 1e6) }
 }
 
+/// "5.1 MB/s" from bytes a second; slow lines in KB, and nothing when nothing comes.
+pub fn speed_text(rate: f64) -> String {
+    match rate {
+        r if r >= 1e6 => format!("{:.1} MB/s", r / 1e6),
+        r if r >= 1e3 => format!("{:.0} KB/s", r / 1e3),
+        _ => String::new(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -201,6 +201,13 @@ pub fn focus_ring(
     }
 }
 
+/// Words that end at the point they are painted at, line under line.
+pub fn to_the_right(painter: &egui::Painter, words: String, font: FontId, tone: Color32) -> Arc<egui::Galley> {
+    let mut job = egui::text::LayoutJob::simple(words, font, tone, f32::INFINITY);
+    job.halign = egui::Align::RIGHT;
+    painter.layout_job(job)
+}
+
 /// A ring just inside `rect`, filled clockwise from the top: how much of a film someone has.
 pub fn part_ring(painter: &egui::Painter, rect: egui::Rect, part: f32, tone: Color32) {
     let (centre, r) = (rect.center(), rect.width() / 2.0 - 2.0);

@@ -53,13 +53,10 @@ fn kind(name: &str, height: Option<i64>) -> String {
     format!("{ext} {sharp}").trim().to_string()
 }
 
-/// " · 5.1 MB/s"; slow lines in KB, and nothing between two pieces.
+/// " · 5.1 MB/s", and nothing between two pieces.
 fn pace(speed: f64) -> String {
-    match speed {
-        s if s >= 1e6 => format!(" · {:.1} MB/s", s / 1e6),
-        s if s >= 1e3 => format!(" · {:.0} KB/s", s / 1e3),
-        _ => String::new(),
-    }
+    let speed = media::speed_text(speed);
+    if speed.is_empty() { speed } else { format!(" · {speed}") }
 }
 
 /// How the friends' copies compare with ours, worst news first: the words and their colour.

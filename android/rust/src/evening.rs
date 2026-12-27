@@ -632,12 +632,12 @@ impl App {
                     Tone::Warn => color::WARN,
                     Tone::Plain => color::TEXT_2,
                 };
-                let end = p.layout_no_wrap(told.end, theme::medium(13.0), tone);
+                let end = theme::to_the_right(&p, told.end, theme::medium(13.0), tone);
                 let (x, room) = (ring.right() + 12.0, inner.right() - ring.right() - 12.0 - end.size().x - if end.size().x > 0.0 { 10.0 } else { 0.0 });
                 let name = if person.id == me { words::YOU } else { &person.name };
                 p.galley(pos2(x, ring.center().y - 19.0), line(&p, name, theme::semibold(15.0), color::WOOL, room), color::WOOL);
                 p.galley(pos2(x, ring.center().y + 2.0), line(&p, &told.note, theme::body(13.0), color::TEXT_2, room), color::TEXT_2);
-                p.galley(pos2(inner.right() - end.size().x, ring.center().y - end.size().y / 2.0), end, tone);
+                p.galley(pos2(inner.right(), ring.center().y - end.size().y / 2.0), end, tone);
                 y += 58.0;
             }
             y += 6.0;

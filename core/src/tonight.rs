@@ -92,6 +92,8 @@ pub struct Part {
     pub gives: bool,
     /// When it should be there (unix seconds; 0: can't tell yet).
     pub due: i64,
+    /// Bytes a second lately, what `due` was worked out from.
+    pub rate: u64,
     /// It goes through a relay, because the two homes can't connect directly.
     pub slow: bool,
     pub wait: Wait,
@@ -386,7 +388,7 @@ pub fn after(due: i64) -> i64 {
 /// Everything people read about an evening, for both apps. Change it here.
 pub mod words {
     use super::*;
-    use crate::media::size_text;
+    use crate::media::{size_text, speed_text};
 
     pub const TONIGHT: &str = "Tonight";
     pub const YOU: &str = "You";
@@ -543,7 +545,8 @@ pub mod words {
         Warn,
     }
 
-    /// One person's line: under the name, at the end, and its colour.
+    /// One person's line: under the name, at the end (when it should be there, and the speed
+    /// on a line below), and its colour.
     #[derive(Clone, Debug, PartialEq)]
     pub struct Line {
         pub note: String,
@@ -595,6 +598,9 @@ pub mod words {
             (due, true) => format!("late, {}", clock(due)),
             (due, false) => format!("about {}", clock(due)),
         };
+        // An app from before this says no speed.
+        let speed = if part.due == 0 { String::new() } else { speed_text(part.rate as f64) };
+        let end = if speed.is_empty() { end } else { format!("{end}\n{speed}") };
         Line { note: format!("{so_far}{why}"), end, tone: if late || part.wait == Wait::Room { Tone::Warn } else { Tone::Plain }, part: share }
     }
 
@@ -735,9 +741,11 @@ pub mod words {
     /// The phone's notification while a copy comes: a title and what is under it.
     pub fn notice(e: &Evening, me: &str) -> (String, String) {
         let line = line(e, me, me, "phone");
-        let end = match e.part(me).due {
-            0 => String::new(),
-            due => format!(", here at about {}", clock(due)),
+        let part = e.part(me);
+        let end = match (part.due, speed_text(part.rate as f64)) {
+            (0, _) => String::new(),
+            (due, speed) if speed.is_empty() => format!(", here at about {}", clock(due)),
+            (due, speed) => format!(" · {speed}, here at about {}", clock(due)),
         };
         (format!("Getting {}", e.title), format!("{}{end}", line.note))
     }
@@ -846,6 +854,10 @@ mod tests {
         assert!(after(NOW + 9000) >= NOW + 9000 + 300 && after(NOW + 9000) % 900 == 0);
         let line = words::line(&e, "c", "a", "computer");
         assert_eq!((line.note.as_str(), line.tone), ("0.2 of 2.1 GB, on the slow road", words::Tone::Warn));
+        assert!(line.end.starts_with("late, ") && !line.end.contains('\n'), "no speed is known");
+        e.parts.get_mut("b").unwrap().rate = 1_240_000;
+        assert_eq!(words::line(&e, "b", "a", "computer").end, format!("about {}\n1.2 MB/s", words::clock(NOW + 1800)));
+        assert_eq!(words::notice(&e, "b").1, format!("1.1 of 2.1 GB · 1.2 MB/s, here at about {}", words::clock(NOW + 1800)));
         assert!(words::whats_happening(&e, "a").starts_with("Two friends are getting it from you."));
         assert!(words::late(&e, "a").unwrap().0.starts_with("C won't have it by "));
         // c says no: only b still counts.

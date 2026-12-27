@@ -659,17 +659,17 @@ impl Session {
         // Whoever has watched it needs nothing more, even with the film deleted since.
         new.whole = mine.path.is_some() || mine.watched;
         if new.whole {
-            (new.film, new.got, new.due, new.slow, new.wait) = (mine.film, mine.size, 0, false, Wait::No);
+            (new.film, new.got, new.due, new.rate, new.slow, new.wait) = (mine.film, mine.size, 0, 0, false, Wait::No);
         } else {
             new.film = film.to_string();
             let room = self.fetch.as_ref().filter(|f| f.download.fingerprint == film).map(|f| f.download.progress().0);
-            new.due = 0;
+            (new.due, new.rate) = (0, 0);
             if let Some(coming) = self.doing.coming.get_mut(&e.id) {
                 let (got, size) = coming.download.progress();
                 new.got = got;
                 new.slow = coming.download.slow.load(std::sync::atomic::Ordering::Relaxed);
                 if let Some(rate) = coming.rate().filter(|_| wait == Wait::No) {
-                    new.due = now + ((size - got) as f64 / rate) as i64;
+                    (new.due, new.rate) = (now + ((size - got) as f64 / rate) as i64, rate as u64);
                 }
             } else if let Some(got) = room {
                 new.got = got;
@@ -690,7 +690,7 @@ impl Session {
             // That their Lamma is closed is only said once: it may come and go all evening.
             self.doing.seen.retain(|(id, wait)| *id != e.id || *wait == Wait::Giver);
         }
-        let loud = Part { got: old.got, due: old.due, at: old.at, ..new.clone() } != old;
+        let loud = Part { got: old.got, due: old.due, rate: old.rate, at: old.at, ..new.clone() } != old;
         if !loud && self.doing.last_quiet.is_some_and(|t| t.elapsed() < Duration::from_secs(3)) {
             return false;
         }

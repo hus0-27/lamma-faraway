@@ -594,12 +594,12 @@ impl App {
                 Tone::Warn => color::WARN,
                 Tone::Plain => color::TEXT_2,
             };
-            let end = p.layout_no_wrap(line.end, theme::mono(14.0), tone);
+            let end = theme::to_the_right(p, line.end, theme::mono(14.0), tone);
             let room = list - 68.0 - end.size().x - 12.0;
             let name = if person.id == me { words::YOU } else { person.name.as_str() };
             p.galley(pos2(ring.right() + 14.0, ring.center().y - 20.0), common::elided(p, name, theme::semibold(16.0), color::WOOL, room), color::WOOL);
             p.galley(pos2(ring.right() + 14.0, ring.center().y + 3.0), common::elided(p, &line.note, theme::body(text::SMALL), color::TEXT_2, room), color::TEXT_2);
-            p.galley(pos2(card.right() - 28.0 - end.size().x, ring.center().y - end.size().y / 2.0), end, tone);
+            p.galley(pos2(card.right() - 28.0, ring.center().y - end.size().y / 2.0), end, tone);
         }
         if strip > 0.0 {
             let line = Rect::from_min_size(pos2(card.left(), card.bottom() - strip), vec2(wide, 1.0));
