@@ -1,5 +1,6 @@
 // The site's own small checks. Run with `npm test` (Node's built-in runner; nothing to install).
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 
 process.env.GITHUB_TOKEN = 'a-made-up-token-for-this-test';
@@ -106,3 +107,11 @@ test('every page says what it may load and that nobody may frame it', async () =
   assert.equal(config.poweredByHeader, false);
 });
 
+test('the invite picture is made from the site\'s own files', async () => {
+  const maker = await readFile(new URL('../app/api/og/route.tsx', import.meta.url), 'utf8');
+  assert.ok(!/fonts\.googleapis|fonts\.gstatic/.test(maker), 'the picture maker asks another site for its fonts');
+  for (const font of ['IBMPlexSans-Medium.ttf', 'IBMPlexSans-SemiBold.ttf']) {
+    assert.ok(maker.includes(font));
+    assert.ok((await readFile(new URL('../public/og/' + font, import.meta.url))).length > 100_000, font);
+  }
+});

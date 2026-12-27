@@ -7,15 +7,18 @@ import { headcount, posterPath, said } from '@/lib/words';
 // GET /api/og?home=1 → the site's own card.
 const INK = '#16131C', CREAM = '#F2EBDD', NIGHT = '#0E0D12', AMBER = '#FFB547', GREY = '#4A4553';
 
-async function plex(weight: number) {
-  try {
-    const css = await (await fetch(`https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@${weight}`)).text();
-    const m = css.match(/src: url\((.+?)\) format\('(opentype|truetype)'\)/);
-    return m ? await (await fetch(m[1])).arrayBuffer() : null;
-  } catch { return null; }
+// The card's two weights of IBM Plex Sans are read from the site's own files (public/og), once,
+// so making a card asks nobody else for anything.
+const faces = new Map<number, Promise<ArrayBuffer | null>>();
+function plex(weight: 500 | 600) {
+  if (!faces.has(weight)) {
+    const file = join(process.cwd(), 'public', 'og', weight === 500 ? 'IBMPlexSans-Medium.ttf' : 'IBMPlexSans-SemiBold.ttf');
+    faces.set(weight, readFile(file).then((b) => b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer, () => null));
+  }
+  return faces.get(weight)!;
 }
 
-// Pictures are read from the site's own files, as data, so no request leaves the server for them.
+// Pictures are read from the site's own files too, as data.
 const pics = new Map<string, string>();
 async function pic(name: string, type: string) {
   if (!pics.has(name)) pics.set(name, `data:${type};base64,` + (await readFile(join(process.cwd(), 'public', name))).toString('base64'));
