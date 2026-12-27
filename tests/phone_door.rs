@@ -49,7 +49,8 @@ fn a_file_another_app_sends_is_asked_about_first() {
     // It waits in a folder of its own.
     assert!(window.contains(r#"picked ? new File(getCacheDir(), "files") : new File(getCacheDir(), "offered/" + System.nanoTime())"#));
     assert!(code(&java("Native.java")).contains("static native void offered(String path);"));
-    let rust = |name: &str| std::fs::read_to_string(format!("{}/android/rust/src/{name}", env!("CARGO_MANIFEST_DIR"))).unwrap();
+    // A Windows computer may end each line of these files in its own way: read them as one way.
+    let rust = |name: &str| std::fs::read_to_string(format!("{}/android/rust/src/{name}", env!("CARGO_MANIFEST_DIR"))).unwrap().replace("\r\n", "\n");
     let shell = rust("shell.rs");
     assert!(shell.contains("fn Java_faraway_lamma_Native_offered(") && shell.contains("input(|i| i.offered = Some(path));"));
     let app = rust("app.rs");
