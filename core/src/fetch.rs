@@ -7,7 +7,8 @@
 //! and seeking ahead simply changes what is fetched next.
 //!
 //! Pieces travel over direct, encrypted connections between room members
-//! (never through the chat messages), and only room members are served.
+//! (never through the chat messages), and only people with a seat in the room are served:
+//! holding the invite is not enough, they have to be there for everyone to see.
 
 use iroh::endpoint::Connection;
 use iroh::protocol::{AcceptError, ProtocolHandler};
@@ -59,9 +60,19 @@ impl FileShare {
         self.allowed.store(allowed, Ordering::Relaxed);
     }
 
-    /// Someone we have heard from in the current room.
+    /// Someone with a seat in the current room: they said who they are, so everyone sees them.
     pub fn admit(&self, id: EndpointId) {
         self.members.lock().unwrap().insert(id);
+    }
+
+    /// They left the room, or their seat is gone: nothing more for them.
+    pub fn forget(&self, id: &EndpointId) {
+        self.members.lock().unwrap().remove(id);
+    }
+
+    /// Whether this person would be sent the film now.
+    pub fn serves(&self, id: &EndpointId) -> bool {
+        self.members.lock().unwrap().contains(id)
     }
 
     pub fn leave_room(&self) {
@@ -81,7 +92,7 @@ pub struct FileServer(pub Arc<FileShare>);
 impl ProtocolHandler for FileServer {
     async fn accept(&self, connection: Connection) -> Result<(), AcceptError> {
         let remote = connection.remote_id();
-        if !self.0.members.lock().unwrap().contains(&remote) {
+        if !self.0.serves(&remote) {
             connection.close(1u32.into(), b"not in this room");
             return Ok(());
         }
@@ -100,7 +111,7 @@ async fn serve(share: Arc<FileShare>, remote: EndpointId, mut send: iroh::endpoi
     let request: Request = postcard::from_bytes(&bytes).map_err(|e| e.to_string())?;
     // Asked again for every piece: someone who was in the room earlier gets
     // nothing more once we have left it.
-    if !share.members.lock().unwrap().contains(&remote) {
+    if !share.serves(&remote) {
         return send.finish().map_err(|e| e.to_string());
     }
     let offered = share.offered.lock().unwrap().clone();

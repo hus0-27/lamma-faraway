@@ -1,0 +1,122 @@
+//! A guest whose app is not ours and does not keep to the room's manners: what the room
+//! does not let them do. Ana opens the room, Ben is her friend, Carl is the guest.
+
+use lamma_core::net::{Body, Cmd, Net, NetEvent};
+use lamma_core::session::{Link, Session};
+use std::time::{Duration, Instant};
+
+fn person(name: &str) -> Session {
+    let mut session = Session::new(egui::Context::default(), None, None);
+    session.name = name.into();
+    session.tmdb_key = None; // never ask the internet from a test
+    session
+}
+
+fn until(what: &str, a: &mut Session, b: &mut Session, done: impl Fn(&Session, &Session) -> bool) {
+    let start = Instant::now();
+    while !done(a, b) {
+        assert!(start.elapsed() < Duration::from_secs(40), "waited too long for: {what}");
+        for session in [&mut *a, &mut *b] {
+            let ctx = session.ctx.clone();
+            session.tick(&ctx);
+        }
+        std::thread::sleep(Duration::from_millis(15));
+    }
+}
+
+/// Let the room run for a while, so that whatever was sent has arrived.
+fn a_moment(a: &mut Session, b: &mut Session) {
+    let start = Instant::now();
+    until("a moment to pass", a, b, |_, _| start.elapsed() > Duration::from_secs(3));
+}
+
+/// Ana's room with Ben in it; returns the invite.
+fn room(ana: &mut Session, ben: &mut Session, tag: &str) -> String {
+    // SAFETY: every test here sets the same value before anything reads it.
+    unsafe { std::env::set_var("LAMMA_NO_RELAY", "1") };
+    let folder = std::env::temp_dir().join(format!("lamma-guests-{tag}-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let film = folder.join("Some Film 2020.mkv");
+    std::fs::write(&film, vec![7u8; 300_000]).unwrap();
+    ana.open_path(&film.to_string_lossy());
+    until("the room to open", ana, ben, |a, _| a.in_room());
+    let Link::InRoom { invite } = &ana.link else { unreachable!() };
+    let invite = invite.clone();
+    ben.join_code = invite.clone();
+    ben.join_room();
+    until("both to see each other", ana, ben, |a, b| a.members.values().any(|m| m.name == "Ben") && b.members.values().any(|m| m.name == "Ana"));
+    until("the crown", ana, ben, |a, b| b.room_host.as_deref() == Some(a.me.as_str()));
+    invite
+}
+
+fn seat(name: &str) -> Body {
+    Body::Presence { name: name.into(), position: None, paused: true, file: None, ready: false, watching: false, identity: Default::default(), since_ms: 1 }
+}
+
+/// An app that joined with the invite. With `name` it says who it is, as a real one does.
+fn guest(invite: &str, name: Option<&str>) -> (Net, String) {
+    let net = Net::start(|| {}, None);
+    net.send(Cmd::Open { invite: Some(invite.to_string()) });
+    let me = loop {
+        if let NetEvent::Joined { me, .. } = net.events.recv_timeout(Duration::from_secs(20)).expect("the guest to join") {
+            break me;
+        }
+    };
+    while !matches!(net.events.recv_timeout(Duration::from_secs(20)).expect("the guest to be linked"), NetEvent::Linked) {}
+    if let Some(name) = name {
+        for _ in 0..3 {
+            net.send(Cmd::Send(seat(name)));
+            std::thread::sleep(Duration::from_millis(200));
+        }
+    }
+    (net, me)
+}
+
+fn chat(id: u64, text: &str) -> Body {
+    Body::Chat { id, author: "nobody".into(), text: text.into(), movie_time: 0.0, at: 1 }
+}
+
+/// In the room with the invite, never saying who they are: nobody sees them, so nothing
+/// they send counts. Once they take a seat they are heard like anyone else.
+#[test]
+fn someone_without_a_seat_is_not_heard() {
+    let (mut ana, mut ben) = (person("Ana"), person("Ben"));
+    let invite = room(&mut ana, &mut ben, "seat");
+    let (unseen, unseen_id) = guest(&invite, None);
+    std::thread::sleep(Duration::from_millis(500));
+    unseen.send(Cmd::Send(chat(5, "from behind the curtain")));
+    unseen.send(Cmd::Send(Body::Reaction { sticker: lamma_core::net::Sticker::Emoji("👋".into()) }));
+    a_moment(&mut ana, &mut ben);
+    // Longer than words wait for a seat.
+    a_moment(&mut ana, &mut ben);
+    for session in [&ana, &ben] {
+        assert!(!session.messages.iter().any(|m| m.text == "from behind the curtain"), "a line from someone nobody can see was shown in the chat");
+        assert!(session.floats.is_empty(), "a reaction from someone nobody can see went over the film");
+        assert!(!session.members.contains_key(&unseen_id));
+        assert!(session.before_a_seat.is_empty(), "what waited for a seat was not let go");
+    }
+
+    // With a seat, they are part of the room.
+    unseen.send(Cmd::Send(seat("Carl")));
+    until("Carl to be seen", &mut ana, &mut ben, |a, b| a.members.contains_key(&unseen_id) && b.members.contains_key(&unseen_id));
+    unseen.send(Cmd::Send(chat(6, "hello, I'm Carl")));
+    until("Carl's line", &mut ana, &mut ben, |a, b| [a, b].iter().all(|s| s.messages.iter().any(|m| m.text == "hello, I'm Carl" && m.who == "Carl")));
+    assert!(!ben.messages.iter().any(|m| m.text == "from behind the curtain"));
+}
+
+/// The network may bring someone's first words a moment before their hello. Those words
+/// are not lost: they are heard as soon as the seat is taken.
+#[test]
+fn words_that_arrive_just_before_the_seat_are_heard() {
+    let (mut ana, mut ben) = (person("Ana"), person("Ben"));
+    let invite = room(&mut ana, &mut ben, "early");
+    let (carl, carl_id) = guest(&invite, None);
+    std::thread::sleep(Duration::from_millis(500));
+    carl.send(Cmd::Send(chat(7, "am I early?")));
+    let start = Instant::now();
+    until("a second to pass", &mut ana, &mut ben, |_, _| start.elapsed() > Duration::from_secs(1));
+    assert!(!ben.messages.iter().any(|m| m.text == "am I early?"));
+    carl.send(Cmd::Send(seat("Carl")));
+    until("Carl's early line", &mut ana, &mut ben, |a, b| [a, b].iter().all(|s| s.members.contains_key(&carl_id) && s.messages.iter().any(|m| m.text == "am I early?" && m.who == "Carl")));
+    assert!(ana.before_a_seat.is_empty() && ben.before_a_seat.is_empty());
+}

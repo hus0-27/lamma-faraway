@@ -189,6 +189,11 @@ pub enum Link {
 }
 
 /// Something a person did, not what their Lamma reports by itself.
+/// What someone without a seat said is kept this long, and this many messages at most,
+/// in case their seat is on its way.
+const WAIT_FOR_A_SEAT: Duration = Duration::from_secs(5);
+const KEPT_BEFORE_A_SEAT: usize = 64;
+
 fn is_an_act(body: &Body) -> bool {
     matches!(body, Body::Chat { .. } | Body::Reaction { .. } | Body::Moment { .. } | Body::Play | Body::Pause | Body::Seek { .. } | Body::SyncNow | Body::Settings(_) | Body::SkipIntro { .. } | Body::NextEpisode { .. } | Body::Cover { .. })
 }
@@ -363,6 +368,9 @@ pub struct Session {
     pub troubled: HashMap<String, Trouble>,
     /// People in this room on a Lamma from before messages were signed, already told about.
     pub older_noticed: std::collections::HashSet<String>,
+    /// What someone without a seat in the room said, kept for a moment in case their seat is
+    /// on its way (their first hello can arrive after their first words): (who, what, when, signed).
+    pub before_a_seat: std::collections::VecDeque<(String, Body, Instant, bool)>,
     /// Paused until these members are back (someone pressed Sync for them).
     pub waiting_for: Vec<String>,
     /// Whose colour the player wears: the last person to press play, pause, seek or Sync
@@ -531,6 +539,7 @@ impl Session {
             outbox: Vec::new(),
             troubled: Default::default(),
             older_noticed: Default::default(),
+            before_a_seat: Default::default(),
             waiting_for: Vec::new(),
             accent_by: None,
             accent_since: Instant::now(),
@@ -1324,7 +1333,24 @@ impl Session {
 
     /// Handle everything the network thread reported since the last frame.
     pub fn poll_net(&mut self) {
-        while let Ok(event) = self.net.events.try_recv() {
+        self.before_a_seat.retain(|(_, _, at, _)| at.elapsed() < WAIT_FOR_A_SEAT);
+        // What waited for its sender's seat is heard right after that seat is taken.
+        let mut seated: std::collections::VecDeque<NetEvent> = Default::default();
+        while let Some(event) = seated.pop_front().or_else(|| self.net.events.try_recv().ok()) {
+            // Only people with a seat in the room are heard: whoever has not said who they
+            // are (so nobody sees them) cannot write, steer or change anything.
+            let event = match event {
+                NetEvent::Message { from, body, at, signed } if !matches!(body, Body::Presence { .. }) && !self.members.contains_key(&from) => {
+                    if !matches!(body, Body::Bye) {
+                        if self.before_a_seat.len() >= KEPT_BEFORE_A_SEAT {
+                            self.before_a_seat.pop_front();
+                        }
+                        self.before_a_seat.push_back((from, body, at, signed));
+                    }
+                    continue;
+                }
+                event => event,
+            };
             if let NetEvent::Message { from, body, signed, .. } = &event {
                 if is_an_act(body) {
                     self.last_act.insert(from.clone(), Instant::now());
@@ -1357,6 +1383,7 @@ impl Session {
                     self.page = Page::Main;
                     self.room_people.clear();
                     self.older_noticed.clear();
+                    self.before_a_seat.clear();
                     self.unread = 0;
                     // Everyone enters a room through the lobby, paused, even if a
                     // movie was playing here. That way nobody is ever playing on
@@ -1420,6 +1447,15 @@ impl Session {
                             // Their Lamma is from before messages were signed: say so once.
                             if !signed && self.older_noticed.insert(from.clone()) {
                                 self.toasts.about(identity, format!("{} is on an older Lamma", self.members[&from].name));
+                            }
+                            // What they said just before their seat arrived is heard now.
+                            let mut waiting = std::mem::take(&mut self.before_a_seat);
+                            for (who, body, at, signed) in waiting.drain(..) {
+                                if who == from {
+                                    seated.push_back(NetEvent::Message { from: who, body, at, signed });
+                                } else {
+                                    self.before_a_seat.push_back((who, body, at, signed));
+                                }
                             }
                             self.room_people.insert(from.clone(), self.members[&from].name.clone());
                             self.remember_room();
@@ -1789,7 +1825,15 @@ impl Session {
             }
             // Leaving says goodbye. Someone silent has connection trouble and keeps their seat;
             // only after a long silence are they taken to have gone (the app crashed, say).
-            self.members.retain(|_, m| m.last_seen.elapsed() < Duration::from_secs(20 * 60));
+            let share = self.net.share.clone();
+            self.members.retain(|id, m| {
+                let here = m.last_seen.elapsed() < Duration::from_secs(20 * 60);
+                if let (false, Ok(id)) = (here, id.parse()) {
+                    // No seat any more: nothing more of the film for them either.
+                    share.forget(&id);
+                }
+                here
+            });
             self.watch_connections();
             self.maybe_start();
         }

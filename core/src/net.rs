@@ -587,8 +587,6 @@ async fn room(invite: Option<String>, cmds: &mut mpsc::UnboundedReceiver<Cmd>, o
                             Some((stay, number))
                         }
                     };
-                    // Only people heard in this room may fetch the movie from us.
-                    station.share.admit(from);
                     let mut now_heard: Vec<(Body, Instant)> = Vec::new();
                     match (wire.body, signed) {
                         // Always answered: the answer is how the two of us show each other we are here.
@@ -613,6 +611,13 @@ async fn room(invite: Option<String>, cmds: &mut mpsc::UnboundedReceiver<Cmd>, o
                         (body, None) => now_heard.push((body, at)),
                     }
                     for (body, at) in now_heard {
+                        // Only people with a seat in this room may fetch the movie from us:
+                        // saying who you are takes the seat, leaving gives it up.
+                        match body {
+                            Body::Presence { .. } => station.share.admit(from),
+                            Body::Bye => station.share.forget(&from),
+                            _ => {}
+                        }
                         out.emit(NetEvent::Message { from: from.to_string(), body, at, signed: signed.is_some() });
                     }
                 }
@@ -950,6 +955,53 @@ mod tests {
                 assert!(!matches!(&event, NetEvent::Message { from, .. } if *from == old_id), "heard unsigned from someone whose Lamma signs: {event:?}");
             }
         });
+    }
+
+    /// Someone who holds the invite but never says who they are (no name, no seat: nobody
+    /// sees them) is not handed the film. With a seat, like anyone else, they are.
+    #[test]
+    fn someone_nobody_can_see_gets_no_film() {
+        unsafe { std::env::set_var("LAMMA_NO_RELAY", "1") };
+        let folder = std::env::temp_dir().join(format!("lamma-unseen-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let film = folder.join("film.mkv");
+        std::fs::write(&film, vec![7u8; 300_000]).unwrap();
+        let (size, fingerprint) = crate::media::fingerprint(film.to_str().unwrap()).unwrap();
+
+        let host = Net::start(|| {}, None);
+        host.share.offer(Some((fingerprint.clone(), film.clone())));
+        host.share.set_allowed(true);
+        let (host_id, invite) = open_room(&host, None);
+
+        // Their app keeps the connection alive, pings and all, and never says who it is.
+        let unseen = Net::start(|| {}, None);
+        let (unseen_id, _) = open_room(&unseen, Some(invite));
+        let unseen_id: EndpointId = unseen_id.parse().unwrap();
+        wait(&host, "host link", |e| matches!(e, NetEvent::Linked).then_some(()));
+        std::thread::sleep(Duration::from_secs(3));
+        let download = Download::create(&folder.join("taken"), "film.mkv", size, &fingerprint).unwrap();
+        let providers = Arc::new(Mutex::new(vec![host_id.parse().unwrap()]));
+        unseen.send(Cmd::Fetch { download: download.clone(), providers });
+        std::thread::sleep(Duration::from_secs(4));
+        let taken_unseen = download.progress().0;
+
+        // Now they take a seat, as every real app does on coming in.
+        unseen.send(Cmd::Send(Body::Presence { name: "Carl".into(), position: None, paused: true, file: None, ready: false, watching: false, identity: Default::default(), since_ms: 1 }));
+        let start = Instant::now();
+        while !download.complete() && start.elapsed() < Duration::from_secs(20) {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        let taken_seated = download.progress().0;
+        assert!(host.share.serves(&unseen_id));
+        // And when they leave, that is the end of it.
+        unseen.send(Cmd::Leave);
+        wait(&host, "the goodbye", |e| matches!(e, NetEvent::Message { body: Body::Bye, .. }).then_some(()));
+        let gone = !host.share.serves(&unseen_id);
+        download.cancelled.store(true, std::sync::atomic::Ordering::Relaxed);
+        std::fs::remove_dir_all(&folder).ok();
+        assert_eq!(taken_unseen, 0, "the film went to someone who never showed themselves in the room");
+        assert_eq!(taken_seated, size, "someone with a seat in the room could not fetch the film");
+        assert!(gone, "someone who left the room is still served");
     }
 
     /// The whole room logic on top: a friend on a Lamma from before signing gets a seat and
