@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { ImageResponse } from 'next/og';
+import { headcount, posterPath, said } from '@/lib/words';
 
 // GET /api/og?h=<host>&f=<film>&n=<people>&c=<code start>  → the invite as a 1200×630 card.
 // GET /api/og?home=1 → the site's own card.
@@ -23,7 +24,7 @@ async function pic(name: string, type: string) {
 
 export async function GET(req: Request) {
   const u = new URL(req.url);
-  const q = (k: string, n: number) => (u.searchParams.get(k) || '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, n);
+  const q = (k: string, n: number) => said(u.searchParams.get(k), n);
   const [w500, w600, poster, land, ink] = await Promise.all([plex(500), plex(600), pic('og/poster.jpg', 'image/jpeg'), pic('og/landscape.jpg', 'image/jpeg'), pic('favicon-ink.png', 'image/png')]);
   const fonts = [
     ...(w500 ? [{ name: 'Plex', data: w500, weight: 500 as const, style: 'normal' as const }] : []),
@@ -48,11 +49,11 @@ export async function GET(req: Request) {
   }
 
   const host = q('h', 40), film = q('f', 90) || 'a film, together';
-  const n = Math.max(0, Math.min(99, parseInt(q('n', 3), 10) || 0));
+  const n = headcount(u.searchParams.get('n'));
   const code = q('c', 24).replace(/[^A-Za-z0-9]/g, '').slice(0, 8).toUpperCase();
-  const p = u.searchParams.get('p') || '';
+  const p = posterPath(u.searchParams.get('p'));
   // The film's own poster when the link carries a TMDB poster path; otherwise Lamma's art.
-  const art = /^\/[A-Za-z0-9]{6,40}\.(jpg|png)$/.test(p) ? `https://image.tmdb.org/t/p/w500${p}` : poster;
+  const art = p ? `https://image.tmdb.org/t/p/w500${p}` : poster;
   const size = film.length > 40 ? 46 : film.length > 22 ? 58 : 72;
   // The same ticket as on the site: a cream card, the poster tilted on its stub, a dashed cut line.
   return new ImageResponse(

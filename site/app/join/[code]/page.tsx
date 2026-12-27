@@ -7,19 +7,16 @@ import { SendLink } from '@/components/SendLink';
 import { osOf } from '@/lib/os';
 import { publicRelease } from '@/lib/release';
 import { SITE } from '@/lib/site';
+import { headcount, posterPath, roomCode, said } from '@/lib/words';
 
 // /join/<code>?h=<host>&f=<film>&n=<people>&w=<note>&p=<TMDB poster path>
 // Everything shown comes from the link itself; nothing is looked up or kept.
-type Props = { params: Promise<{ code: string }>; searchParams: Promise<Record<string, string | undefined>> };
+type Props = { params: Promise<{ code: string }>; searchParams: Promise<Record<string, string | string[] | undefined>> };
 
-const clip = (s: string | undefined, n: number) => (s || '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, n);
-/** A TMDB poster path from the link, or nothing if it isn't shaped like one. */
-const posterPath = (p: string | undefined) => (p && /^\/[A-Za-z0-9]{6,40}\.(jpg|png)$/.test(p) ? p : '');
-
+// However the link is written (a name given twice, a stray %), the page still opens: see lib/words.ts.
 async function read({ params, searchParams }: Props) {
   const [{ code }, q] = await Promise.all([params, searchParams]);
-  const clean = decodeURIComponent(code).replace(/[^A-Za-z0-9]/g, '').slice(0, 4000);
-  return { code: clean, host: clip(q.h, 40), film: clip(q.f, 90), note: clip(q.w, 80), people: Math.max(0, Math.min(99, parseInt(q.n || '', 10) || 0)), poster: posterPath(q.p) };
+  return { code: roomCode(code), host: said(q.h, 40), film: said(q.f, 90), note: said(q.w, 80), people: headcount(q.n), poster: posterPath(q.p) };
 }
 
 export async function generateMetadata(props: Props): Promise<Metadata> {

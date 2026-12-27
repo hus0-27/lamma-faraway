@@ -4,6 +4,7 @@ import { test } from 'node:test';
 
 process.env.GITHUB_TOKEN = 'a-made-up-token-for-this-test';
 const { latest, downloadUrl, inside, REPO } = await import('../lib/release.ts');
+const { said, roomCode, posterPath, headcount, plain } = await import('../lib/words.ts');
 
 const API = `https://api.github.com/repos/${REPO}/`;
 const FILES = `https://github.com/${REPO}/releases/download/`;
@@ -63,5 +64,30 @@ test('an address is inside a place only when it really is', () => {
   for (const other of [`${FILES}../../../x`, FILES.replace('github.com', 'github.com.elsewhere.example'), FILES.replace('https://', 'https://someone@'), FILES.replace('https', 'http'), 'not an address', 5, null, undefined]) {
     assert.ok(!inside(other, FILES), String(other));
   }
+});
+
+test('an invite link opens however it is written', () => {
+  assert.equal(roomCode('abcd%20efgh'), 'abcdefgh');
+  assert.equal(roomCode('ab%zz-cd%'), 'abzzcd');
+  assert.equal(plain('%E0%A4%A'), '%E0%A4%A');
+  assert.equal(roomCode(['abcd1234', 'other']), 'abcd1234');
+  assert.equal(said(['Ana', 'Ben'], 40), 'Ana');
+  assert.equal(said(undefined, 40), '');
+  assert.equal(headcount(['3', '9']), 3);
+  assert.equal(headcount('many'), 0);
+  assert.equal(headcount('1000'), 99);
+  assert.equal(posterPath('/kqjL17yufvn9OVLyXYpvtyrFfak.jpg'), '/kqjL17yufvn9OVLyXYpvtyrFfak.jpg');
+  assert.equal(posterPath('//elsewhere.example/x.jpg'), '');
+  assert.equal(posterPath(['/kqjL17yufvn9OVLyXYpvtyrFfak.jpg', 'x']), '/kqjL17yufvn9OVLyXYpvtyrFfak.jpg');
+});
+
+test('words from a link read the way they are written', () => {
+  // Marks that turn the writing direction around are dropped; Arabic and joined emoji stay whole.
+  assert.equal(said('Ana\u202Egpj.exe', 40), 'Anagpj.exe');
+  assert.equal(said('\u2066Ana\u2069\n\tsays\u0000hi', 40), 'Ana  says hi');
+  assert.equal(said('حسام', 40), 'حسام');
+  assert.equal(said('👨‍👩‍👧 film night', 40), '👨‍👩‍👧 film night');
+  assert.equal(said('😀😀😀', 2), '😀😀', 'a letter was cut in half');
+  assert.equal(said('a'.repeat(500), 90).length, 90);
 });
 
