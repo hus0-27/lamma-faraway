@@ -159,7 +159,7 @@ motion the chat panel fades instead of morphing, reactions fade in place, toasts
 
 * `AvatarKit` in `App`; `avatars.preload(ctx)` while the lobby shows.
 * Seats, chat lines, room pill: `avatars.paint_identity(&painter, rect, &identity)`. Below
-  36 pt it switches to the drawn set by itself.
+  36 pt it switches to the flat (drawn) set by itself.
 * Tray: `ld::reactions::tray(ui, &mut avatars, me.character, backdrop, alpha)` → send the
   `Reaction`. Keys 1–6 / Shift 1–6 map with `reactions::reaction_for_key`.
 * Over the film: `floats.push(name, character, Some(badge), reaction)` when one arrives,
@@ -177,8 +177,8 @@ asset folder to lose.
 
 ```
 assets/fonts/      IBM Plex Sans (Regular, Medium, SemiBold) + Mono (Regular, Medium), OFL
-assets/avatars/art/<character>.webp     20 expressions, 5×4 grid, 256 px tiles
-assets/avatars/drawn/<character>.png    same grid, 96 px tiles, for < 36 pt
+assets/avatars/art/<character>.webp     Hussam's 3D characters, made in Blender: 20 expressions, 5×4 grid, 256 px tiles
+assets/avatars/drawn/<character>.png    the flat set drawn to match: same grid, 96 px tiles, for < 36 pt
 assets/avatars/badges/<colour>.png      the six colour discs
 assets/logo/       mark (wool, amber, small/solid), scan-line llama; SVG + PNG
 assets/icon/       lamma.icns (macOS), lamma.ico (Windows), PNGs 16–1024

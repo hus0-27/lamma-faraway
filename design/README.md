@@ -11,4 +11,5 @@ The Lamma Faraway design system as a Rust crate for the egui (eframe 0.31, glow)
 * `cargo run --release --example phone` (`-- sideways`) — the phone watching screens.
 
 Fonts: IBM Plex, SIL Open Font License (`assets/fonts/OFL.txt`).
-Character art: generated for this project; drawn set and logo made for this project.
+Characters: Hussam's own, made in Blender (`art`), with a flat set drawn to match (`drawn`).
+Logo made for this project.

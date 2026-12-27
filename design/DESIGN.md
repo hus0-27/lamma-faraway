@@ -45,7 +45,7 @@ Spacing on a 4 pt rhythm: 4 8 12 16 24 32 48. The dock sits 18 pt from the windo
 * Identity = character + colour badge + profile face. In a room nobody shares all three; with
   "one character per person" (default) nobody shares a character. Earliest pick keeps it.
 * 8 profile faces for your picture; 12 reactions only in the tray and over the film.
-* Art from 36 pt up; the drawn set below (seats, chat lines, the who-pressed face).
+* The 3D art from 36 pt up; the flat set drawn to match it below (seats, chat lines, the who-pressed face).
 
 ## Controls
 
