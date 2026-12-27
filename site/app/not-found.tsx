@@ -1,6 +1,5 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
-import { LostSet } from '@/components/lost/LostSet';
 import { PageShell } from '@/components/PageShell';
 
 export const metadata: Metadata = { title: 'Lost the signal' };
@@ -9,7 +8,6 @@ export default function NotFound() {
   return (
     <PageShell>
       <main className="lost">
-        <LostSet />
         <div className="lost-words">
           <h1 className="rise-in" style={{ ['--i' as string]: 2 }}>Lost the signal</h1>
           <p className="rise-in" style={{ ['--i' as string]: 4 }}>This page isn’t on any channel. The link may be old, or a letter went missing.</p>
@@ -20,6 +18,10 @@ export default function NotFound() {
             </Link>
           </div>
         </div>
+        <picture>
+          <source media="(max-width: 859px) and (max-aspect-ratio: 4/3)" srcSet="/art/the-llama-and-the-cable-phone.webp" width={1440} height={2560} />
+          <img className="lost-art" src="/art/the-llama-and-the-cable-1600.webp" srcSet="/art/the-llama-and-the-cable-1600.webp 1600w, /art/the-llama-and-the-cable-2560.webp 2560w, /art/the-llama-and-the-cable-3840.webp 3840w" sizes="100vw" width={3840} height={2160} alt="A llama trips over the television’s cable and pulls the plug out." draggable={false} />
+        </picture>
       </main>
     </PageShell>
   );
