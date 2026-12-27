@@ -125,7 +125,7 @@ pub mod size {
     pub const AVATAR_L: f32 = 64.0;
     pub const AVATAR_XL: f32 = 96.0;
     pub const REACTION_FLOAT: f32 = 64.0;
-    /// Below this many points an avatar is drawn from the vector set, not the generated art.
+    /// Below this many points an avatar is drawn from the flat set, not the 3D art.
     pub const ART_MIN: f32 = 36.0;
 }
 

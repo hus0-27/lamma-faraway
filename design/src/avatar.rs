@@ -1,9 +1,9 @@
 //! Character pictures. Two sets ship inside the binary:
 //!
-//! * `assets/avatars/art/<character>.webp` — the generated art, 20 expressions as a
-//!   5 × 4 grid of 256 px tiles. Used at 36 pt and up.
-//! * `assets/avatars/drawn/<character>.png` — the vector drawings rendered at 96 px, same
-//!   grid. Used below 36 pt (seats, chat lines, the who-pressed face), where the art
+//! * `assets/avatars/art/<character>.webp` — Hussam's own characters, made in Blender: 20
+//!   expressions as a 5 × 4 grid of 256 px tiles. Used at 36 pt and up.
+//! * `assets/avatars/drawn/<character>.png` — the flat set drawn to match, at 96 px, same
+//!   grid. Used below 36 pt (seats, chat lines, the who-pressed face), where the 3D art
 //!   would turn to mush.
 //!
 //! Textures load lazily, the first time a character is painted.

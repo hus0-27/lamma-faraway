@@ -13,3 +13,6 @@ dist/
 *.aab
 *.tar
 *.tgz
+
+# Hussam's character originals: heavy, and only the finished sheets are needed here
+/3d and flat/
