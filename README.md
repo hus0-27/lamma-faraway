@@ -130,7 +130,8 @@ plugs in).
   than 256 GB) is refused, and a full disk stops the fetch with a message;
   what has arrived stays, and Fetch goes on from there later. Only people you can see in your room can fetch (holding the
   invite is not enough: they have to take a seat like everyone else), only
-  the film you have open, and Settings has a switch for it.
+  the film you have open, at most three times over for one person, and
+  Settings has a switch for it.
 - Film details and poster from TMDB when `tmdb-key.txt` is present;
   otherwise the title comes from the file name.
 - Settings: Watching together, Chat & reactions, Playback, Sharing the

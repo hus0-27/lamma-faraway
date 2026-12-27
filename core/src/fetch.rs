@@ -27,6 +27,10 @@ pub const ALPN: &[u8] = b"lamma/file/1";
 pub const PIECE: u64 = 1024 * 1024;
 /// Requests in flight at once.
 const WORKERS: usize = 6;
+/// How many times over one person is sent the same film. Enough for every fetch a Lamma
+/// makes (a piece asked again after a stall, the film fetched again after deleting it), and
+/// an end to asking for ever.
+const TIMES_OVER: u64 = 3;
 /// A piece asked for this long ago without arriving is asked for again.
 const STALE: Duration = Duration::from_secs(20);
 
@@ -48,6 +52,8 @@ pub struct FileShare {
     allowed: AtomicBool,
     members: Mutex<HashSet<EndpointId>>,
     sent: Mutex<HashMap<String, u64>>,
+    /// Bytes each person has asked for of each film (by fingerprint), while we are in the room.
+    asked: Mutex<HashMap<(EndpointId, String), u64>>,
 }
 
 impl FileShare {
@@ -78,6 +84,20 @@ impl FileShare {
     pub fn leave_room(&self) {
         self.members.lock().unwrap().clear();
         self.sent.lock().unwrap().clear();
+        self.asked.lock().unwrap().clear();
+    }
+
+    /// Whether `who` may still be sent `len` more bytes of this film of `size` bytes: counted
+    /// here, before anything is read, so many askings at once cannot get past it together.
+    fn still_gives(&self, who: EndpointId, fingerprint: &str, len: u64, size: u64) -> bool {
+        let mut asked = self.asked.lock().unwrap();
+        let had = asked.entry((who, fingerprint.to_string())).or_default();
+        // A film whose size cannot be told is not counted.
+        if size > 0 && *had + len > TIMES_OVER * size.max(PIECE) {
+            return false;
+        }
+        *had += len;
+        true
     }
 
     /// Bytes sent so far, per room member id.
@@ -124,16 +144,22 @@ async fn serve(share: Arc<FileShare>, remote: EndpointId, mut send: iroh::endpoi
     if let Some(ms) = std::env::var("LAMMA_SERVE_DELAY").ok().and_then(|v| v.parse::<u64>().ok()) {
         tokio::time::sleep(Duration::from_millis(ms)).await;
     }
-    let data = tokio::task::spawn_blocking(move || -> std::io::Result<Vec<u8>> {
+    let counted = share.clone();
+    let data = tokio::task::spawn_blocking(move || -> std::io::Result<Option<Vec<u8>>> {
         let mut file = crate::media::open_film(&path.to_string_lossy())?;
+        if !counted.still_gives(remote, &request.fingerprint, u64::from(request.len), file.metadata()?.len()) {
+            return Ok(None);
+        }
         file.seek(SeekFrom::Start(request.offset))?;
         let mut data = vec![0u8; request.len as usize];
         file.read_exact(&mut data)?;
-        Ok(data)
+        Ok(Some(data))
     })
     .await
     .map_err(|e| e.to_string())?
     .map_err(|e| e.to_string())?;
+    // They have had this film several times over: nothing more of it.
+    let Some(data) = data else { return send.finish().map_err(|e| e.to_string()) };
     // For tests: LAMMA_FETCH_KBPS slows sending down to a home-internet pace.
     if let Some(kbps) = std::env::var("LAMMA_FETCH_KBPS").ok().and_then(|v| v.parse::<f64>().ok()) {
         tokio::time::sleep(Duration::from_secs_f64(data.len() as f64 / 1000.0 / kbps * WORKERS as f64)).await;
@@ -614,6 +640,47 @@ mod tests {
         share.set_allowed(true);
         share.leave_room();
         assert!(fetch_piece(&taker, &kept, giver.id(), &fingerprint, 0, 1024).await.is_err());
+        std::fs::remove_dir_all(&folder).ok();
+    }
+
+    /// Someone in the room may fetch the film, and fetch it again. They cannot keep a
+    /// friend's computer sending for as long as they sit there.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn one_person_is_sent_a_film_only_a_few_times_over() {
+        let folder = std::env::temp_dir().join(format!("lamma-times-over-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let (film, other) = (folder.join("film.mkv"), folder.join("other.mkv"));
+        std::fs::write(&film, sample(2 * PIECE as usize)).unwrap();
+        std::fs::write(&other, sample(2 * PIECE as usize + 1)).unwrap();
+        let (_, fingerprint) = crate::media::fingerprint(film.to_str().unwrap()).unwrap();
+        let (_, second) = crate::media::fingerprint(other.to_str().unwrap()).unwrap();
+
+        let giver = Endpoint::builder(presets::N0).relay_mode(RelayMode::Disabled).bind().await.unwrap();
+        let share = Arc::new(FileShare::default());
+        share.offer(Some((fingerprint.clone(), film.clone())));
+        share.set_allowed(true);
+        let _router = Router::builder(giver.clone()).accept(ALPN, FileServer(share.clone())).spawn();
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let lookup = iroh::address_lookup::memory::MemoryLookup::new();
+        lookup.add_endpoint_info(giver.addr());
+        let taker = Endpoint::builder(presets::N0).relay_mode(RelayMode::Disabled).address_lookup(lookup).bind().await.unwrap();
+        share.admit(taker.id());
+
+        // The same megabyte, asked for again and again.
+        let kept = tokio::sync::Mutex::new(HashMap::new());
+        let mut given = 0;
+        while given < 40 && fetch_piece(&taker, &kept, giver.id(), &fingerprint, 0, PIECE as u32).await.is_ok() {
+            given += 1;
+        }
+        assert_eq!(given, (TIMES_OVER * 2) as usize, "a film of two megabytes was sent {given} megabytes over");
+        // Another film is another count, and a new evening starts from nothing.
+        share.offer(Some((second.clone(), other.clone())));
+        assert!(fetch_piece(&taker, &kept, giver.id(), &second, 0, 1024).await.is_ok());
+        share.offer(Some((fingerprint.clone(), film.clone())));
+        assert!(fetch_piece(&taker, &kept, giver.id(), &fingerprint, 0, 1024).await.is_err());
+        share.leave_room();
+        share.admit(taker.id());
+        assert!(fetch_piece(&taker, &kept, giver.id(), &fingerprint, 0, 1024).await.is_ok());
         std::fs::remove_dir_all(&folder).ok();
     }
 
