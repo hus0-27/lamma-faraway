@@ -93,6 +93,8 @@ impl Camera {
         let folder = std::env::temp_dir().join(format!("lamma-shots-{}", std::process::id()));
         std::fs::remove_dir_all(&folder).ok();
         std::fs::create_dir_all(&folder).unwrap();
+        // SAFETY: set before the app and its threads exist. Films of the pictures never land among real ones.
+        unsafe { std::env::set_var("LAMMA_FETCH_FOLDER", folder.join("fetched")) };
         let ctx = egui::Context::default();
         let app = App::new(&ctx, Err("no player on this stage".into()), folder.clone());
         let out = PathBuf::from(std::env::var("LAMMA_SHOTS").expect("LAMMA_SHOTS: where to put the pictures"));

@@ -18,6 +18,8 @@ const AWAY: Duration = Duration::from_secs(100);
 const WINDOW: Duration = Duration::from_secs(120);
 /// Room left free on the disk, besides the film.
 const SPARE: u64 = 300_000_000;
+/// A yes said before anyone knew the size of the film is a yes up to this one.
+const LARGE: u64 = 20_000_000_000;
 
 /// A film on its way for an evening, whatever else goes on.
 struct Coming {
@@ -194,7 +196,7 @@ impl Session {
 
     /// Others are getting this film from here.
     pub fn giving(&self, e: &Evening) -> bool {
-        e.live(unix()) && e.part(&self.me).gives && e.getting().any(|p| p.id != self.me)
+        e.live(unix()) && e.answer(&self.me) == Answer::In && e.part(&self.me).gives && e.getting().any(|p| p.id != self.me)
     }
 
     /// This friend is getting an evening's film right now.
@@ -279,6 +281,10 @@ impl Session {
 
     /// Our answer to the question.
     pub fn answer_tonight(&mut self, id: &str, yes: bool) {
+        if yes {
+            let film = self.tonight.get(id).and_then(|e| e.film.as_ref()).map(|f| (f.fingerprint.clone(), f.size));
+            self.tonight.mine_mut(id).agreed = film;
+        }
         self.set_answer(id, if yes { Answer::In } else { Answer::Out });
         self.doing.put_off.remove(id);
         self.toasts.resolve(&format!("invite-{CALL}{id}"));
@@ -290,6 +296,8 @@ impl Session {
         let part = e.parts.entry(me).or_default();
         part.at = tonight::stamp(part.at, unix());
         part.answer = answer;
+        // Without a yes nothing goes out from here; with one, `write_part` says what does.
+        part.gives = false;
         self.evening_news();
     }
 
@@ -365,7 +373,7 @@ impl Session {
     // --- What happens by itself ---
 
     /// Something worth telling at once changed here.
-    fn evening_news(&mut self) {
+    pub(super) fn evening_news(&mut self) {
         self.doing.last_tend = None;
         (self.doing.last_round, self.doing.once_more) = (None, true);
         self.save_evenings();
@@ -390,10 +398,11 @@ impl Session {
     pub(super) fn hear_evenings(&mut self, from: &str, evenings: Option<String>) {
         let Some(text) = evenings else { return };
         self.doing.heard.insert(from.to_string(), Instant::now());
-        let lists: HashSet<&str> = self.lists.all.iter().map(|l| l.id.as_str()).collect();
+        let lists = &self.lists.all;
         let friend = self.friends.get(from).is_some();
+        let on_the_list = |e: &Evening| friend && lists.iter().any(|l| l.id == e.list && e.people.iter().all(|p| l.members.iter().any(|m| m.id == p.id)));
         let me = self.me.clone();
-        if self.tonight.receive(from, &me, unix(), |list| friend && lists.contains(list), tonight::unpack(&text)) {
+        if self.tonight.receive(from, &me, unix(), on_the_list, tonight::unpack(&text)) {
             self.save_evenings();
             self.net.friends.set_evenings(self.tonight.all.clone());
             self.doing.last_tend = None;
@@ -464,7 +473,7 @@ impl Session {
 
     /// Which films go out from here, and to whom.
     fn give_evenings(&self, now: i64) {
-        let given = self.tonight.all.iter().filter(|e| e.live(now) && e.part(&self.me).gives).filter_map(|e| {
+        let given = self.tonight.all.iter().filter(|e| e.live(now) && e.answer(&self.me) == Answer::In && e.part(&self.me).gives).filter_map(|e| {
             Some(fetch::Given {
                 fingerprint: e.film.as_ref()?.fingerprint.clone(),
                 path: PathBuf::from(self.tonight.mine(&e.id).path?),
@@ -564,6 +573,17 @@ impl Session {
             }
         }
         let Some(film) = film else { return Wait::No };
+        let copy = Some((film.fingerprint.clone(), film.size));
+        if mine.agreed != copy {
+            let ask = mine.agreed.is_some() || film.size > LARGE;
+            self.tonight.mine_mut(id).agreed = copy;
+            if ask {
+                self.tonight.mine_mut(id).paused = true;
+                self.toast(words::other_copy(&e.title, film.size));
+            }
+            self.save_evenings();
+        }
+        let mine = self.tonight.mine(id);
         let in_room = self.fetch.as_ref().filter(|f| !f.finished && f.download.fingerprint == film.fingerprint && !f.download.cancelled.load(std::sync::atomic::Ordering::Relaxed));
         let in_room = in_room.map(|f| (f.download.clone(), f.providers.clone()));
         if !self.doing.coming.contains_key(id) && self.in_room() && in_room.is_some() {
@@ -778,9 +798,11 @@ impl Session {
         Some(())
     }
 
-    /// In a room now: if it is an evening's, our copy of the film comes with us.
+    /// In a room now: if it is that of an evening we said yes to, our copy of the film comes with us.
     pub(super) fn enter_evening(&mut self) {
-        let Some(e) = self.tonight.all.iter().find(|e| self.in_evening_room(e)).cloned() else { return };
+        let now = unix();
+        let ours = |e: &&Evening| self.in_evening_room(e) && e.live(now) && e.answer(&self.me) == Answer::In;
+        let Some(e) = self.tonight.all.iter().find(ours).cloned() else { return };
         let mine = self.tonight.mine_mut(&e.id);
         mine.called = mine.called.max(unix());
         if let Some(path) = mine.path.clone() {
@@ -814,6 +836,10 @@ mod tests {
     use super::*;
     use crate::lists::{Entry, Person, Vote, WatchList};
 
+    /// Where fetched films go is one setting for the whole program: one test at a time, each
+    /// with a folder of its own, never the real one.
+    static FETCHED: Mutex<()> = Mutex::new(());
+
     /// Two people's Lammas, for real, over this computer's own network.
     struct Two(Session, Session, PathBuf);
 
@@ -832,7 +858,7 @@ mod tests {
     }
 
     fn two() -> Two {
-        // SAFETY: the only test that reads or sets these.
+        // SAFETY: the tests that read or set these take turns (`FETCHED`).
         unsafe { std::env::set_var("LAMMA_NO_RELAY", "1") };
         let folder = std::env::temp_dir().join(format!("lamma-tonight-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&folder);
@@ -880,8 +906,77 @@ mod tests {
         let _ = std::fs::remove_dir_all(&folder);
     }
 
+    /// A friend's word opens, sends and fetches nothing here: only our own yes does, and a yes
+    /// to one copy is not a yes to another.
+    #[test]
+    fn nothing_opens_goes_out_or_comes_without_our_yes() {
+        let folder = std::env::temp_dir().join(format!("lamma-our-yes-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        let film = folder.join("Moons.mkv");
+        let _turn = FETCHED.lock().unwrap_or_else(|e| e.into_inner());
+        // SAFETY: the tests that read or set these take turns.
+        unsafe {
+            std::env::set_var("LAMMA_NO_RELAY", "1");
+            std::env::set_var("LAMMA_FETCH_FOLDER", folder.join("fetched"));
+        }
+        std::fs::write(&film, (0..50_000u32).map(|i| (i.wrapping_mul(2_654_435_761) >> 13) as u8).collect::<Vec<u8>>()).unwrap();
+        let mut s = Session::new(egui::Context::default(), None, Some(folder.join("me")));
+        let (me, friend) = (s.me.clone(), iroh::SecretKey::from_bytes(&[9; 32]).public().to_string());
+        let person = |id: &str| Person { id: id.into(), name: "A".into(), identity: s.my_identity() };
+        let people = vec![person(&friend), person(&me)];
+        let (code, proof) = net::new_room_code(&friend, &[friend.clone(), me.clone()]);
+        let held = LocalFile::open(film.to_str().unwrap()).unwrap();
+        let copy = Film { at: 1, fingerprint: held.fingerprint.clone(), name: "Moons.mkv".into(), size: held.size };
+        let evening = Evening { id: "e".into(), list: "l".into(), title: "Moons".into(), people, by: friend.clone(), made: unix(), code: code.clone(), proof, plan: tonight::Plan { at: unix(), ..Default::default() }, film: Some(copy.clone()), ..Default::default() };
+        s.tonight.all.push(evening);
+        s.hold("e", held);
+        s.link = Link::InRoom { invite: code };
+        for no_yes in [Answer::Asked, Answer::Out] {
+            s.set_answer("e", no_yes);
+            s.enter_evening();
+            assert!(s.file.is_none(), "{no_yes:?} opened the film");
+        }
+        s.answer_tonight("e", true);
+        s.tend_evening("e", unix());
+        s.enter_evening();
+        assert!(s.file.is_some(), "after a yes it comes along");
+        assert!(s.tonight.get("e").unwrap().part(&me).gives && s.net.share.gives_away() == 0);
+        s.give_evenings(unix());
+        assert_eq!(s.net.share.gives_away(), 1);
+        // "Not tonight" after all: nothing goes out any more.
+        s.answer_tonight("e", false);
+        s.give_evenings(unix());
+        assert!(s.net.share.gives_away() == 0 && !s.tonight.get("e").unwrap().part(&me).gives);
+
+        // Without a copy: the one we said yes to comes, another one waits to be asked for.
+        s.link = Link::Solo;
+        s.tonight.mine_mut("e").path = None;
+        s.answer_tonight("e", true);
+        let mut e = s.tonight.get("e").unwrap().clone();
+        assert_eq!(s.tend_copy(&e, true), Wait::Giver);
+        assert!(s.doing.coming.contains_key("e"));
+        e.film = Some(Film { at: 2, fingerprint: "another".into(), size: 60_000_000_000, ..copy });
+        assert_eq!(s.tend_copy(&e, true), Wait::Paused);
+        assert!(s.doing.coming.is_empty());
+        // Said yes before there was any copy: an ordinary one comes, a very large one is asked about.
+        s.tonight.mine_mut("e").agreed = None;
+        s.tonight.mine_mut("e").paused = false;
+        assert_eq!(s.tend_copy(&e, true), Wait::Paused);
+        s.pause_copy("e", false);
+        e.film.as_mut().unwrap().size = 60_000;
+        s.tonight.mine_mut("e").agreed = None;
+        assert_eq!(s.tend_copy(&e, true), Wait::Giver);
+
+        // Forgotten: the evening they set goes with them.
+        s.forget_friend(&friend);
+        assert!(s.tonight.all.is_empty());
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
     #[test]
     fn a_whole_evening_from_the_question_to_the_room() {
+        let _turn = FETCHED.lock().unwrap_or_else(|e| e.into_inner());
         let mut two = two();
         let film = two.2.join("The Long Ridge (2024).mkv").to_string_lossy().into_owned();
         let hour = unix() + 3600;

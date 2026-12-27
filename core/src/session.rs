@@ -1238,6 +1238,9 @@ impl Session {
             // Forgotten means gone from a list that was set aside as unreadable, too.
             crate::saved::forget_set_aside(&folder.join("friends.json"));
         }
+        if self.tonight.forget(id) {
+            self.evening_news();
+        }
     }
 
     /// Add a subtitle file from this computer and send it to everyone.

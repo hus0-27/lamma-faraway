@@ -36,6 +36,9 @@ const TIMES_OVER: u64 = 3;
 const STALE: Duration = Duration::from_secs(20);
 /// A friend who sends nothing for this long has gone.
 const SILENCE: Duration = Duration::from_secs(30);
+/// And one whose piece takes longer than this is given up on, however busy it looks: on the
+/// slowest road we know a piece takes a minute.
+const TOO_SLOW: Duration = Duration::from_secs(5 * 60);
 
 #[derive(Serialize, Deserialize)]
 struct Request {
@@ -73,6 +76,12 @@ impl FileShare {
     /// nothing more, from the next piece on.
     pub fn set_evenings(&self, given: Vec<Given>) {
         *self.evenings.lock().unwrap() = given;
+    }
+
+    /// How many evenings' films go out from here.
+    #[cfg(test)]
+    pub fn gives_away(&self) -> usize {
+        self.evenings.lock().unwrap().len()
     }
 
     /// Whether this person may ask us for anything at all.
@@ -235,7 +244,7 @@ pub struct Download {
 }
 
 /// No film is larger than this (256 GB), and none is empty.
-const LARGEST: u64 = 256 * 1024 * 1024 * 1024;
+pub const LARGEST: u64 = 256 * 1024 * 1024 * 1024;
 /// How many films may share one name in the folder: "Film.mkv", "Film (2).mkv", and so on.
 const SAME_NAME: usize = 99;
 
@@ -671,7 +680,7 @@ async fn read_piece(
         }
         Ok(data)
     };
-    exchange.await
+    tokio::time::timeout(TOO_SLOW, exchange).await.map_err(|_| "timed out".to_string())?
 }
 
 #[cfg(windows)]

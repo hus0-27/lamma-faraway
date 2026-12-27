@@ -5,19 +5,26 @@
 //!
 //! Every person's app keeps the whole evening. Apps tell each other what changed (see
 //! `knock`), and the newest word wins: each person speaks for themselves, and the plan (the
-//! hour, the open room, called off) is whoever changed it last. What the apps do about it is
-//! in `session/evenings.rs`; every word people read is in `words`, below.
+//! hour, the open room, called off) is whoever changed it last. What a friend's app sends is
+//! first cut to what an evening can honestly hold (`tidied`), as watch lists are. What the
+//! apps do about it is in `session/evenings.rs`; every word people read is in `words`, below.
 
 use crate::lists::Person;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 
 /// Limits on what a friend can send.
 const MAX_EVENINGS: usize = 20;
 const MAX_PEOPLE: usize = 24;
-/// No film is bigger than this (1 TB): a broken size must not make us set aside memory for it.
-const MAX_SIZE: u64 = 1 << 40;
+/// An evening's, a list's, an entry's or a person's id is never longer than this.
+const MAX_ID: usize = 80;
+/// A film's fingerprint is never longer than this.
+const MAX_FINGERPRINT: usize = 40;
+/// Two clocks may disagree by a day at most: what is dated later than that is not taken.
+const AHEAD: i64 = 24 * 3600;
+/// No hour is further away than this (the screens offer the next 24 hours).
+const FARTHEST: i64 = 8 * 24 * 3600;
 /// How long after its hour an evening is still an evening.
 const AFTER: i64 = 8 * 3600;
 /// Someone who opens Lamma this long after the call is still called in.
@@ -130,7 +137,7 @@ pub struct Evening {
 
 /// A new stamp, newer than the one it replaces even where two clocks disagree.
 pub fn stamp(old: i64, now: i64) -> i64 {
-    now.max(old + 1)
+    now.max(old.saturating_add(1))
 }
 
 impl Evening {
@@ -189,7 +196,7 @@ impl Evening {
     pub fn givers(&self) -> impl Iterator<Item = &Person> {
         self.still_in().filter(|p| {
             let part = self.part(&p.id);
-            part.whole && part.gives && self.film.as_ref().is_some_and(|f| f.fingerprint == part.film)
+            part.answer == Answer::In && part.whole && part.gives && self.film.as_ref().is_some_and(|f| f.fingerprint == part.film)
         })
     }
 
@@ -217,26 +224,58 @@ impl Evening {
         self.plan.at = stamp(self.plan.at, now);
     }
 
-    /// Take in a friend's copy of this evening. `me` speaks for themselves here only.
-    fn merge(&mut self, theirs: &Evening, me: &str) {
+    /// Take in the copy of this evening that `from` sent (see `tidied`). `me` speaks for
+    /// themselves here only, and `from` for themselves: about the others the newest word is
+    /// taken only from someone who heard it, until they have `spoken` here themselves.
+    fn merge(&mut self, theirs: &Evening, me: &str, from: &str, spoken: &HashSet<(String, String)>) {
         if theirs.plan > self.plan {
             self.plan = theirs.plan.clone();
         }
-        if let Some(film) = theirs.film.as_ref().filter(|f| sound(f)) {
+        if let Some(film) = &theirs.film {
             if self.film.as_ref().is_none_or(|mine| film > mine) {
                 self.film = Some(film.clone());
             }
         }
         for (who, part) in theirs.parts.iter().filter(|(who, _)| *who != me) {
-            if self.person(who).is_some() && self.parts.get(who).is_none_or(|mine| part > mine) {
+            let hearsay = !spoken.contains(&(self.id.clone(), who.clone()));
+            let newer = self.parts.get(who).is_none_or(|mine| part > mine);
+            if self.person(who).is_some() && if who == from { newer || hearsay } else { newer && hearsay } {
                 self.parts.insert(who.clone(), part.clone());
             }
         }
     }
 }
 
-fn sound(film: &Film) -> bool {
-    film.size > 0 && film.size <= MAX_SIZE && film.fingerprint.len() <= 40 && film.name.chars().count() <= 300
+/// What a friend's app sent, cut to what an evening can honestly hold. `None`: it isn't one.
+fn tidied(mut e: Evening, now: i64) -> Option<Evening> {
+    let an_id = |id: &str| !id.is_empty() && id.len() <= MAX_ID;
+    let told = |at: i64| (0..=now + AHEAD).contains(&at);
+    let people: HashSet<String> = e.people.iter().map(|p| p.id.clone()).collect();
+    let an_evening = an_id(&e.id) && an_id(&e.list) && e.entry.len() <= MAX_ID && e.code.len() <= 8000 && e.proof.len() <= 64;
+    let its_people = e.people.len() <= MAX_PEOPLE && people.len() == e.people.len() && people.iter().all(|id| an_id(id)) && people.contains(&e.by);
+    let its_plan = told(e.made)
+        && told(e.plan.at)
+        && !matches!(e.plan.when, When::At(hour) if !(0..=now + FARTHEST).contains(&hour))
+        && e.plan.open.as_ref().is_none_or(|(who, at)| people.contains(who) && told(*at));
+    if !(an_evening && its_people && its_plan) {
+        return None;
+    }
+    let cut = |text: &mut String, most: usize| *text = text.chars().take(most).collect();
+    cut(&mut e.title, 200);
+    cut(&mut e.year, 8);
+    e.poster = e.poster.filter(|path| path.len() <= 120);
+    e.backdrop = e.backdrop.filter(|path| path.len() <= 120);
+    for person in &mut e.people {
+        cut(&mut person.name, 40);
+    }
+    let a_film = |f: &Film| told(f.at) && f.size > 0 && f.size <= crate::fetch::LARGEST && f.fingerprint.len() <= MAX_FINGERPRINT && f.name.chars().count() <= 300;
+    e.film = e.film.filter(a_film);
+    e.parts.retain(|who, part| people.contains(who) && told(part.at) && part.film.len() <= MAX_FINGERPRINT);
+    for part in e.parts.values_mut() {
+        // Any year a clock can show.
+        part.due = part.due.clamp(0, 1 << 36);
+    }
+    Some(e)
 }
 
 /// What only this device knows about an evening. It is never sent.
@@ -248,6 +287,8 @@ pub struct Mine {
     pub film: String,
     pub size: u64,
     pub paused: bool,
+    /// The copy we said yes to getting, and its size. Another one is asked about again.
+    pub agreed: Option<(String, u64)>,
     /// Mobile data is fine for this one.
     pub mobile: bool,
     /// Whether others get it from here (`None`: as Settings says).
@@ -272,24 +313,24 @@ pub struct Tonight {
     pub mine: BTreeMap<String, Mine>,
     /// Keep this computer awake while a film is on its way.
     pub awake: bool,
+    /// (evening, person): who told us about themselves since Lamma opened.
+    #[serde(skip)]
+    pub spoken: HashSet<(String, String)>,
 }
 
 impl Default for Tonight {
     fn default() -> Self {
-        Self { all: Vec::new(), mine: BTreeMap::new(), awake: true }
+        Self { all: Vec::new(), mine: BTreeMap::new(), awake: true, spoken: HashSet::new() }
     }
 }
 
 impl Tonight {
     pub fn load(folder: &Path) -> Self {
-        std::fs::read(folder.join("tonight.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+        crate::saved::read(&folder.join("tonight.json"))
     }
 
     pub fn save(&self, folder: &Path) -> std::io::Result<()> {
-        std::fs::create_dir_all(folder)?;
-        let side = folder.join("tonight.json.new");
-        std::fs::write(&side, serde_json::to_vec_pretty(self)?)?;
-        std::fs::rename(side, folder.join("tonight.json"))
+        crate::saved::write(&folder.join("tonight.json"), self)
     }
 
     pub fn get(&self, id: &str) -> Option<&Evening> {
@@ -315,48 +356,53 @@ impl Tonight {
         self.all.retain(|e| now < e.ends());
         let all = &self.all;
         self.mine.retain(|id, _| all.iter().any(|e| e.id == *id));
+        self.spoken.retain(|(id, _)| all.iter().any(|e| e.id == *id));
         self.all.len() != before
     }
 
-    /// Take in evenings from `from`: ones we know, and new ones they and we are both in, from a
-    /// watch list we share. True when something changed.
-    pub fn receive(&mut self, from: &str, me: &str, now: i64, shared_list: impl Fn(&str) -> bool, theirs: Vec<Evening>) -> bool {
+    /// Forget this person: the evenings they set go, and in the others they get nothing more
+    /// from here and are told nothing more. True when something changed.
+    pub fn forget(&mut self, person: &str) -> bool {
+        if !self.all.iter().any(|e| e.person(person).is_some()) {
+            return false;
+        }
+        self.all.retain(|e| e.by != person);
+        for e in &mut self.all {
+            e.people.retain(|p| p.id != person);
+            e.parts.remove(person);
+        }
+        true
+    }
+
+    /// Take in evenings from `from`: ones we know, and new ones they and we are both in, whose
+    /// people are all on a watch list we share. True when something changed.
+    pub fn receive(&mut self, from: &str, me: &str, now: i64, on_a_shared_list: impl Fn(&Evening) -> bool, theirs: Vec<Evening>) -> bool {
         let mut changed = false;
-        for evening in theirs.into_iter().take(MAX_EVENINGS) {
+        for mut evening in theirs.into_iter().take(MAX_EVENINGS).filter_map(|e| tidied(e, now)) {
             if evening.person(from).is_none() || evening.person(me).is_none() || now >= evening.ends() {
                 continue;
             }
+            let room = self.all.len() < MAX_EVENINGS;
             match self.all.iter_mut().find(|e| e.id == evening.id) {
                 Some(mine) if mine.person(from).is_some() => {
                     let before = mine.clone();
-                    mine.merge(&evening, me);
+                    mine.merge(&evening, me, from, &self.spoken);
                     changed |= *mine != before;
                 }
-                Some(_) => {}
-                None => {
-                    let fits = evening.people.len() <= MAX_PEOPLE && evening.person(&evening.by).is_some() && evening.code.len() <= 8000 && evening.proof.len() <= 64 && self.all.len() < MAX_EVENINGS;
-                    if fits && !evening.plan.over && shared_list(&evening.list) {
-                        self.all.push(clean(evening, me));
-                        changed = true;
-                    }
+                None if room && !evening.plan.over && on_a_shared_list(&evening) => {
+                    // Our own part is ours to write.
+                    evening.parts.remove(me);
+                    self.all.push(evening.clone());
+                    changed = true;
                 }
+                _ => continue,
+            }
+            if evening.parts.contains_key(from) {
+                self.spoken.insert((evening.id, from.to_string()));
             }
         }
         changed
     }
-}
-
-/// Trim whatever a friend's app sent to sensible sizes. Our own part is ours to write.
-fn clean(mut e: Evening, me: &str) -> Evening {
-    e.title = e.title.chars().take(200).collect();
-    e.year = e.year.chars().take(8).collect();
-    for p in &mut e.people {
-        p.name = p.name.chars().take(40).collect();
-    }
-    let people: Vec<String> = e.people.iter().map(|p| p.id.clone()).collect();
-    e.parts.retain(|who, _| who != me && people.contains(who));
-    e.film = e.film.filter(sound);
-    e
 }
 
 /// Evenings travel as JSON, so later versions can add to them.
@@ -450,6 +496,11 @@ pub mod words {
             (h, 0) => format!("{h} h"),
             (h, m) => format!("{h} h {m:02}"),
         }
+    }
+
+    /// The copy everybody gets is another one than we said yes to, or a very large one.
+    pub fn other_copy(title: &str, size: u64) -> String {
+        format!("The copy of {title} is {}. Press \"{GO_AHEAD}\" to get it.", size_text(size))
     }
 
     /// "Rania", "Rania and Amine", "Rania, Amine and 2 more".
@@ -817,6 +868,65 @@ mod tests {
         mine.all[0].replan(NOW + 5, |p| p.over = true);
         assert!(!mine.receive("a", "b", NOW, |_| true, vec![e]) && !mine.all[0].live(NOW));
         assert!(mine.prune(NOW + 2 * 24 * 3600) && mine.all.is_empty());
+    }
+
+    /// What someone says about a third person counts only until that person says it themselves.
+    #[test]
+    fn everyone_speaks_for_themselves() {
+        let start = evening(When::NoTime);
+        let mut a = Tonight { all: vec![start.clone()], ..Default::default() };
+        let says = |who: &str, at: i64, answer: Answer| {
+            let mut e = start.clone();
+            e.parts.insert(who.into(), Part { at, answer, ..Default::default() });
+            e
+        };
+        assert!(a.receive("b", "a", NOW, |_| true, vec![says("c", NOW + 50, Answer::Out)]), "c is away: b's word will do");
+        assert_eq!(a.all[0].answer("c"), Answer::Out);
+        assert!(a.receive("c", "a", NOW, |_| true, vec![says("c", NOW + 9, Answer::In)]));
+        assert_eq!(a.all[0].answer("c"), Answer::In, "c knows best");
+        a.receive("b", "a", NOW, |_| true, vec![says("c", NOW + 60, Answer::Out)]);
+        assert_eq!(a.all[0].answer("c"), Answer::In, "b no longer speaks for c");
+        // Whoever said no gives nothing, whatever else their line says.
+        a.all[0].parts.insert("c".into(), Part { at: NOW, answer: Answer::Out, film: "f-1".into(), whole: true, gives: true, ..Default::default() });
+        assert_eq!(a.all[0].givers().map(|p| p.id.as_str()).collect::<Vec<_>>(), ["a"]);
+    }
+
+    /// Sizes and dates no evening has are not taken, for a new evening or for one we know.
+    #[test]
+    fn what_a_friend_sends_is_cut_to_an_evening() {
+        let good = evening(When::At(NOW + 3600));
+        let big = "x".repeat(100_000);
+        let mut bad = vec![
+            Evening { id: big.clone(), ..good.clone() },
+            Evening { entry: big.clone(), ..good.clone() },
+            Evening { made: NOW + 3 * 24 * 3600, ..good.clone() },
+            Evening { people: vec![person("a"), person("b"), person("b")], ..good.clone() },
+            Evening { people: vec![person("a"), person("b"), person(&big)], ..good.clone() },
+        ];
+        for plan in [
+            Plan { when: When::At(i64::MAX - AFTER), ..good.plan.clone() },
+            Plan { at: i64::MAX, ..good.plan.clone() },
+            Plan { at: -5, ..good.plan.clone() },
+            Plan { open: Some((big.clone(), NOW)), ..good.plan.clone() },
+            Plan { open: Some(("b".into(), i64::MAX)), ..good.plan.clone() },
+        ] {
+            bad.push(Evening { plan, ..good.clone() });
+        }
+        for (n, e) in bad.into_iter().enumerate() {
+            assert!(!Tonight::default().receive("b", "a", NOW, |_| true, vec![e.clone()]), "new, {n}");
+            let mut known = Tonight { all: vec![good.clone()], ..Default::default() };
+            assert!(!known.receive("b", "a", NOW, |_| true, vec![e]) && known.all[0] == good, "known, {n}");
+        }
+        // The rest is trimmed, and a whole house of evenings stays small.
+        let mut long = Evening { title: big.clone(), year: big.clone(), poster: Some(big.clone()), backdrop: Some(big.clone()), ..good };
+        long.people[1].name = big.clone();
+        long.parts.insert("b".into(), Part { at: NOW, film: big.clone(), ..Default::default() });
+        long.parts.insert("c".into(), Part { at: NOW, due: i64::MIN, ..Default::default() });
+        long.parts.insert(big, Part::default());
+        let mut a = Tonight::default();
+        assert!(a.receive("b", "a", NOW, |_| true, vec![long]));
+        assert!(pack(&a.all).len() < 4000 && a.all[0].part("c").due == 0);
+        assert_eq!(stamp(i64::MAX, NOW), i64::MAX, "and no date runs over its end");
     }
 
     #[test]

@@ -57,7 +57,7 @@ reads none, and must keep its seat. Never change what is signed or its order; a 
 
 **Privacy and keys**
 - Never read, print, log or commit the TMDB key (`tmdb-key.txt`, or the GitHub secret `TMDB_KEY`). Errors never show the request address: the key is in it.
-- History, saved chat, moments, library and `network-key` stay on the device. Only people in the room can fetch the film, and for an evening set from a watch list (Tonight) the people of that evening who said yes.
+- History, saved chat, moments, library and `network-key` stay on the device. Only people in the room can fetch the film, and for an evening set from a watch list (Tonight) the people of that evening who have not said no, once its giver said yes.
 - The player plays only the film it is given: never loosen `only_the_film` in `core/src/player.rs` (it is set last, so `LAMMA_MPV` cannot undo it), and keep
   `player::tests::a_film_that_is_a_list_opens_nothing_else` passing. A "film" that is text is refused before the player sees it (`media::can_be_a_film`).
 - Android signing keys are made on his machine and never committed.
