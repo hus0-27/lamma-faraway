@@ -9,6 +9,12 @@ come from `../core`, colours, characters and phone controls from `../design`.
 
 `build.sh` lists what it needs and where it looks. The version is the one in the main
 `Cargo.toml`; Android's own number is made from it (0.2.0 is 2000), so it goes up with it.
+The player inside the app (mpv) is not built here: its libraries come from the published
+package `dev.jdtech.mpv:libmpv` 1.1.0. Before anything is built, `check-player.sh` compares
+each one with its SHA-256 in `player-libs.sha256`: a library that is not exactly the
+published file, or one the package does not have, stops the build. The player libraries in
+the published 0.3.0 app are these same files. `check-player.sh` says how to move to a newer
+package.
 The tests run on a computer:
 
     cd rust && cargo test

@@ -8,6 +8,7 @@
 #
 # Needs the Android SDK and NDK, rustup with the aarch64-linux-android target, Gradle, and the
 # unpacked libmpv package (dev.jdtech.mpv:libmpv 1.1.0). Every place can be set from outside.
+# The package's libraries are checked against player-libs.sha256 first (check-player.sh).
 # A release also needs the signing key and its password in the Mac's keychain (README, "The key").
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -25,6 +26,8 @@ GRADLE=${GRADLE:-$TOOLS/gradle/gradle-9.9.4/bin/gradle}
 KEY=${LAMMA_KEY:-$HOME/lamma-keys/lamma-android.p12}
 BIN=$(echo "$ANDROID_HOME"/ndk/30.0.16248370/toolchains/llvm/prebuilt/*/bin)
 [ -f "$MPV/libmpv.so" ] || { echo "libmpv.so is not in $MPV"; exit 1; }
+# The player's libraries are the published ones, byte for byte, or nothing is built.
+bash ./check-player.sh "$MPV"
 if [ -n "$RELEASE" ]; then
   [ -f "$KEY" ] || { echo "The signing key is not at $KEY (README, \"The key\")"; exit 1; }
   security find-generic-password -s lamma-android-key >/dev/null 2>&1 || { echo "The key's password is not in the keychain (README, \"The key\")"; exit 1; }

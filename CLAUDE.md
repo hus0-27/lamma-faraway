@@ -67,6 +67,8 @@ reads none, and must keep its seat. Never change what is signed or its order; a 
 - Before a push that touches the app: run the tests and build the desktop app. A change in `core/` or `design/` reaches both apps: say so.
 - In `.github/workflows/build.yml` every helper is named by its exact commit and libmpv for Windows by one build and its SHA-256 (`scripts/pin-libmpv.sh`
   moves it); only the job `publish` may write, and nothing starts it but a push to main or his own hand. `tests/build_file.rs` checks this: keep it passing.
+- The phone's player is not built here: `android/build.sh` copies the published libmpv 1.1.0 package's libraries only after `android/check-player.sh`
+  found each one in `android/player-libs.sha256`. Never skip that check; `tests/phone_player.rs` keeps it in place.
 - Ask before installing large tools and before anything that cannot be undone.
 
 ## By hand, only Hussam
