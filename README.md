@@ -18,8 +18,8 @@ plugs in).
   character, the same way on every computer.
 - Lobby: a large poster, title and facts about the file, your copy of the
   film, the room's settings, a seat for each person, and the ready button.
-  Behind it, the film's own still from TMDB drifts slowly; without one, the
-  canvas's sunset moves in layers. The chat opens here too, before the film.
+  Behind it hangs a painted curtain; when the film's own still arrives from
+  TMDB it opens onto it. The chat opens here too, before the film.
   Friends slide into their seats as they arrive; copying the invite shows a
   green "Copied".
   Everyone ready starts a countdown (3 s, 5 s or off) and the film starts

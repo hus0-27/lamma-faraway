@@ -8,6 +8,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod art;
+mod curtain;
 mod emoji;
 mod room_check;
 mod ui_common;
@@ -49,9 +50,11 @@ fn main() -> eframe::Result {
     }
     let check_folder = room_check::prepare();
     let opened = Instant::now();
-    if let Some(folder) = check_folder.clone().or_else(|| history::data_folder(profile_asked().as_deref())) {
-        report::start(&folder, &build_name());
+    let folder = check_folder.clone().or_else(|| history::data_folder(profile_asked().as_deref()));
+    if let Some(folder) = &folder {
+        report::start(folder, &build_name());
     }
+    let splash = ui_waits::Splash::begin(folder.as_deref());
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("Lamma Faraway")
@@ -62,7 +65,7 @@ fn main() -> eframe::Result {
         renderer: eframe::Renderer::Glow,
         ..Default::default()
     };
-    let run = std::panic::AssertUnwindSafe(|| eframe::run_native("Lamma Faraway", options, Box::new(|cc| Ok(Box::new(App::new(cc, check_folder))))));
+    let run = std::panic::AssertUnwindSafe(|| eframe::run_native("Lamma Faraway", options, Box::new(|cc| Ok(Box::new(App::new(cc, check_folder, splash))))));
     let ended = std::panic::catch_unwind(run);
     match &ended {
         Ok(Ok(())) => {
@@ -136,6 +139,7 @@ struct App {
     film_window: (bool, bool),
     /// When the first frame was drawn: the opening moment plays from here.
     first_frame: Option<Instant>,
+    splash: Option<ui_waits::Splash>,
     /// Where Home draws its logo, so the opening mark can walk to it.
     home_logo: Option<egui::Rect>,
     connect_shown: f32,
@@ -227,7 +231,7 @@ impl std::ops::DerefMut for App {
 }
 
 impl App {
-    fn new(cc: &eframe::CreationContext<'_>, check_folder: Option<std::path::PathBuf>) -> Self {
+    fn new(cc: &eframe::CreationContext<'_>, check_folder: Option<std::path::PathBuf>, splash: ui_waits::Splash) -> Self {
         ld::theme::install(&cc.egui_ctx);
 
         // The texture can only be registered with the UI once a frame exists,
@@ -320,6 +324,7 @@ impl App {
             sized: false,
             film_window: (false, false),
             first_frame: None,
+            splash: Some(splash),
             home_logo: None,
             connect_shown: 0.0,
             connect_exit: None,
@@ -679,9 +684,15 @@ impl eframe::App for App {
         self.connect_moment(ctx);
         self.start_moment(ctx);
 
-        // The lobby and the identity page are always in motion (the drifting still, the glow,
-        // the doodles), so they are drawn at the screen's own pace.
-        if (key == 2 || key == 3) && !self.motion.reduced {
+        // The curtain's pictures are heavy: they go as soon as nothing shows them.
+        let lobby_needs_it = key == 3 && (self.backdrop.is_none() || self.art.curtain.is_opening());
+        if self.connect_since.is_none() && self.connect_exit.is_none() && !lobby_needs_it {
+            self.art.curtain = Default::default();
+        }
+
+        // The identity page and a film's still behind the lobby are always in motion, so they
+        // are drawn at the screen's own pace. The closed curtain hangs still.
+        if (key == 2 || (key == 3 && self.backdrop.is_some())) && !self.motion.reduced {
             ctx.request_repaint();
         }
         // The library and Settings stand still. Once a second is enough there for who is
