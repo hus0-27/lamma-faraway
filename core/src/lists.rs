@@ -514,10 +514,21 @@ pub fn guesses(text: &str) -> Vec<String> {
     out
 }
 
+/// The address to ask for a link that was pasted or shared: a real website's (see
+/// `is_web_address`), and always over https, so a link can never make Lamma call on a
+/// device at home or ask for anything in the clear. An older "http://" link is asked over https.
+pub fn link_to_read(url: &str) -> Option<String> {
+    let url = url.trim();
+    let url = url.strip_prefix("http://").map_or_else(|| url.to_string(), |rest| format!("https://{rest}"));
+    (url.starts_with("https://") && is_web_address(&url)).then_some(url)
+}
+
 /// Read the words a link carries: a TikTok or YouTube video's caption through their public
 /// embed service, or any page's title. Never sends anything about the person.
 pub fn read_link(url: &str) -> Result<String, String> {
-    let agent = ureq::AgentBuilder::new().timeout(std::time::Duration::from_secs(10)).redirects(5).build();
+    let Some(url) = link_to_read(url) else { return Err("Couldn't open that link. Type the film's name instead.".to_string()) };
+    let url = url.as_str();
+    let agent = ureq::AgentBuilder::new().timeout(std::time::Duration::from_secs(10)).redirects(5).https_only(true).build();
     let oembed = if url.contains("tiktok.com") {
         Some("https://www.tiktok.com/oembed")
     } else if url.contains("youtube.com") || url.contains("youtu.be") {
@@ -838,6 +849,25 @@ mod tests {
         assert!(lists.receive("b", "me", vec![other], NOW));
         assert!(lists.receive("a", "me", vec![known], NOW));
         assert_eq!((lists.all.len(), lists.all[0].entries.len()), (MAX_WITH_ONE + 1, 1));
+    }
+
+    /// A link that was shared or pasted is read only from a real website, over https. One
+    /// that names this computer or a device at home is not visited at all.
+    #[test]
+    fn a_shared_link_is_only_read_from_a_real_website() {
+        assert_eq!(link_to_read(" https://boxd.it/29Zk "), Some("https://boxd.it/29Zk".to_string()));
+        assert_eq!(link_to_read("http://vm.tiktok.com/ZMabc/"), Some("https://vm.tiktok.com/ZMabc/".to_string()));
+        for not_one in ["http://192.168.1.1/reboot", "https://192.168.1.1/", "http://localhost:8080/", "https://router/", "https://[::1]/", "ftp://example.com/a", "file:///etc/hosts", "https://someone@example.com/", "example.com", ""] {
+            assert_eq!(link_to_read(not_one), None, "{not_one:?}");
+        }
+        // Something on this computer that notices a visit.
+        let door = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        door.set_nonblocking(true).unwrap();
+        let port = door.local_addr().unwrap().port();
+        for address in [format!("http://127.0.0.1:{port}/visit"), format!("http://localhost:{port}/visit")] {
+            assert!(read_link(&address).is_err());
+        }
+        assert!(door.accept().is_err(), "a shared link made Lamma call on this computer");
     }
 
     #[test]

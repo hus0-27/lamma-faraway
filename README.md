@@ -104,8 +104,10 @@ plugs in).
   you have or makes you leave a list; and what a friend says about themselves,
   straight from their own Lamma, is what counts for them. One friend shares at
   most 12 lists with you. A film's "where it came from" opens only when it is a
-  real web address. When a list has grown too large for one knock, the smaller
-  lists go and friends still find each other.
+  real web address. A link you paste or share to find a film is read only from
+  a real website, over https: one that names a device at home or this
+  computer is not visited. When a list has grown too large for one knock, the
+  smaller lists go and friends still find each other.
 - Subtitles: add a subtitle file and everyone in the room gets it; each
   person picks their own track and sound track. A shared file has to read as
   subtitles (.srt, .vtt, .ass, .ssa, .sub): another kind of file that only has
