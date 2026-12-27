@@ -77,3 +77,15 @@ fn only_the_publishing_job_may_write() {
     // A stranger's pull request runs nothing: the build starts from main and by hand only.
     assert!(!code.iter().any(|line| line.contains("pull_request")), "a pull request can start the build");
 }
+
+/// On GitHub's Windows machine, bash brings a program of its own called "link", which stands in
+/// front of the one that puts a Windows program together: whatever is built from a bash step
+/// fails there. So every step of the Windows job that names its shell names PowerShell.
+#[test]
+fn the_windows_job_builds_nothing_from_bash() {
+    let file = build_file();
+    let code = code(&file);
+    let windows = job(&code, "windows");
+    let shells: Vec<&str> = windows.iter().filter_map(|line| line.trim().strip_prefix("shell: ")).collect();
+    assert!(!shells.is_empty() && shells.iter().all(|shell| *shell == "pwsh"), "{shells:?}");
+}

@@ -73,12 +73,17 @@ jobs:
           "$PWD" >> $env:GITHUB_PATH
       - name: A throwaway key to seal the test update with (test builds)
         if: github.ref != 'refs/heads/main'
-        shell: bash
+        shell: pwsh
         # The app built next also accepts a seal made with this key, so that its own update can be
         # tried without Hussam's. A build from main never gets one, and is not published with one.
+        # In PowerShell like every step here: in bash on Windows, "link" is another program than
+        # the one that puts a Windows program together, and nothing can be built.
         run: |
           cargo build --release --example seal
-          echo "LAMMA_SEAL_TEST_KEY=$(target/release/examples/seal test-key seal-test/test.key | tr -d '\r\n')" >> "$GITHUB_ENV"
+          if ($LASTEXITCODE -ne 0) { throw "the sealing tool could not be built" }
+          $key = (target\release\examples\seal.exe test-key seal-test\test.key | Out-String).Trim()
+          if ($LASTEXITCODE -ne 0 -or -not $key) { throw "the throwaway key could not be made" }
+          "LAMMA_SEAL_TEST_KEY=$key" >> $env:GITHUB_ENV
       - name: Build
         env:
           TMDB_KEY: ${{ secrets.TMDB_KEY }}
