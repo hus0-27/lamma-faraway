@@ -18,8 +18,8 @@ plugs in).
   character, the same way on every computer.
 - Lobby: a large poster, title and facts about the file, your copy of the
   film, the room's settings, a seat for each person, and the ready button.
-  Behind it, the film's own still from TMDB drifts slowly; without one, the
-  canvas's sunset moves in layers. The chat opens here too, before the film.
+  Behind it hangs a painted curtain; when the film's own still arrives from
+  TMDB it opens onto it. The chat opens here too, before the film.
   Friends slide into their seats as they arrive; copying the invite shows a
   green "Copied".
   Everyone ready starts a countdown (3 s, 5 s or off) and the film starts
@@ -297,6 +297,7 @@ runs it too where there is a screen (elsewhere: set `LAMMA_WINDOW_TESTS=1`).
 - `src/ui_settings.rs` settings and the identity page
 - `src/ui_common.rs`   buttons, toggles and other shared controls
 - `src/emoji.rs`       emoji and character stickers inside chat text
+- `src/curtain.rs`     the painted curtain and how it opens
 - `src/art.rs`         lobby backdrop, identity doodles, TMDB mark
 - `assets/art/`        those pictures, from the design canvas (TMDB mark from
                        TMDB's logos page, via Simple Icons)

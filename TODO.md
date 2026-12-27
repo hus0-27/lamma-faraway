@@ -11,7 +11,12 @@ Today both are the plain standard ones. Hussam wants each to be an experience of
   arrange a window by hand.
 - [ ] **Windows**: the same care for the installer (`packaging/windows.iss`): Lamma's pictures, colours and
   words on its pages, and something fun while it copies. Keep the AppId, and keep silent updates silent.
-- [ ] Hussam sees a drawing of both before they are built.
+- [x] Hussam sees a drawing of both before they are built.
+
+Both are built on the branch `installers`, as `packaging/installer/INSTALLERS.md` says. They wait for Hussam's
+OK on the real screenshots. `.github/workflows/installer.yml` walks through both and photographs them.
+- [ ] The amber main button and the cream tick on Windows need a style file (.vsf), which is made with a
+  program for Windows (Delphi's style designer). Until Hussam decides, Inno's own dark buttons stay.
 
 ### Fetch while away
 A film is chosen for tonight. One friend has it, the others do not. They press once, leave the app, and it

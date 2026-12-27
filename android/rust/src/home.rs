@@ -1,5 +1,6 @@
 //! Home: start or join a room, the last room, what was being watched, and who with.
 
+use crate::glide::Glide;
 use crate::app::App;
 use crate::friends::{self, Now};
 use lamma_core::friends::Friend;
@@ -160,11 +161,14 @@ impl App {
         let mut inside = ui.new_child(UiBuilder::new().max_rect(page));
         inside.set_clip_rect(Rect::from_min_max(pos2(page.left(), ui.max_rect().top()), page.max));
         let still = [&self.home.films, &self.home.people, &self.lists.tabs, &self.lists.films].iter().any(|s| s.dragging());
-        ScrollArea::vertical().auto_shrink(false).drag_to_scroll(!still).scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).show(&mut inside, |ui| {
+        let page_list = ScrollArea::vertical().auto_shrink(false).drag_to_scroll(!still).scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).glide(&mut inside, |ui| {
             let top = ui.cursor().top();
             let bottom = self.home_content(ui, Rect::from_min_size(pos2(page.left(), top), page.size()), &mut tapped);
             ui.allocate_space(vec2(page.width(), bottom - top));
         });
+        if still {
+            crate::glide::stop(ui.ctx(), page_list.id);
+        }
         tapped
     }
 

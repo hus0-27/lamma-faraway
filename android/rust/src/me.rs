@@ -2,6 +2,7 @@
 //! the top and stay in sight; everything to choose from lies on a plain dark panel under you,
 //! where nothing shows through.
 
+use crate::glide::Glide;
 use crate::app::App;
 use crate::field::Writing;
 use crate::home::line;
@@ -235,7 +236,7 @@ impl App {
         let left = (left + right - width) / 2.0;
         let mut inside = ui.new_child(UiBuilder::new().max_rect(Rect::from_min_max(pos2(left, if sideways { safe.top() } else { panel.top() + 1.0 }), pos2(left + width, panel.bottom()))));
         inside.set_clip_rect(panel.shrink2(vec2(0.0, 1.0)));
-        ScrollArea::vertical().id_salt("me").auto_shrink(false).scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).show(&mut inside, |ui| {
+        ScrollArea::vertical().id_salt("me").auto_shrink(false).scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).glide(&mut inside, |ui| {
             let start = ui.cursor().min;
             let end = self.me_rows(ui, Rect::from_min_max(start, pos2(start.x + width, start.y)));
             ui.allocate_rect(Rect::from_min_max(start, pos2(start.x + width, end + 20.0 + (screen.bottom() - safe.bottom()).max(keyboard))), Sense::hover());

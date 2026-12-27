@@ -1,6 +1,7 @@
 //! Watch lists with friends: on Home, the sheets for finding a film, voting on one and making
 //! a list, and whatever another app shares with Lamma (a link, a title).
 
+use crate::glide::Glide;
 use crate::app::{App, Ask};
 use crate::field::Writing;
 use crate::home::{broken, line, names};
@@ -351,7 +352,7 @@ impl App {
             // Shared from another app: it may belong on another list.
             let names: Vec<&str> = mine.iter().map(|l| l.name.as_str()).collect();
             let mut band = ui.new_child(UiBuilder::new().max_rect(Rect::from_min_size(pos2(row.left(), y - 4.0), vec2(row.width(), TOUCH))));
-            ScrollArea::horizontal().id_salt("which-list").show(&mut band, |ui| {
+            ScrollArea::horizontal().id_salt("which-list").glide(&mut band, |ui| {
                 let at = mine.iter().position(|l| l.id == list.id);
                 let now = widgets::filter_chips(ui, &names, at);
                 other = now.filter(|_| now != at).map(|i| mine[i].id.clone());
@@ -399,7 +400,7 @@ impl App {
     fn found_rows(&mut self, ui: &mut Ui, area: Rect, found: &[Found]) -> Option<usize> {
         let mut picked = None;
         let mut inner = ui.new_child(UiBuilder::new().max_rect(area));
-        ScrollArea::vertical().id_salt("found").max_height(area.height()).auto_shrink(false).show(&mut inner, |ui| {
+        ScrollArea::vertical().id_salt("found").max_height(area.height()).auto_shrink(false).glide(&mut inner, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
             for (i, f) in found.iter().enumerate() {
                 let (at, resp) = ui.allocate_exact_size(vec2(area.width(), 84.0), Sense::click());
@@ -438,7 +439,7 @@ impl App {
             let tallest = (floor.screen.height() - floor.top_inset - keys - 290.0).clamp(60.0, 300.0);
             let area = Rect::from_min_size(pos2(row.left(), y), vec2(row.width(), tallest.min(60.0 * friends.len() as f32)));
             let mut inner = ui.new_child(UiBuilder::new().max_rect(area));
-            ScrollArea::vertical().id_salt("list-friends").max_height(area.height()).auto_shrink(false).show(&mut inner, |ui| {
+            ScrollArea::vertical().id_salt("list-friends").max_height(area.height()).auto_shrink(false).glide(&mut inner, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 for friend in &friends {
                     let on = self.lists.with.contains(&friend.id);
@@ -627,7 +628,7 @@ impl App {
         let room = (floor.screen.bottom() - floor.bottom_inset - floor.top_inset - 30.0 - (y - page.top())).max(TOUCH);
         let area = Rect::from_min_size(pos2(page.left(), y), vec2(page.width(), room.min(TOUCH * rows.len() as f32)));
         let mut inner = ui.new_child(UiBuilder::new().max_rect(area));
-        ScrollArea::vertical().id_salt("entry").max_height(area.height()).auto_shrink(false).show(&mut inner, |ui| {
+        ScrollArea::vertical().id_salt("entry").max_height(area.height()).auto_shrink(false).glide(&mut inner, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
             for (icon, words, tone, act) in rows {
                 let (at, resp) = ui.allocate_exact_size(vec2(area.width(), TOUCH), Sense::click());

@@ -1,9 +1,10 @@
 //! The lobby: the film, whether everyone has it, the seats, and "I'm ready".
 
+use crate::glide::Glide;
 use crate::app::{App, Ask};
 use crate::home::{broken, line};
 use crate::room::Over;
-use egui::{Align, Align2, Color32, Pos2, Rect, ScrollArea, Sense, Stroke, StrokeKind, Ui, UiBuilder, Vec2, WidgetInfo, WidgetType, epaint::RectShape, pos2, vec2};
+use egui::{Align, Align2, Color32, Pos2, Rect, ScrollArea, Sense, Stroke, StrokeKind, Ui, UiBuilder, Vec2, WidgetInfo, WidgetType, pos2, vec2};
 use lamma_core::media;
 use lamma_core::net::FileInfo;
 use lamma_core::session::{Act, Link, Member, Stage, clock};
@@ -12,7 +13,6 @@ use lamma_design::icons::{self, Icon};
 use lamma_design::identity::Identity;
 use lamma_design::mobile::tokens::{EDGE, EDGE_TIGHT, TOUCH, text};
 use lamma_design::mobile::widgets::{self, Kind, Seat};
-use lamma_design::mobile::scene;
 use lamma_design::{bidi, theme, tokens::color};
 
 /// The lobby's big button is a touch taller than the others.
@@ -159,7 +159,7 @@ impl App {
         self.toasts_above = Some(button.top() - 12.0);
         let room = Rect::from_min_max(pos2(left, top), pos2(right, button.top() - 8.0));
         let mut inner = ui.new_child(UiBuilder::new().max_rect(room));
-        ScrollArea::vertical().id_salt("lobby").auto_shrink(false).show_viewport(&mut inner, |ui, _| {
+        ScrollArea::vertical().id_salt("lobby").auto_shrink(false).glide(&mut inner, |ui| {
             let origin = ui.max_rect().min;
             let height = self.lobby_rows(ui, Rect::from_min_size(origin, room.size()));
             ui.allocate_rect(Rect::from_min_size(origin, vec2(room.width(), height)), Sense::hover());
@@ -171,35 +171,27 @@ impl App {
     fn hero(&mut self, ui: &Ui, hero: Rect, safe: Rect, sideways: bool) {
         let p = ui.painter().with_clip_rect(hero);
         let whole = Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0));
-        match self.session.backdrop.as_ref().map(|(_, t)| t.clone()) {
-            Some(still) => {
-                let size = still.size_vec2();
-                let scale = (hero.width() / size.x).max(hero.height() / size.y);
-                p.image(still.id(), Rect::from_center_size(hero.center(), size * scale), whole, Color32::WHITE);
-                // Words stay readable, and the picture sinks into the night below it.
-                let night = |a: f32| Color32::from_rgba_unmultiplied(14, 13, 18, (a * 255.0) as u8);
-                let mut mesh = egui::Mesh::default();
-                for (i, (at, a)) in [(0.0, 0.55), (0.3, 0.1), (0.55, 0.25), (1.0, 1.0)].into_iter().enumerate() {
-                    let y = hero.top() + hero.height() * at;
-                    mesh.colored_vertex(pos2(hero.left(), y), night(a));
-                    mesh.colored_vertex(pos2(hero.right(), y), night(a));
-                    if i > 0 {
-                        let n = i as u32 * 2;
-                        mesh.add_triangle(n - 2, n - 1, n);
-                        mesh.add_triangle(n - 1, n, n + 1);
-                    }
-                }
-                p.add(mesh);
-            }
-            None => {
-                let ppp = ui.ctx().pixels_per_point();
-                // The whole ridge upright; sideways its right part, with the sun and the llama.
-                let w = (hero.width()).max(hero.height() * 1.2);
-                let image = self.ridge.get_or_insert_with(|| ui.ctx().load_texture("lamma-ridge", scene::ridge((w * ppp) as usize), egui::TextureOptions::LINEAR)).id();
-                let place = Rect::from_min_max(pos2(hero.right() - w, hero.top()), pos2(hero.right(), hero.top() + w / 1.2));
-                p.add(RectShape::filled(place, 0, Color32::WHITE).with_texture(image, whole));
+        let still = self.session.backdrop.as_ref().map(|(_, t)| t.clone());
+        if let Some(still) = &still {
+            let size = still.size_vec2();
+            let scale = (hero.width() / size.x).max(hero.height() / size.y);
+            p.image(still.id(), Rect::from_center_size(hero.center(), size * scale), whole, Color32::WHITE);
+        }
+        self.curtain.paint(&p, hero, still.is_some());
+        // Words stay readable, and the picture sinks into the night below it.
+        let night = |a: f32| Color32::from_rgba_unmultiplied(14, 13, 18, (a * 255.0) as u8);
+        let mut mesh = egui::Mesh::default();
+        for (i, (at, a)) in [(0.0, 0.55), (0.3, 0.1), (0.55, 0.25), (1.0, 1.0)].into_iter().enumerate() {
+            let y = hero.top() + hero.height() * at;
+            mesh.colored_vertex(pos2(hero.left(), y), night(a));
+            mesh.colored_vertex(pos2(hero.right(), y), night(a));
+            if i > 0 {
+                let n = i as u32 * 2;
+                mesh.add_triangle(n - 2, n - 1, n);
+                mesh.add_triangle(n - 1, n, n + 1);
             }
         }
+        p.add(mesh);
 
         // --- Leave, and the code to send ---
         let top = safe.top() + 6.0;
@@ -402,7 +394,7 @@ impl App {
         let band = Rect::from_min_size(middle - vec2(0.0, 48.0), vec2(width, 130.0));
         let mut ui = ui.new_child(UiBuilder::new().max_rect(band));
         let (mut toggle, mut invite) = (false, false);
-        ScrollArea::horizontal().id_salt("seats").auto_shrink(false).show(&mut ui, |ui| {
+        ScrollArea::horizontal().id_salt("seats").auto_shrink(false).glide(&mut ui, |ui| {
             let total = 102.0 + step * (count - 1) as f32;
             let (all, _) = ui.allocate_exact_size(vec2(total.max(width), 130.0), Sense::hover());
             let spot = |i: usize| pos2(all.left() + 51.0 + step * i as f32, middle.y);

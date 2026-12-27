@@ -60,11 +60,9 @@ fi
 # Signed "ad hoc": not an Apple developer signature, but macOS needs one to run it at all.
 codesign --force --deep --sign - "$APP"
 
-STAGE=$(mktemp -d)
-cp -R "$APP" "$STAGE/"
-ln -s /Applications "$STAGE/Applications"
-cp packaging/mac-readme.txt "$STAGE/Read me first.txt"
-hdiutil create -volname "Lamma Faraway" -srcfolder "$STAGE" -ov -format UDZO "dist/Lamma-Faraway-$VERSION-mac-$(uname -m).dmg" >/dev/null
-rm -rf "$STAGE"
+# The window it opens is laid out by dmgbuild, without Finder, so this works on GitHub's Mac too.
+TOOLS=target/dmgbuild
+[ -x "$TOOLS/bin/dmgbuild" ] || { python3 -m venv "$TOOLS" && "$TOOLS/bin/pip" install --quiet "dmgbuild==1.6.7"; }
+"$TOOLS/bin/dmgbuild" -s packaging/installer/dmg-settings.py -D app="$APP" "Lamma Faraway" "dist/Lamma-Faraway-$VERSION-mac-$(uname -m).dmg" >/dev/null
 echo "Made: $APP"
 ls dist/*.dmg

@@ -2,6 +2,7 @@
 //! card is a film, or one season of a show. A tap opens its evenings, and the way to take it off.
 //! Only this phone knows any of it: it is never sent to friends.
 
+use crate::glide::Glide;
 use crate::app::App;
 use crate::controls::clock;
 use crate::friends;
@@ -138,7 +139,7 @@ impl App {
         let mut tapped = None;
         let mut inside = ui.new_child(UiBuilder::new().max_rect(page));
         inside.set_clip_rect(Rect::from_min_max(pos2(page.left(), ui.max_rect().top()), page.max));
-        ScrollArea::vertical().id_salt("history").auto_shrink(false).scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).show(&mut inside, |ui| {
+        ScrollArea::vertical().id_salt("history").auto_shrink(false).scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).glide(&mut inside, |ui| {
             let top = ui.cursor().top();
             let bottom = self.history_cards(ui, page, top, &mut tapped);
             ui.allocate_space(vec2(page.width(), bottom - top));

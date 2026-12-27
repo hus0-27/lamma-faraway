@@ -41,6 +41,9 @@ the same pile, as on the desktop.
 
 Still to try:
 
+- [ ] The paintings of 27 December. Seen on the A36: one of the three while Lamma starts, another one the
+  next time, whole for just under half a second and then a fade; the curtain at the top of the lobby.
+  Not tried yet: no painting over a friend's invitation, and none when Lamma was still running.
 - [ ] Another app's music, on a phone that lets one app play at a time. The A36 has Samsung's "several
   apps at once" switched on, so Android never tells Lamma about the music and both play.
 - [ ] An invite link opening Lamma by itself: only once `assetlinks.json` is on the live website.

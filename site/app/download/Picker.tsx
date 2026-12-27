@@ -85,7 +85,7 @@ export function Picker({ release, os: guess, soon, error }: { release: PublicRel
           <span className="mt-6 inline-flex min-h-[52px] w-full max-w-[220px] items-center justify-center rounded-full bg-white/6 px-4 text-[16px] font-semibold leading-tight text-dim">{os === 'android' ? 'Coming soon' : kind === 'mac-intel' ? APPLE_ONLY : 'Not built yet'}</span>
         )}
 
-
+        {os === 'windows' && href && <p className="mt-4 max-w-[230px] text-[13.5px] leading-snug text-dim">Windows hasn’t met Lamma yet. Press More info, then Run anyway.</p>}
         {os === 'mac' && intelToo && (
           <div role="radiogroup" aria-label="Which Mac" className="mt-4 inline-flex rounded-full bg-white/6 p-1">
             {(['arm', 'intel'] as Chip[]).map((c) => (

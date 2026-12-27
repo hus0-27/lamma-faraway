@@ -609,6 +609,7 @@ pub extern "system" fn Java_faraway_lamma_Native_draw(mut env: JNIEnv, _: JClass
         (i.size, density, raw, news)
     };
     let mut news = Some(news);
+    crate::glide::catch(&stage.ctx, &raw.events);
     let app = &mut stage.app;
     let out = stage.ctx.run(raw, |ctx| app.frame(ctx, news.take().unwrap_or_default()));
 

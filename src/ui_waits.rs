@@ -3,19 +3,55 @@
 //! second shows nothing; once shown, a moment leaves with a short ending of its own rather
 //! than being cut; and nothing here holds the app back when it is ready.
 
+use crate::curtain::smooth;
 use crate::ld::motion::{ease_out_back, ease_out_cubic};
 use crate::ld::theme;
 use crate::ld::tokens::{color, text};
 use crate::ui_common::{self as common, Look};
 use crate::{App, Identity, Link, Page};
 use eframe::egui::{self, Color32, Id, Rect, Sense, Stroke, Vec2, pos2, vec2};
+use std::path::Path;
+use std::sync::mpsc::{Receiver, channel};
 use std::time::Instant;
 
 const LEAVE: f32 = 0.3;
 
-fn smooth(t: f32) -> f32 {
-    let t = t.clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
+/// The paintings Lamma opens on: the picture, the part of its width to keep in view in a
+/// narrow window, and the point it slowly grows towards.
+static PAINTINGS: [(&[u8], f32, Vec2); 3] = [
+    (include_bytes!("../assets/art/splash-door.webp"), 0.62, vec2(0.58, 0.62)),
+    (include_bytes!("../assets/art/splash-late.webp"), 0.46, vec2(0.55, 0.40)),
+    (include_bytes!("../assets/art/splash-seat.webp"), 0.47, vec2(0.50, 0.62)),
+];
+
+/// Any painting but the last one.
+fn next_painting(last: Option<usize>, roll: usize) -> usize {
+    match last {
+        Some(last) if last < PAINTINGS.len() => (last + 1 + roll % (PAINTINGS.len() - 1)) % PAINTINGS.len(),
+        _ => roll % PAINTINGS.len(),
+    }
+}
+
+/// The painting this start opens on.
+pub(crate) struct Splash {
+    which: usize,
+    coming: Receiver<egui::ColorImage>,
+    picture: Option<(egui::TextureHandle, Instant)>,
+}
+
+impl Splash {
+    /// Chosen and unpacked beside everything else, while the window is still being made.
+    pub(crate) fn begin(folder: Option<&Path>) -> Self {
+        let kept = folder.map(|f| f.join("last-painting"));
+        let last = kept.as_ref().and_then(|f| std::fs::read_to_string(f).ok()).and_then(|t| t.trim().parse().ok());
+        let which = next_painting(last, rand::random::<u32>() as usize);
+        if let Some(kept) = kept {
+            let _ = std::fs::write(kept, which.to_string());
+        }
+        let (tx, coming) = channel();
+        std::thread::spawn(move || crate::art::unpack(PAINTINGS[which].0).map(|picture| tx.send(picture)));
+        Self { which, coming, picture: None }
+    }
 }
 
 impl App {
@@ -24,56 +60,80 @@ impl App {
         self.first_frame.is_none_or(|at| at.elapsed().as_secs_f32() < START)
     }
 
-    /// The app opening: the llama mark arrives in the middle of the night, then walks to its
-    /// place in the corner while the first screen comes up under it. It never blocks a click.
+    /// The app opening: one of the paintings, growing slowly, with the llama mark at its foot.
+    /// Then the painting fades and the mark walks to its place in the corner. The first screen
+    /// is already there underneath: this never blocks a click and nothing waits for it.
+    // shortcut: Lamma is ready in under half a second, so there is no change to a second
+    // painting after six; add it if the app ever has something to load before its first screen.
     pub(crate) fn start_moment(&mut self, ctx: &egui::Context) {
         let at = *self.first_frame.get_or_insert_with(Instant::now);
         let t = at.elapsed().as_secs_f32();
         if t >= START {
+            self.splash = None;
             return;
         }
         ctx.request_repaint();
         let screen = ctx.screen_rect();
         let reduced = self.motion.reduced;
         // Painted straight onto the top layer: nothing to click, and it is there from the very first frame.
-        let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, Id::new("start-moment")));
-        {
-            // The night lifts as the mark sets off.
-            let veil = 1.0 - smooth((t - 0.38) / 0.4);
-            painter.rect_filled(screen, 0.0, color::NIGHT.gamma_multiply(veil));
-            if reduced {
-                return;
+        let mut painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, Id::new("start-moment")));
+        let out = 1.0 - smooth((t - START + LEAVE) / LEAVE);
+        painter.set_opacity(out);
+
+        let mut shown = 0.0;
+        if let Some(splash) = &mut self.splash {
+            if let Ok(picture) = splash.coming.try_recv() {
+                splash.picture = Some((ctx.load_texture("splash", picture, crate::art::mipmapped()), Instant::now()));
             }
-            // Where the logo lives on the first screen, if that screen has one.
-            let home = self.home_logo.filter(|_| self.page == Page::Main && matches!(self.link, Link::Solo));
-            let pop = ease_out_back((t / 0.34).min(1.0));
-            let walk = smooth((t - 0.36) / 0.46);
-            let from = Rect::from_center_size(screen.center(), Vec2::splat(132.0 * (0.72 + 0.28 * pop)));
-            let (rect, alpha) = match home {
-                Some(to) => (Rect::from_center_size(from.center() + (to.center() - from.center()) * walk, from.size() + (to.size() - from.size()) * walk), (t / 0.14).min(1.0)),
-                None => (from.expand(10.0 * walk), (t / 0.14).min(1.0) * (1.0 - walk)),
-            };
-            // A warm breath behind the mark while it stands in the middle.
-            let glow = (1.0 - walk) * alpha;
-            for (grow, strength) in [(1.5_f32, 0.05_f32), (1.15, 0.07), (0.85, 0.09)] {
-                painter.circle_filled(rect.center(), rect.width() * grow * (0.9 + 0.1 * pop), color::AMBER.gamma_multiply(strength * glow));
-            }
-            let mut mark = painter.clone();
-            mark.set_opacity(alpha);
-            self.logo.paint(ctx, &mark, rect);
-            if home.is_none() || walk < 0.05 {
-                let words = painter.layout_no_wrap("Lamma Faraway".to_owned(), theme::semibold(22.0), color::WOOL);
-                let rise = ease_out_cubic(((t - 0.16) / 0.3).clamp(0.0, 1.0));
-                painter.galley(pos2(screen.center().x - words.size().x / 2.0, from.bottom() + 22.0 + 8.0 * (1.0 - rise)), words, color::WOOL.gamma_multiply(rise * (1.0 - walk * 20.0).clamp(0.0, 1.0)));
+            if let Some((picture, since)) = &splash.picture {
+                shown = smooth(since.elapsed().as_secs_f32() / 0.15);
+                let (_, keep, to) = PAINTINGS[splash.which];
+                let size = picture.size_vec2();
+                let size = size * (screen.width() / size.x).max(screen.height() / size.y);
+                let corner = screen.min + (screen.size() - size) * vec2(keep, 0.5);
+                let grown = if reduced { 1.0 } else { 1.0 + 0.075 * (t / 7.4) };
+                let point = screen.min + screen.size() * to;
+                if shown < 1.0 {
+                    painter.rect_filled(screen, 0.0, color::NIGHT);
+                }
+                painter.image(picture.id(), Rect::from_min_size(point + (corner - point) * grown, size * grown), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE.gamma_multiply(shown));
+                let foot = Rect::from_min_max(pos2(screen.left(), screen.bottom() - screen.height() * 0.34), screen.max);
+                crate::art::gradient(&painter, foot, &[(0.0, Color32::TRANSPARENT), (1.0, color::NIGHT.gamma_multiply(0.92 * shown))], false);
             }
         }
+        if shown == 0.0 {
+            painter.rect_filled(screen, 0.0, color::NIGHT);
+        }
+
+        // Where the logo lives on the first screen, if that screen has one.
+        let home = self.home_logo.filter(|_| self.page == Page::Main && matches!(self.link, Link::Solo) && !reduced);
+        let side = (screen.width() * 0.046).clamp(48.0, 84.0);
+        let from = pos2(screen.left() + (screen.width() * 0.034).clamp(20.0, 64.0), screen.bottom() - (screen.height() * 0.046).clamp(26.0, 56.0) - side);
+        let from = Rect::from_min_size(from, Vec2::splat(side));
+        let mut rect = from;
+        if let Some(to) = home {
+            // It is up there before the first screen's words show, so it never crosses them.
+            let walk = smooth((t - 0.24) / 0.4);
+            rect = Rect::from_center_size(from.center() + (to.center() - from.center()) * walk, from.size() + (to.size() - from.size()) * walk);
+            painter.set_opacity(1.0);
+        }
+        painter.multiply_opacity((t / 0.14).min(1.0));
+        self.logo.paint(ctx, &painter, rect);
+    }
+
+    /// True while the people in the room are still being shown, before the lobby is seen.
+    pub(crate) fn greeting(&self) -> bool {
+        self.connect_since.is_some() && self.connect_joined.is_none_or(|joined| joined.elapsed().as_secs_f32() < self.hold())
+    }
+
+    fn hold(&self) -> f32 {
+        if self.connect_created { HOLD_MINE } else { HOLD_JOIN }
     }
 
     /// True from the moment a room answers until its people have walked to their seats.
     pub(crate) fn arriving(&self) -> bool {
         // It ends a breath before the walk does, so a seat is never left empty for a frame.
-        let hold = if self.connect_created { HOLD_MINE } else { HOLD_JOIN };
-        self.connect_since.is_some() && self.connect_joined.is_some_and(|joined| joined.elapsed().as_secs_f32() < hold + WALK - 0.03)
+        self.connect_since.is_some() && self.connect_joined.is_some_and(|joined| joined.elapsed().as_secs_f32() < self.hold() + WALK - 0.03)
     }
 
     /// Entering a room. While the connection is made, a light passes along empty seats. When
@@ -101,7 +161,7 @@ impl App {
             _ => {}
         }
         let reduced = self.motion.reduced;
-        let hold = if self.connect_created { HOLD_MINE } else { HOLD_JOIN };
+        let hold = self.hold();
         // (how much of the scene shows, how far the walk to the seats has gone)
         let (alpha, walk) = match (self.connect_since, self.connect_joined, self.connect_exit) {
             (Some(_), Some(joined), _) => {
@@ -159,8 +219,9 @@ impl App {
             let mut sky = ui.painter().clone();
             sky.set_opacity(scene);
             sky.rect_filled(screen, 0.0, color::NIGHT);
-            // The same evening sky the lobby opens on, so arriving there is one movement.
-            self.art.lobby_backdrop(&sky, screen, None, reduced);
+            // The same curtain the lobby opens on, so arriving there is one movement. The llama
+            // is out of the way a breath before everyone sets off.
+            self.art.closed_curtain(&sky, screen, here.map_or(-1.0, |t| t - hold + 0.25), reduced);
             sky.rect_filled(screen, 0.0, color::NIGHT.gamma_multiply(0.35));
             let mut painter = ui.painter().clone();
             painter.set_opacity(alpha);
@@ -379,5 +440,23 @@ impl App {
         } else if stay {
             self.quit_ask = None;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn never_the_same_painting_twice_in_a_row() {
+        for last in 0..3 {
+            let mut next: Vec<usize> = (0..2).map(|roll| next_painting(Some(last), roll)).collect();
+            next.sort();
+            assert_eq!(next, (0..3).filter(|n| *n != last).collect::<Vec<_>>());
+        }
+        // The first start ever, or a file that says something else: any of them.
+        assert_eq!([0, 1, 2].map(|roll| next_painting(None, roll)), [0, 1, 2]);
+        assert!(next_painting(Some(77), 5) < 3);
+        assert!(PAINTINGS.iter().all(|(bytes, ..)| crate::art::unpack(bytes).is_some_and(|p| p.size == [1920, 1080])));
     }
 }

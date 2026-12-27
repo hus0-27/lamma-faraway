@@ -240,7 +240,11 @@ fn shots() {
     let lobby = |app: &mut App| {
         in_a_room(app);
         online(app);
+        // The curtain's pictures are unpacked beside us.
+        std::thread::sleep(std::time::Duration::from_millis(20));
     };
+    camera.shoot("lobby-enter", lobby);
+    std::thread::sleep(std::time::Duration::from_secs(2));
     camera.shoot("lobby", lobby);
     camera.app.open_over(Over::Invite);
     camera.shoot("lobby-invite", lobby);

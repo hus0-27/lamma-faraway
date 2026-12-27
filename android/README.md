@@ -27,6 +27,7 @@ The tests run on a computer:
 | `rust/src/join.rs` | joining with a code or an invite link |
 | `rust/src/lists.rs` | watch lists with friends, and what other apps share with Lamma |
 | `rust/src/lobby.rs` | the lobby |
+| `rust/src/curtain.rs` | the curtain at its top until the film's picture is there |
 | `rust/src/skips.rs` | the scenes a room skips |
 | `rust/src/offer.rs` | a small file another app sent: asked about before the room gets it |
 | `rust/src/room.rs` | what opens over a room: leaving, settings, getting the film, chat, sound and subtitles |
@@ -41,8 +42,9 @@ The tests run on a computer:
 | `rust/src/past.rs` | History: what was watched, by week, and one card's sheet |
 | `rust/src/field.rs` | a text box; Android's own box sits over it while someone types |
 | `rust/src/friends.rs` | friends on Home, the sheet about one, asking them over |
+| `rust/src/glide.rs` | a flicked list goes on by itself and slows down like Android's own |
 | `rust/src/invite.rs` | a friend's invitation: the full-screen scene, and ringing while Lamma is off the screen |
-| `app/.../MainActivity.java` | the window: files, sharing, typing, turning the screen |
+| `app/.../MainActivity.java` | the window: the painting while Lamma starts, files, sharing, typing, turning the screen |
 | `app/.../Door.java` | which files Lamma takes from another app: only Android's "content://" addresses, never a plain path, never something Lamma keeps. `tests/phone_door.rs` (the project's own tests) keeps it in the way |
 | `app/.../RoomService.java` | keeps a room open in the background, with the film's buttons on a notification |
 | `app/.../WaitService.java` | keeps Lamma reachable outside a room, so friends can ask you over |

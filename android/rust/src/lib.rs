@@ -4,6 +4,7 @@
 //!
 //! * `shell`: Android calls in (a frame, a touch, a typed letter) and we call back.
 //! * `app`: everything the phone app keeps between frames, and which screen shows.
+//! * `glide`: a flicked list goes on by itself, like Android's own.
 //! * `home`: the home screen.
 //! * `invite`: a friend asking us over, on the whole screen.
 //! * `join`: the sheet a friend's code goes into.
@@ -38,8 +39,10 @@ mod behind;
 #[cfg(feature = "check")]
 mod check;
 mod controls;
+mod curtain;
 mod field;
 mod friends;
+mod glide;
 mod home;
 mod invite;
 mod join;

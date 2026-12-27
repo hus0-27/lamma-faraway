@@ -176,7 +176,8 @@ impl App {
         // The backdrop goes under every panel, the chat included.
         let still = self.backdrop.as_ref().map(|(_, texture)| texture.clone());
         let painter = ctx.layer_painter(egui::LayerId::background());
-        self.art.lobby_backdrop(&painter, ctx.screen_rect(), still.as_ref(), self.motion.reduced);
+        let covered = self.greeting();
+        self.art.lobby_backdrop(&painter, ctx.screen_rect(), still.as_ref(), covered, self.motion.reduced);
         self.chat_side_panel(ctx, self.chat_open, false);
         let fade = self.fade_in();
         egui::CentralPanel::default().frame(egui::Frame::new()).show(ctx, |ui| {
