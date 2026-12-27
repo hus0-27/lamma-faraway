@@ -114,3 +114,19 @@ fn the_other_build_files_keep_the_same_rules() {
         assert!(!code.iter().any(|line| line.contains(": write") || line.contains("write-all") || line.contains("pull_request")), "{name}: it may write, or a pull request can start it");
     }
 }
+
+/// The tests build the app as well, without the film look-ups and the relay. Whatever is built last
+/// is what gets packed, so nothing may build between the Windows app's own build and its packing.
+#[test]
+fn the_windows_app_is_packed_as_it_was_built_with_its_settings() {
+    let file = build_file();
+    let code = code(&file);
+    let windows = job(&code, "windows");
+    let packed = windows.iter().position(|line| line.contains(r"Copy-Item target\release\lamma.exe")).expect("the packing");
+    let built = windows[..packed].iter().rposition(|line| line.contains("cargo ")).expect("the build");
+    let step = windows[..built].iter().rposition(|line| line.starts_with("      - name: ")).expect("the build's step");
+    assert_eq!(windows[built].trim(), "run: cargo build --release", "something else is built last");
+    for setting in ["TMDB_KEY: ${{ secrets.TMDB_KEY }}", "LAMMA_RELAY_URL: ${{ vars.LAMMA_RELAY_URL }}"] {
+        assert!(windows[step..built].iter().any(|line| line.trim() == setting), "the app is packed without {setting}");
+    }
+}

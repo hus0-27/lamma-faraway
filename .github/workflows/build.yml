@@ -84,15 +84,17 @@ jobs:
           $key = (target\release\examples\seal.exe test-key seal-test\test.key | Out-String).Trim()
           if ($LASTEXITCODE -ne 0 -or -not $key) { throw "the throwaway key could not be made" }
           "LAMMA_SEAL_TEST_KEY=$key" >> $env:GITHUB_ENV
-      - name: Build
-        env:
-          TMDB_KEY: ${{ secrets.TMDB_KEY }}
-          LAMMA_RELAY_URL: ${{ vars.LAMMA_RELAY_URL }}
-        run: cargo build --release
       - name: Test
         env:
           LAMMA_NO_RELAY: "1"
         run: cargo test --release
+      - name: Build
+        # After the tests, never before: they build the app too, without the two settings below,
+        # and Package takes whichever was built last.
+        env:
+          TMDB_KEY: ${{ secrets.TMDB_KEY }}
+          LAMMA_RELAY_URL: ${{ vars.LAMMA_RELAY_URL }}
+        run: cargo build --release
       - name: Package
         shell: pwsh
         run: |
