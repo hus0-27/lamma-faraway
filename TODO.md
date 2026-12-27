@@ -32,6 +32,15 @@ a break. Missing:
 To decide with Hussam: how the evening is set (from a watch list's vote, or from a room), and whether it has
 an hour at which all are called in.
 
+## After 0.3.1 (noted 27 December)
+
+- [ ] Fetch: checksums for the pieces of a film, from its owner (a new kind of message; both sides updated).
+- [ ] Rooms: ask to come in.
+- [ ] Invite picture: Arabic letters drawn from a font kept with the site (emoji stay as they are).
+- [ ] Invitations: after three full-screen rings from one friend in ten minutes, a quiet notice instead.
+- [ ] Watch lists: "Not watched", and adding back a film that was removed, should hold when a friend's copy
+  of the list arrives.
+
 ## Lamma updates itself, 26 December (branch in-app-updates, on top of fix/windows)
 
 Done for Windows and Mac; see "Lamma updates itself" in `README.md`. Left:
