@@ -679,9 +679,8 @@ impl Session {
         }
         let gives = live && mine.path.is_some() && new.film == film && mine.gives.unwrap_or(self.prefs.share_file);
         // A phone on mobile data would send friends gigabytes unseen: it gives once it has Wi-Fi.
-        let costs = self.doing.metered && !mine.mobile;
-        new.gives = gives && !costs;
-        if gives && costs {
+        new.gives = gives && !self.doing.metered;
+        if gives && self.doing.metered {
             new.wait = Wait::Wifi;
         }
         if new == old {
@@ -886,6 +885,7 @@ mod tests {
         two.until("the question says how long it takes", 40, |_, b| b.question().is_some_and(|e| b.question_copy(e).contains("should be here at about")));
         assert!(!two.2.join("fetched").exists(), "and nothing is kept of the try");
         two.0.doing.metered = true;
+        two.0.use_mobile_data(&id); // This allows getting the film, never giving it.
         two.until("nothing is given on mobile data", 10, |a, _| a.tonight.get(&id).is_some_and(|e| e.givers().next().is_none()));
         two.0.doing.metered = false;
         two.1.answer_tonight(&id, true);

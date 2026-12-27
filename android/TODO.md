@@ -43,13 +43,13 @@ Tonight, on 2026-12-26 with the test app and three test friends on the Mac: a fr
 film arriving with Lamma left, and with Lamma swiped away from the recent apps, the same file to the last
 byte; Pause and Carry on; the hour ringing with nothing of Lamma open; both landing in one lobby, and the film
 playing; an evening set, changed and called off from the phone, with and without a copy; a friend who says no;
-the phone giving the film to a friend while Lamma is closed; "Everyone has it".
+the phone giving the film to a friend while Lamma is closed; "Everyone has it". On 2026-12-27: mobile data
+(waiting for Wi-Fi, "Use mobile data", never giving that way); too little room; "You won't have it by".
 
 Still to try:
 
-- [ ] Tonight: a real film of 2 GB or more over a whole evening, with the screen off and the phone lying
-  still; mobile data ("Waiting for Wi-Fi"); too little room; "won't have it by"; "Choose the file" with
-  Android's own picker; the notices "Tonight's film is on" and "Everyone has it" (this phone was in its sleep
+- [ ] Tonight: a long copy with the screen off and the phone lying still; "Choose the file" with Android's
+  own picker; the notices "Tonight's film is on" and "Everyone has it" (this phone was in its sleep
   mode and put them aside). The hour's alarm is forgotten when the phone restarts, until Lamma is opened.
 
 - [ ] Another app's music, on a phone that lets one app play at a time. The A36 has Samsung's "several

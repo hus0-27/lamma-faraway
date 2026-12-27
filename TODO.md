@@ -4,12 +4,12 @@
 
 The tests that are left for Tonight (branch fetch-while-away), before it goes to `main` as 0.4.0. Hussam wants
 to do them on the 27th, not the night before. "Lamma test" has to be installed on the phone again for them.
-- [ ] A real film of about 2 GB to the phone, over hours: screen off, phone lying still, on its charger and
-  Wi-Fi. The biggest open risk. Between Hussam's Mac and phone it goes through the relay (about 100 KB/s), so
-  over five hours: start it early.
-- [ ] Mobile data: the phone waits and says so, "Use mobile data" goes on, and it never gives a film that way.
-- [ ] A phone with too little room for the film.
-- [ ] "Won't have it by" on a real phone: leave the hour, move it, another evening.
+- [ ] A film of 100 MB to the phone with the screen off, phone lying still and on Wi-Fi. Hussam chose 100 MB
+  instead of 2 GB on the 27th: hours of copying (Android putting Lamma to sleep) stay untried.
+- [x] Mobile data: the phone waits and says so, "Use mobile data" goes on. It did give a film that way after
+  "Use mobile data": put right in `core/`, and seen right on the phone.
+- [x] A phone with too little room for the film.
+- [x] "Won't have it by" on a real phone: move it, another evening. ("Leave it" itself was not pressed.)
 - [ ] "Choose the file" with Android's own picker.
 - [ ] The notices "Tonight's film is on" and "Everyone has it", with the phone's sleep mode off.
 - [ ] The new parts on a Windows PC, staying awake while a film goes out above all.
