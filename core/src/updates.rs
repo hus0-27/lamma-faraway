@@ -234,9 +234,16 @@ pub fn look(mine: &str) -> Result<Option<Update>, String> {
     if keys.is_empty() {
         return Ok(None);
     }
-    let agent = ureq::AgentBuilder::new().timeout(Duration::from_secs(15)).build();
-    let answer = agent.get(&format!("{}/api/release", site())).call().map_err(explain)?.into_string().map_err(|_| "The answer stopped halfway".to_string())?;
+    let site = site();
+    let agent = asking(&site).timeout(Duration::from_secs(15)).build();
+    let answer = agent.get(&format!("{site}/api/release")).call().map_err(explain)?.into_string().map_err(|_| "The answer stopped halfway".to_string())?;
     read_answer(&answer, kind, mine, &keys)
+}
+
+/// How `site` is asked. The real website is https, and then nothing is asked or followed over
+/// plain http, wherever an answer points. Only a test's own stand-in for the website is plain.
+fn asking(site: &str) -> ureq::AgentBuilder {
+    ureq::AgentBuilder::new().https_only(site.starts_with("https://"))
 }
 
 fn explain(error: ureq::Error) -> String {
@@ -311,9 +318,10 @@ pub fn fetch(update: &Update, progress: impl Fn(f32)) -> Result<Ready, String> {
         _ => "Lamma-Faraway.dmg",
     };
     let file = folder()?.join(name);
+    let site = site();
     // No limit on the whole download, which can be slow; only on silence.
-    let agent = ureq::AgentBuilder::new().timeout_connect(Duration::from_secs(15)).timeout_read(Duration::from_secs(30)).redirects(5).build();
-    let answer = agent.get(&format!("{}/get/{}", site(), update.kind)).call().map_err(explain)?;
+    let agent = asking(&site).timeout_connect(Duration::from_secs(15)).timeout_read(Duration::from_secs(30)).redirects(5).build();
+    let answer = agent.get(&format!("{site}/get/{}", update.kind)).call().map_err(explain)?;
     save_checked(answer.into_reader(), &file, update, progress)?;
     let unpacked = unpack(&file)?;
     Ok(Ready { version: update.version.clone(), file, unpacked, size: update.size, sha256: update.sha256.clone() })
@@ -620,6 +628,19 @@ mod tests {
         assert!(!file.exists());
         assert!(ready.install().is_err());
         std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// From the real website nothing is fetched over plain http, even where an answer points
+    /// there. A test's own stand-in for the website may be plain.
+    #[test]
+    fn the_real_website_is_only_asked_over_https() {
+        let refused = |site: &str| {
+            let tried = asking(site).timeout(Duration::from_secs(2)).build().get("http://127.0.0.1:9/get/windows").call();
+            matches!(tried, Err(ureq::Error::Transport(why)) if why.kind() == ureq::ErrorKind::InsecureRequestHttpsOnly)
+        };
+        assert!(refused(&site()) || std::env::var_os("LAMMA_UPDATES").is_some(), "plain http was tried for the real website");
+        assert!(refused("https://lamma-faraway.vercel.app"), "plain http was tried for the real website");
+        assert!(!refused("http://127.0.0.1:8899"));
     }
 
     /// The new version has its own lines in NEWS.md, which friends read before updating.
