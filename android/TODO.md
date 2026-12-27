@@ -46,7 +46,8 @@ Still to try:
 - [ ] An invite link opening Lamma by itself: only once `assetlinks.json` is on the live website.
 - [ ] The website's "Open in Lamma" button inside chat apps' own browsers.
 - [ ] After 0.3.1 (`Door.java`, read and type-checked but never run on a phone): in a room, share a
-  subtitle file to Lamma from Files or a chat app, and pick one with the paper-clip. Both still arrive.
+  subtitle file to Lamma from Files or a chat app, and pick a file from the room's sheet ("Scenes to
+  skip"). Both still arrive.
 
 Seen once or twice, not explained:
 
