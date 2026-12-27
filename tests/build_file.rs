@@ -89,3 +89,28 @@ fn the_windows_job_builds_nothing_from_bash() {
     let shells: Vec<&str> = windows.iter().filter_map(|line| line.trim().strip_prefix("shell: ")).collect();
     assert!(!shells.is_empty() && shells.iter().all(|shell| *shell == "pwsh"), "{shells:?}");
 }
+
+/// The same for every other build file in the folder: helpers by their exact commit, no token
+/// left on disk, nothing but reading allowed, and a stranger's pull request starts none of them.
+#[test]
+fn the_other_build_files_keep_the_same_rules() {
+    let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/.github/workflows");
+    for entry in std::fs::read_dir(folder).expect("the build files") {
+        let path = entry.expect("a build file").path();
+        if path.file_name().is_some_and(|name| name == "build.yml") {
+            continue;
+        }
+        let name = path.display().to_string();
+        let file = std::fs::read_to_string(&path).expect("a build file").replace("\r\n", "\n");
+        let code = code(&file);
+        let helpers: Vec<&str> = code.iter().map(|line| line.trim()).filter_map(|line| line.strip_prefix("- uses:").or_else(|| line.strip_prefix("uses:"))).map(str::trim).collect();
+        for helper in &helpers {
+            let commit = helper.split_whitespace().next().and_then(|named| named.rsplit_once('@')).map_or("", |(_, commit)| commit);
+            assert!(commit.len() == 40 && commit.bytes().all(|b| b.is_ascii_hexdigit()), "{name}: {helper} is named by a label that can be moved, not by its commit");
+        }
+        let fetches = helpers.iter().filter(|helper| helper.starts_with("actions/checkout@")).count();
+        assert_eq!(fetches, file.matches("persist-credentials: false").count(), "{name}: a job keeps the repository's token on disk after fetching the code");
+        assert!(code.contains(&"permissions:") && code.contains(&"  contents: read"), "{name}: what it may do is not limited to reading");
+        assert!(!code.iter().any(|line| line.contains(": write") || line.contains("write-all") || line.contains("pull_request")), "{name}: it may write, or a pull request can start it");
+    }
+}

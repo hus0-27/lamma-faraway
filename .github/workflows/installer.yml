@@ -17,9 +17,11 @@ jobs:
       matrix:
         percent: [100, 150]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
       # Making them takes four minutes: kept until the installer itself changes.
-      - uses: actions/cache/restore@v4
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         id: made
         with:
           path: dist/*.exe
@@ -47,7 +49,7 @@ jobs:
           iscc /Q "/DVersion=0.0.2" "/DSize=$size" packaging\windows.iss
           if ($LASTEXITCODE -ne 0) { throw "the slow installer could not be made" }
           Get-ChildItem dist\*.exe | Format-Table Name, Length
-      - uses: actions/cache/save@v4
+      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         if: steps.made.outputs.cache-hit != 'true' && matrix.percent == 100
         with:
           path: dist/*.exe
@@ -71,7 +73,7 @@ jobs:
           diskpart /s tiny.txt | Out-Null
           $env:LOCKED = "C:\locked"; $env:TINY = "T:"
           python scripts/photograph-installer.py dist\Lamma-Faraway-0.0.1-Setup.exe dist\Lamma-Faraway-0.0.2-Setup.exe pictures ${{ matrix.percent }}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
           name: installer-${{ matrix.percent }}
@@ -81,7 +83,9 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
       - name: Make it, open it, photograph it
         run: |
           app="dist/Lamma Faraway.app"
@@ -102,7 +106,7 @@ jobs:
             osascript -e 'tell application "Finder" to get bounds of front window' || true
             hdiutil detach "/Volumes/Lamma Faraway" -force; sleep 2
           done
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
           name: installer-mac
