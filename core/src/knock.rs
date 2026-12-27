@@ -207,6 +207,47 @@ pub async fn knock(endpoint: &Endpoint, friend: EndpointId, invite: Option<(Stri
 mod tests {
     use super::*;
 
+    /// Whatever bytes come through a friend's door, as a knock or as an answer, reading them
+    /// brings nothing down. Real ones with bytes changed, cut short or grown, and plain
+    /// noise; the same ones every run.
+    #[test]
+    fn odd_knocks_and_answers_are_read_or_left() {
+        let mut seed = 0x2545_f491_4f6c_dd1du64;
+        let mut roll = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed as usize
+        };
+        let list = WatchList { id: "l1".into(), name: "Friday".into(), name_at: 5, members: Vec::new(), left: Vec::new(), entries: Vec::new(), has: Default::default() };
+        let status = Status { name: "Ana".into(), identity: Default::default(), room: Some(RoomPeek { film: "Some Film".into(), people: vec!["Ben".into()], invite: "abcd".into() }) };
+        let real = [
+            postcard::to_stdvec(&Knock::Hello).unwrap(),
+            postcard::to_stdvec(&Knock::Invite { film: "Some Film".into(), invite: "abcd".into() }).unwrap(),
+            postcard::to_stdvec(&Knock::Lists { lists: vec![list.clone(), list.clone()] }).unwrap(),
+            postcard::to_stdvec(&status).unwrap(),
+            postcard::to_stdvec(&(status, vec![list])).unwrap(),
+        ];
+        let mut read = 0;
+        for round in 0..60_000 {
+            let mut bytes: Vec<u8> = if round % 5 == 0 { (0..roll() % 200).map(|_| roll() as u8).collect() } else { real[roll() % real.len()].clone() };
+            for _ in 0..roll() % 4 {
+                match roll() % 3 {
+                    0 if !bytes.is_empty() => {
+                        let at = roll() % bytes.len();
+                        bytes[at] = roll() as u8;
+                    }
+                    1 => bytes.truncate(roll() % (bytes.len() + 1)),
+                    _ => bytes.extend((0..roll() % 40).map(|_| roll() as u8)),
+                }
+            }
+            read += usize::from(postcard::from_bytes::<Knock>(&bytes).is_ok());
+            read += usize::from(postcard::from_bytes::<(Status, Vec<WatchList>)>(&bytes).is_ok());
+            read += usize::from(postcard::from_bytes::<Status>(&bytes).is_ok());
+        }
+        assert!(read > 10_000, "only {read} were read at all");
+    }
+
     /// A friend's app that knocks a thousand times in a second is answered twelve times, and
     /// then once every three seconds. The usual knock, twice a minute, is always answered.
     #[test]

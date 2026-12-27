@@ -1293,6 +1293,58 @@ mod tests {
 
     /// The bytes of a signed message start with the message exactly as before, so an app
     /// from before signing reads it; and the largest pieces we send still fit the room.
+    /// Whatever bytes arrive in a room, reading them brings nothing down: a message is
+    /// read, or it is not. Real messages with a few bytes changed, cut short or grown, and
+    /// plain noise; the same ones every run.
+    #[test]
+    fn odd_bytes_from_the_room_are_read_or_left() {
+        let key = SecretKey::from_bytes(&[5u8; 32]);
+        let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+        let mut roll = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed as usize
+        };
+        let here = Body::Presence { name: "Ana".into(), position: Some(12.5), paused: true, file: None, ready: true, watching: false, identity: Default::default(), since_ms: 7 };
+        let bodies = [here, chat(1, "hello"), Body::Seek { position: 61.0 }, Body::Subtitle { id: 3, name: "a.srt".into(), index: 0, total: 2, data: vec![7; 40] }, Body::Host { id: "someone".into() }, Body::Ping];
+        let real: Vec<Vec<u8>> = bodies
+            .into_iter()
+            .map(|body| {
+                let mut bytes = postcard::to_stdvec(&Wire { from: key.public(), nonce: 3, body }).unwrap();
+                signed::sign(&key, &[9; 32], &mut bytes, 1, 1);
+                bytes
+            })
+            .collect();
+        let (mut read, mut signed_ones) = (0, 0);
+        // Checking a signature is the slow part, so not too many.
+        for round in 0..3_000 {
+            let mut bytes = if round % 5 == 0 { (0..roll() % 300).map(|_| roll() as u8).collect() } else { real[roll() % real.len()].clone() };
+            for _ in 0..roll() % 4 {
+                match roll() % 4 {
+                    0 if !bytes.is_empty() => {
+                        let at = roll() % bytes.len();
+                        bytes[at] ^= 1 << (roll() % 8);
+                    }
+                    1 if !bytes.is_empty() => {
+                        let at = roll() % bytes.len();
+                        let n = (bytes.len() - at).min(1 + roll() % 10);
+                        bytes[at..at + n].fill(0xff);
+                    }
+                    2 => bytes.truncate(roll() % (bytes.len() + 1)),
+                    _ => bytes.extend((0..roll() % 80).map(|_| roll() as u8)),
+                }
+            }
+            // The same steps as in a room.
+            let Ok((wire, rest)) = postcard::take_from_bytes::<Wire>(&bytes) else { continue };
+            read += 1;
+            let _ = wire.body.numbers_make_sense();
+            signed_ones += usize::from(matches!(signed::read(&wire.from, &[9; 32], &bytes, bytes.len() - rest.len()), Tail::Signed { .. }));
+        }
+        // The test is worth something only if many were read, and some passed as signed.
+        assert!(read > 600 && signed_ones > 60, "{read} read, {signed_ones} signed");
+    }
+
     #[test]
     fn a_signed_message_is_the_old_message_with_more_after_it() {
         let key = SecretKey::from_bytes(&[5u8; 32]);
