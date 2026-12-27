@@ -32,9 +32,9 @@ So work on a branch, and ask him before anything goes to `main`. Starting "Build
 |---|---|
 | Mac | `brew install mpv rust`, then `cargo run --release`. App and .dmg: `bash scripts/make-mac-app.sh --local` (this Mac only) or without `--local` to share (needs `dylibbundler`) |
 | Windows | GitHub builds it (`.github/workflows/build.yml`). By hand it needs `MPV_DIR` with `mpv.lib`, made as in that file |
-| Linux (cloud) | `apt-get update && apt-get install libmpv-dev`, then `LAMMA_NO_RELAY=1 cargo test -p lamma_core`: 127 pass (27 Dec, on `hardening-0.3.1`; 38 on 0.3.0). Enough to check `core/`; the window is not tested there |
+| Linux (cloud) | `apt-get update && apt-get install libmpv-dev`, then `LAMMA_NO_RELAY=1 cargo test -p lamma_core`: 128 pass (27 Dec, on `hardening-0.3.1`; 38 on 0.3.0). Enough to check `core/`; the window is not tested there |
 | Design system | `cd design && cargo test` (33 pass). To look at it: `cargo run --release --example gallery`, or `--example phone -- sideways` |
-| Website | `cd site && npm ci && npm test && npm run build` (7 small checks pass, nothing to install for them). To look: `npm run dev` |
+| Website | `cd site && npm ci && npm test && npm run build` (8 small checks pass, nothing to install for them). To look: `npm run dev` |
 | Android (his Mac) | `cd android && ./build.sh`; tests `cd android/rust && cargo test` |
 
 All tests: `LAMMA_NO_RELAY=1 cargo test --release` (keeps them off the internet). The screens in `src/` have no tests: look at them. Two windows on one
