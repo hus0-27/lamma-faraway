@@ -78,7 +78,8 @@ plugs in).
   it whole, in the original quality, into `Movies/Lamma`. Once the
   beginning has arrived you can be ready and watch while the rest comes
   in; seeking ahead makes that part arrive first; an interrupted fetch
-  carries on. Only people you can see in your room can fetch (holding the
+  carries on. What arrives is always saved with a video's ending (a name
+  that ends any other way gets `.mkv` after it). Only people you can see in your room can fetch (holding the
   invite is not enough: they have to take a seat like everyone else), only
   the film you have open, and Settings has a switch for it.
 - Film details and poster from TMDB when `tmdb-key.txt` is present;

@@ -184,12 +184,40 @@ pub fn marker_path(path: &Path) -> PathBuf {
     path.with_file_name(name)
 }
 
+/// The endings a fetched film keeps: videos, which a double click opens in a player.
+const VIDEO: [&str; 13] = ["mkv", "mp4", "m4v", "mov", "avi", "webm", "ts", "m2ts", "mpg", "mpeg", "wmv", "flv", "ogv"];
+/// Names Windows keeps for its devices, whatever ending follows.
+const DEVICES: [&str; 22] = ["con", "prn", "aux", "nul", "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8", "com9", "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9"];
+
+/// The name a fetched film is saved under. The friend's app offers the name, so only its
+/// plain part is kept (no folders, no odd characters), and it always ends the way a video
+/// does: any other ending gets ".mkv" after it. What lands in the films folder is then
+/// never something a double click would run, whatever it was called. (Lamma itself plays a
+/// film by what is in it, not by its ending.)
+pub fn film_name(offered: &str) -> String {
+    let base = offered.rsplit(['/', '\\']).next().unwrap_or_default();
+    let kept: String = base.chars().filter(|c| c.is_alphanumeric() || " .-_()[]'".contains(*c)).take(120).collect();
+    // Windows drops dots and spaces at the end of a name by itself: the ending is what is before them.
+    let mut name = kept.trim_end_matches(['.', ' ']).to_string();
+    if name.trim_matches('.').trim().is_empty() {
+        return "movie.mkv".to_string();
+    }
+    let ending = name.rsplit_once('.').map(|(_, ending)| ending.to_ascii_lowercase());
+    if !ending.is_some_and(|ending| VIDEO.contains(&ending.as_str())) {
+        name.push_str(".mkv");
+    }
+    let first = name.split('.').next().unwrap_or_default().trim().to_ascii_lowercase();
+    if DEVICES.contains(&first.as_str()) {
+        name.insert(0, '_');
+    }
+    name
+}
+
 impl Download {
     /// Start, or pick up again, fetching a file into `folder`.
     pub fn create(folder: &Path, name: &str, size: u64, fingerprint: &str) -> std::io::Result<Arc<Self>> {
         std::fs::create_dir_all(folder)?;
-        let clean: String = name.rsplit(['/', '\\']).next().unwrap_or_default().chars().filter(|c| c.is_alphanumeric() || " .-_()[]'".contains(*c)).take(120).collect();
-        let path = folder.join(if clean.trim_matches('.').trim().is_empty() { "movie.mkv".to_string() } else { clean });
+        let path = folder.join(film_name(name));
         let pieces = size.div_ceil(PIECE) as usize;
         let marker: Option<Marker> = std::fs::read(marker_path(&path)).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok());
         let have = match marker {
@@ -512,5 +540,33 @@ mod tests {
         let other = Download::create(&folder, "a.mkv", size, "cccc-dddd").unwrap();
         assert_eq!(other.progress().0, 0);
         std::fs::remove_dir_all(&folder).ok();
+    }
+
+    /// The other side chooses the name. Whatever it is, what lands in the films folder is
+    /// a video file and nothing a double click would run.
+    #[test]
+    fn a_fetched_film_is_always_saved_as_a_video() {
+        let folder = std::env::temp_dir().join(format!("lamma-names-{}", std::process::id()));
+        for name in ["Film.exe", "Film.mkv.scr", "Holiday.lnk", "Film.command", "Film.bat", "page.html", "Film.desktop", "Film.app", "Film", "Film.exe.", "Film.mkv. . .", "Film.mp4 .exe", "Film.mkv\u{202e}4pm.exe", "..\\..\\Film.exe", "../../Film.sh", "Film.mkv:Zone.exe", ".", "", "   "] {
+            let download = Download::create(&folder, name, 10, "aaaa-bbbb").unwrap();
+            let ending = download.path.extension().unwrap_or_default().to_string_lossy().to_ascii_lowercase();
+            assert!(VIDEO.contains(&ending.as_str()), "{name:?} was saved as {}", download.name);
+            assert_eq!(download.path.parent(), Some(folder.as_path()), "{name:?} left the films folder");
+        }
+        std::fs::remove_dir_all(&folder).ok();
+        // A film keeps the name it has, as before.
+        for name in ["Some Film (2020) [1080p].mkv", "فيلم.mp4", "Show - S01E02 - It's Here.MKV", "old one.avi", "clip.webm", " Film.mkv"] {
+            assert_eq!(film_name(name), name);
+        }
+        assert_eq!(film_name("folder/Film.mkv"), "Film.mkv");
+        assert_eq!(film_name("Film.mkv."), "Film.mkv");
+        assert_eq!(film_name("Film.exe"), "Film.exe.mkv");
+        assert_eq!(film_name("Film"), "Film.mkv");
+        assert_eq!(film_name("..."), "movie.mkv");
+        // The names Windows keeps for itself are not used as they are.
+        assert_eq!(film_name("CON.mkv"), "_CON.mkv");
+        assert_eq!(film_name("nul"), "_nul.mkv");
+        assert_eq!(film_name("Console.mkv"), "Console.mkv");
+        assert!(film_name(&"a".repeat(500)).chars().count() <= 124);
     }
 }
