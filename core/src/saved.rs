@@ -9,10 +9,14 @@
 //!   copy again; it is there so that what was in it can be got back by hand.
 //! - A number that is not a number has no word in these files: it is written as `null`.
 //!   It is read back as 0, so one odd number never makes a whole file unreadable.
+//! - What is saved is for the person it belongs to: on a Mac, on Linux and on a phone each
+//!   file is closed to every other account on the device (on Windows a person's own
+//!   folder already is).
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize};
 use std::ffi::OsString;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 /// How many unreadable copies of one file are kept beside it. The first is never
@@ -52,14 +56,49 @@ pub fn read<T: DeserializeOwned + Default>(file: &Path) -> T {
     })
 }
 
+/// Start `file` empty, closed to every other account on the device from the moment it exists.
+fn only_mine(file: &Path) -> std::io::Result<std::fs::File> {
+    let mut how = std::fs::OpenOptions::new();
+    how.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut how, 0o600);
+    let made = how.open(file)?;
+    // One that was already there keeps the rights it had, so it is closed here.
+    close_to_others(file);
+    Ok(made)
+}
+
+/// Close a file that is already there to every other account. Where a disk has no such
+/// rights (a memory card, say) nothing happens.
+fn close_to_others(file: &Path) {
+    #[cfg(unix)]
+    let _ = std::fs::set_permissions(file, std::os::unix::fs::PermissionsExt::from_mode(0o600));
+    #[cfg(not(unix))]
+    let _ = file;
+}
+
 /// Write the file whole: beside itself first, then swapped in.
 pub fn write<T: Serialize + ?Sized>(file: &Path, what: &T) -> std::io::Result<()> {
     if let Some(folder) = file.parent() {
         std::fs::create_dir_all(folder)?;
     }
     let side = beside(file, ".new");
-    std::fs::write(&side, serde_json::to_vec_pretty(what)?)?;
+    only_mine(&side)?.write_all(&serde_json::to_vec_pretty(what)?)?;
     std::fs::rename(side, file)
+}
+
+/// This person's own secret in `file` (the key their friends know them by): read it, or
+/// make it the first time. A file that holds something else is left alone and gives nothing.
+pub fn secret(file: &Path) -> Option<[u8; 32]> {
+    if let Ok(bytes) = std::fs::read(file) {
+        close_to_others(file);
+        return <[u8; 32]>::try_from(bytes.as_slice()).ok();
+    }
+    if let Some(folder) = file.parent() {
+        let _ = std::fs::create_dir_all(folder);
+    }
+    let fresh: [u8; 32] = rand::random();
+    only_mine(file).and_then(|mut made| made.write_all(&fresh)).ok().map(|()| fresh)
 }
 
 /// Remove what was set aside from this file. For when its owner erases what it holds:
@@ -86,6 +125,35 @@ pub fn number<'de, D: Deserializer<'de>, N: Deserialize<'de> + Default>(from: D)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The key friends know this person by, and everything else that is saved, can be read
+    /// by this person's account only: also a file that an older Lamma left open to others.
+    #[cfg(unix)]
+    #[test]
+    fn what_is_saved_is_closed_to_other_accounts() {
+        use std::os::unix::fs::PermissionsExt;
+        let open_to = |file: &Path| std::fs::metadata(file).unwrap().permissions().mode() & 0o077;
+        let open_it = |file: &Path| std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let folder = folder("mine");
+        let (key, chat) = (folder.join("network-key"), folder.join("chat.json"));
+        let first = secret(&key).unwrap();
+        assert_eq!(open_to(&key), 0, "other accounts on this computer can read the key");
+        // The same key next time, and one that was open to others is closed.
+        open_it(&key);
+        assert_eq!(secret(&key), Some(first));
+        assert_eq!(open_to(&key), 0, "a key from an older Lamma stayed open to other accounts");
+        // A file that is not a key gives nothing and is not written over.
+        std::fs::write(&key, b"not a key").unwrap();
+        assert_eq!(secret(&key), None);
+        assert_eq!(std::fs::read(&key).unwrap(), b"not a key");
+        write(&chat, &vec!["a line"]).unwrap();
+        assert_eq!(open_to(&chat), 0, "other accounts on this computer can read what is saved");
+        open_it(&chat);
+        write(&chat, &vec!["a line", "another"]).unwrap();
+        assert_eq!(open_to(&chat), 0);
+        assert_eq!(read::<Vec<String>>(&chat), ["a line", "another"]);
+        std::fs::remove_dir_all(folder).unwrap();
+    }
 
     #[derive(Serialize, Deserialize, Default, Debug, PartialEq)]
     struct Kept {

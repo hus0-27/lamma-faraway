@@ -421,14 +421,7 @@ impl Session {
             lock.try_lock().ok().map(|()| lock)
         });
         let key = if key_lock.is_some() {
-            data_folder.as_deref().and_then(|folder| {
-                let file = folder.join("network-key");
-                if let Ok(bytes) = std::fs::read(&file) {
-                    return <[u8; 32]>::try_from(bytes.as_slice()).ok();
-                }
-                let fresh: [u8; 32] = rand::random();
-                std::fs::write(&file, fresh).ok().map(|_| fresh)
-            })
+            data_folder.as_deref().and_then(|folder| crate::saved::secret(&folder.join("network-key")))
         } else {
             if std::env::var_os("LAMMA_DEBUG").is_some() {
                 eprintln!("another window has this profile's network key; using a key just for this window");
