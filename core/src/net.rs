@@ -2,7 +2,8 @@
 //!
 //! Each app is an iroh endpoint. A room is a gossip topic; the invite code
 //! carries the topic and the address of whoever shared it. Everything a room
-//! member sends (presence, chat, reactions) is broadcast to the whole room.
+//! member sends (presence, chat, reactions) is broadcast to the whole room, signed by
+//! the app that sends it (see `signed`), so nobody speaks in someone else's name.
 //!
 //! The network runs on its own thread. The UI talks to it through `Net`:
 //! commands go in, events come out, and `wake` is called so the UI repaints.
@@ -17,7 +18,8 @@ use n0_future::StreamExt;
 use serde::{Deserialize, Serialize};
 use crate::fetch::{self, Download, FileServer, FileShare};
 use crate::knock::{self, Door, FriendShare};
-use std::collections::HashMap;
+use crate::signed::{self, Heard, Signers, Tail, Verdict};
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::sync::mpsc as std_mpsc;
 use std::time::{Duration, Instant};
@@ -249,7 +251,12 @@ pub enum NetEvent {
     Joined { me: String, invite: String },
     /// A direct link to another member came up; a good moment to say hello.
     Linked,
-    Message { from: String, body: Body, at: Instant },
+    /// `signed`: their Lamma signed it, so it is theirs. Without: it came from a Lamma from
+    /// before signing (0.3.0 or older), which someone else in the room could imitate.
+    Message { from: String, body: Body, at: Instant, signed: bool },
+    /// Someone whose Lamma is known to sign came in with one that does not (an older one):
+    /// they are not heard until they update.
+    OlderLamma { from: String },
     /// Round-trip time to a member, in milliseconds.
     Rtt { peer: String, ms: f32 },
     Error(String),
@@ -273,6 +280,8 @@ pub struct Net {
     pub share: Arc<FileShare>,
     /// Who may knock on our door, and what they are told.
     pub friends: Arc<FriendShare>,
+    /// Whose Lamma signs what it says: nothing unsigned is taken in their name.
+    pub signers: Arc<Signers>,
 }
 
 impl Net {
@@ -285,15 +294,17 @@ impl Net {
         let served = share.clone();
         let friends = Arc::new(FriendShare::default());
         let door = friends.clone();
+        let signers = Arc::new(Signers::default());
+        let signing = signers.clone();
         std::thread::Builder::new()
             .name("lamma-net".into())
             .spawn(move || {
                 let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().expect("tokio runtime");
                 let out = Arc::new(Out { tx: ev_tx, wake: Box::new(wake) });
-                runtime.block_on(run(cmd_rx, out, served, door, key));
+                runtime.block_on(run(cmd_rx, out, served, door, signing, key));
             })
             .expect("network thread");
-        Self { cmd, events, share, friends }
+        Self { cmd, events, share, friends, signers }
     }
 
     pub fn send(&self, cmd: Cmd) {
@@ -372,9 +383,10 @@ struct Station {
     router: Router,
     share: Arc<FileShare>,
     door: Arc<FriendShare>,
+    signers: Arc<Signers>,
 }
 
-async fn station(share: &Arc<FileShare>, door: &Arc<FriendShare>, out: &Arc<Out>, key: Option<[u8; 32]>) -> Result<Station, String> {
+async fn station(share: &Arc<FileShare>, door: &Arc<FriendShare>, signers: &Arc<Signers>, out: &Arc<Out>, key: Option<[u8; 32]>) -> Result<Station, String> {
     // LAMMA_NO_RELAY keeps everything on the local network (used for tests).
     let no_relay = std::env::var_os("LAMMA_NO_RELAY").is_some();
     let known = MemoryLookup::new();
@@ -398,7 +410,7 @@ async fn station(share: &Arc<FileShare>, door: &Arc<FriendShare>, out: &Arc<Out>
         .accept(fetch::ALPN, FileServer(share.clone()))
         .accept(knock::ALPN, Door { share: door.clone(), out: out.clone() })
         .spawn();
-    Ok(Station { endpoint, gossip, known, router, share: share.clone(), door: door.clone() })
+    Ok(Station { endpoint, gossip, known, router, share: share.clone(), door: door.clone(), signers: signers.clone() })
 }
 
 /// Knocks and invitations run beside everything else, in a room or not.
@@ -443,11 +455,11 @@ fn friends_cmd(cmd: Cmd, station: &Station, out: &Arc<Out>) {
     }
 }
 
-async fn run(mut cmds: mpsc::UnboundedReceiver<Cmd>, out: Arc<Out>, share: Arc<FileShare>, door: Arc<FriendShare>, key: Option<[u8; 32]>) {
+async fn run(mut cmds: mpsc::UnboundedReceiver<Cmd>, out: Arc<Out>, share: Arc<FileShare>, door: Arc<FriendShare>, signers: Arc<Signers>, key: Option<[u8; 32]>) {
     let mut ready: Option<Station> = None;
     while let Some(cmd) = cmds.recv().await {
         if ready.is_none() {
-            match station(&share, &door, &out, key).await {
+            match station(&share, &door, &signers, &out, key).await {
                 Ok(s) => ready = Some(s),
                 Err(error) => {
                     if matches!(cmd, Cmd::Open { .. }) {
@@ -531,13 +543,21 @@ async fn room(invite: Option<String>, cmds: &mut mpsc::UnboundedReceiver<Cmd>, o
     let (sender, mut receiver) = gossip.subscribe(topic, peer_ids).await.map_err(text("Could not open the room"))?.split();
     out.emit(NetEvent::Joined { me: me.to_string(), invite: my_invite });
 
+    // What we say is signed with our key, as one stay in this room (see `signed`).
+    let mut voice = Voice { sender, me, key: endpoint.secret_key().clone(), room: *topic.as_bytes(), stay: rand::random(), number: 0 };
+    let mut heard: Heard<(Body, Instant)> = Heard::default();
+    let mut told_older: HashSet<EndpointId> = HashSet::new();
     let mut fetches: Vec<tokio::task::JoinHandle<()>> = Vec::new();
     let mut pings: HashMap<u64, Instant> = HashMap::new();
+    let mut asked: Option<Instant> = None;
     let mut ping_timer = tokio::time::interval(Duration::from_secs(2));
     loop {
+        // Someone new is there, or someone's words wait for them to show they are here:
+        // ask with a ping now, not only at the next round.
+        let mut ask = false;
         tokio::select! {
             cmd = cmds.recv() => match cmd {
-                Some(Cmd::Send(body)) => broadcast(&sender, me, rand::random(), body).await,
+                Some(Cmd::Send(body)) => voice.say(rand::random(), body).await,
                 Some(Cmd::Fetch { download, providers }) => fetches.push(tokio::spawn(fetch::run(endpoint.clone(), download, providers))),
                 Some(Cmd::Open { .. }) => {}
                 Some(cmd @ (Cmd::Knock { .. } | Cmd::Invite { .. })) => friends_cmd(cmd, station, out),
@@ -546,23 +566,60 @@ async fn room(invite: Option<String>, cmds: &mut mpsc::UnboundedReceiver<Cmd>, o
             event = receiver.next() => match event {
                 Some(Ok(Event::Received(message))) => {
                     let at = Instant::now();
-                    let Ok(wire) = postcard::from_bytes::<Wire>(&message.content) else { continue };
+                    let Ok((wire, rest)) = postcard::take_from_bytes::<Wire>(&message.content) else { continue };
                     if wire.from == me {
                         continue;
                     }
-                    // Only people heard in this room may fetch the movie from us.
-                    station.share.admit(wire.from);
-                    match wire.body {
-                        Body::Ping => broadcast(&sender, me, rand::random(), Body::Pong { to: wire.from, ping: wire.nonce }).await,
-                        Body::Pong { to, ping } => {
-                            if let (true, Some(sent)) = (to == me, pings.get(&ping)) {
-                                out.emit(NetEvent::Rtt { peer: wire.from.to_string(), ms: sent.elapsed().as_secs_f32() * 1000.0 });
+                    let from = wire.from;
+                    let signed = match signed::read(&from, &voice.room, &message.content, message.content.len() - rest.len()) {
+                        // Not signed by the one it names: not theirs.
+                        Tail::Wrong => continue,
+                        Tail::Unsigned if station.signers.signs(&from) => {
+                            // Their Lamma signs. This is someone else, or an older Lamma of theirs.
+                            if matches!(wire.body, Body::Presence { .. }) && !heard.is_here(&from) && told_older.insert(from) {
+                                out.emit(NetEvent::OlderLamma { from: from.to_string() });
                             }
+                            continue;
                         }
-                        body => out.emit(NetEvent::Message { from: wire.from.to_string(), body, at }),
+                        Tail::Unsigned => None,
+                        Tail::Signed { stay, number } => {
+                            station.signers.note(from);
+                            Some((stay, number))
+                        }
+                    };
+                    // Only people heard in this room may fetch the movie from us.
+                    station.share.admit(from);
+                    let mut now_heard: Vec<(Body, Instant)> = Vec::new();
+                    match (wire.body, signed) {
+                        // Always answered: the answer is how the two of us show each other we are here.
+                        (Body::Ping, _) => voice.say(rand::random(), Body::Pong { to: from, ping: wire.nonce }).await,
+                        (Body::Pong { to, ping }, signed) => {
+                            let Some(sent) = pings.get(&ping).filter(|_| to == me) else { continue };
+                            let ms = sent.elapsed().as_secs_f32() * 1000.0;
+                            if let Some((stay, number)) = signed {
+                                // An answer to a ping of a moment ago: they are here now.
+                                match heard.here_now(from, stay, number) {
+                                    Some(waiting) => now_heard = waiting,
+                                    None => continue,
+                                }
+                            }
+                            out.emit(NetEvent::Rtt { peer: from.to_string(), ms });
+                        }
+                        (body, Some((stay, number))) => match heard.hear(from, stay, number, message.content.len(), (body, at), at) {
+                            Verdict::Now(message) => now_heard.push(message),
+                            Verdict::Waits => ask = true,
+                            Verdict::No => {}
+                        },
+                        (body, None) => now_heard.push((body, at)),
+                    }
+                    for (body, at) in now_heard {
+                        out.emit(NetEvent::Message { from: from.to_string(), body, at, signed: signed.is_some() });
                     }
                 }
-                Some(Ok(Event::NeighborUp(_))) => out.emit(NetEvent::Linked),
+                Some(Ok(Event::NeighborUp(_))) => {
+                    ask = true;
+                    out.emit(NetEvent::Linked);
+                }
                 Some(Ok(_)) => {}
                 Some(Err(error)) => {
                     return Err(format!("The room connection failed: {error}"));
@@ -571,10 +628,17 @@ async fn room(invite: Option<String>, cmds: &mut mpsc::UnboundedReceiver<Cmd>, o
             },
             _ = ping_timer.tick() => {
                 pings.retain(|_, sent| sent.elapsed() < Duration::from_secs(10));
+                heard.tidy(Instant::now());
                 let nonce = rand::random();
                 pings.insert(nonce, Instant::now());
-                broadcast(&sender, me, nonce, Body::Ping).await;
+                voice.say(nonce, Body::Ping).await;
             }
+        }
+        if ask && asked.is_none_or(|at| at.elapsed() > Duration::from_millis(300)) {
+            asked = Some(Instant::now());
+            let nonce = rand::random();
+            pings.insert(nonce, Instant::now());
+            voice.say(nonce, Body::Ping).await;
         }
     }
 
@@ -582,15 +646,29 @@ async fn room(invite: Option<String>, cmds: &mut mpsc::UnboundedReceiver<Cmd>, o
         task.abort();
     }
     // Say goodbye, but never keep someone who is leaving waiting for the network.
-    let _ = tokio::time::timeout(Duration::from_secs(1), broadcast(&sender, me, rand::random(), Body::Bye)).await;
+    let _ = tokio::time::timeout(Duration::from_secs(1), voice.say(rand::random(), Body::Bye)).await;
     tokio::time::sleep(Duration::from_millis(150)).await;
     Ok(())
 }
 
-async fn broadcast(sender: &GossipSender, from: EndpointId, nonce: u64, body: Body) {
-    let wire = Wire { from, nonce, body };
-    if let Ok(bytes) = postcard::to_stdvec(&wire) {
-        let _ = sender.broadcast(Bytes::from(bytes)).await;
+/// How this app speaks in one room: every message signed, and numbered within this stay.
+struct Voice {
+    sender: GossipSender,
+    me: EndpointId,
+    key: SecretKey,
+    room: [u8; 32],
+    stay: u64,
+    number: u64,
+}
+
+impl Voice {
+    async fn say(&mut self, nonce: u64, body: Body) {
+        let wire = Wire { from: self.me, nonce, body };
+        if let Ok(mut bytes) = postcard::to_stdvec(&wire) {
+            self.number += 1;
+            signed::sign(&self.key, &self.room, &mut bytes, self.stay, self.number);
+            let _ = self.sender.broadcast(Bytes::from(bytes)).await;
+        }
     }
 }
 
@@ -635,12 +713,13 @@ mod tests {
 
         let chat = Body::Chat { id: 7, author: "karim".into(), text: "salam".into(), movie_time: 12.5, at: 1_797_000_000 };
         guest.send(Cmd::Send(chat.clone()));
-        let (from, body) = wait(&host, "chat at host", |e| match e {
-            NetEvent::Message { from, body: body @ Body::Chat { .. }, .. } => Some((from, body)),
+        let (from, body, signed) = wait(&host, "chat at host", |e| match e {
+            NetEvent::Message { from, body: body @ Body::Chat { .. }, signed, .. } => Some((from, body, signed)),
             _ => None,
         });
         assert_eq!(from, guest_id);
         assert_eq!(body, chat);
+        assert!(signed, "what our own app says is signed");
 
         host.send(Cmd::Send(Body::Reaction { sticker: Sticker::Character(lamma_design::identity::Reaction::Lol) }));
         let from = wait(&guest, "reaction at guest", |e| match e {
@@ -682,5 +761,292 @@ mod tests {
     #[test]
     fn bad_invite_is_rejected() {
         assert!(Ticket::decode("not a real code").is_err());
+    }
+
+    fn open_room(net: &Net, invite: Option<String>) -> (String, String) {
+        net.send(Cmd::Open { invite });
+        wait(net, "a room to open", |e| match e {
+            NetEvent::Joined { me, invite } => Some((me, invite)),
+            _ => None,
+        })
+    }
+
+    /// In the room with the invite, and not one of our apps: it sends whatever bytes it
+    /// likes. Sending nothing after a message, it is also what a Lamma from before signing
+    /// (0.3.0) looks like to the room, and it reads the room the way that Lamma does.
+    struct Outsider {
+        id: EndpointId,
+        key: SecretKey,
+        room: [u8; 32],
+        sender: GossipSender,
+        receiver: iroh_gossip::GossipReceiver,
+        _router: Router,
+    }
+
+    impl Outsider {
+        async fn join(invite: &str) -> Self {
+            let ticket = Ticket::decode(invite).unwrap();
+            let known = MemoryLookup::new();
+            for peer in &ticket.peers {
+                known.add_endpoint_info(peer.clone());
+            }
+            let endpoint = Endpoint::builder(presets::N0).address_lookup(known).relay_mode(RelayMode::Disabled).bind().await.unwrap();
+            let gossip = Gossip::builder().spawn(endpoint.clone());
+            let router = Router::builder(endpoint.clone()).accept(ALPN, gossip.clone()).spawn();
+            let (sender, mut receiver) = gossip.subscribe(ticket.topic, ticket.peers.iter().map(|p| p.id).collect()).await.unwrap().split();
+            while let Some(Ok(event)) = receiver.next().await {
+                if matches!(event, Event::NeighborUp(_)) {
+                    break;
+                }
+            }
+            Self { id: endpoint.id(), key: endpoint.secret_key().clone(), room: *ticket.topic.as_bytes(), sender, receiver, _router: router }
+        }
+
+        /// A message as 0.3.0 sends it: nothing after it.
+        fn message(from: EndpointId, nonce: u64, body: Body) -> Vec<u8> {
+            postcard::to_stdvec(&Wire { from, nonce, body }).unwrap()
+        }
+
+        async fn send(&self, bytes: Vec<u8>) {
+            self.sender.broadcast(Bytes::from(bytes)).await.unwrap();
+        }
+
+        /// The next message from the room for which `pick` has an answer, read exactly as
+        /// 0.3.0 reads it; with the bytes as they arrived.
+        async fn hear<T>(&mut self, what: &str, mut pick: impl FnMut(&Wire) -> Option<T>) -> (T, Vec<u8>) {
+            let heard = async {
+                loop {
+                    if let Some(Ok(Event::Received(message))) = self.receiver.next().await {
+                        let wire: Wire = postcard::from_bytes(&message.content).expect("a message 0.3.0 can read");
+                        if let Some(found) = pick(&wire) {
+                            return (found, message.content.to_vec());
+                        }
+                    }
+                }
+            };
+            tokio::time::timeout(Duration::from_secs(20), heard).await.unwrap_or_else(|_| panic!("timed out waiting for {what}"))
+        }
+    }
+
+    fn chat(id: u64, text: &str) -> Body {
+        Body::Chat { id, author: "x".into(), text: text.into(), movie_time: 0.0, at: 0 }
+    }
+
+    /// Someone else in the room fills in a friend's id as the sender. Nothing they write
+    /// arrives as that friend's: not bare, not signed with their own key, not a friend's
+    /// real message with the words changed.
+    #[test]
+    fn nobody_speaks_in_a_friends_name() {
+        unsafe { std::env::set_var("LAMMA_NO_RELAY", "1") };
+        let host = Net::start(|| {}, None);
+        let (host_id, invite) = open_room(&host, None);
+        let guest = Net::start(|| {}, None);
+        let (guest_id, _) = open_room(&guest, Some(invite.clone()));
+        let named: EndpointId = guest_id.parse().unwrap();
+        wait(&guest, "guest link", |e| matches!(e, NetEvent::Linked).then_some(()));
+        wait(&host, "host link", |e| matches!(e, NetEvent::Linked).then_some(()));
+        // The host has heard the guest: their Lamma signs.
+        guest.send(Cmd::Send(chat(7, "it's me")));
+        let signed = wait(&host, "the guest's own line", |e| match e {
+            NetEvent::Message { from, body: Body::Chat { id: 7, .. }, signed, .. } if from == guest_id => Some(signed),
+            _ => None,
+        });
+        assert!(signed);
+
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let mut other = Outsider::join(&invite).await;
+            // A real line of the guest's, as it travelled.
+            guest.send(Cmd::Send(chat(8, "see you at nine")));
+            let (_, real) = other.hear("the guest's line", |wire| matches!(wire.body, Body::Chat { id: 8, .. }).then_some(())).await;
+
+            // 1. The guest's id, and nothing after the message.
+            other.send(Outsider::message(named, 1, chat(91, "not the guest's words"))).await;
+            // 2. The guest's id, signed with the outsider's own key.
+            let mut own_key = Outsider::message(named, 2, chat(92, "not the guest's words"));
+            signed::sign(&other.key, &other.room, &mut own_key, 5, 1);
+            other.send(own_key).await;
+            // 3. The guest's id, and what only looks like a signature.
+            let mut looks_signed = Outsider::message(named, 3, chat(93, "not the guest's words"));
+            looks_signed.extend_from_slice(&[0xAB; signed::TAIL]);
+            other.send(looks_signed).await;
+            // 4. The guest's real line with other words, under the signature of the real one.
+            let words = Outsider::message(named, 4, chat(94, "see you at ten"));
+            let (_, rest) = postcard::take_from_bytes::<Wire>(&real).unwrap();
+            other.send([words, rest.to_vec()].concat()).await;
+            // 5. The host's own id: never heard as someone else.
+            other.send(Outsider::message(host_id.parse().unwrap(), 5, chat(95, "not the host's words"))).await;
+            // Last, a line in the outsider's own name, to know that all of it has arrived.
+            other.send(Outsider::message(other.id, 6, chat(96, "my own words"))).await;
+
+            let mut forged = Vec::new();
+            let own = other.id.to_string();
+            wait(&host, "the outsider's own line", |e| match e {
+                NetEvent::Message { from, body: Body::Chat { id: 96, .. }, signed, .. } => {
+                    assert!(from == own && !signed);
+                    Some(())
+                }
+                NetEvent::Message { from, body: Body::Chat { id: id @ 91..=95, .. }, .. } => {
+                    forged.push((id, from == guest_id));
+                    None
+                }
+                _ => None,
+            });
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            while let Ok(event) = host.events.try_recv() {
+                if let NetEvent::Message { from, body: Body::Chat { id: id @ 91..=95, .. }, .. } = event {
+                    forged.push((id, from == guest_id));
+                }
+            }
+            assert!(forged.is_empty(), "lines written by someone else arrived (number, under the guest's name): {forged:?}");
+        });
+    }
+
+    /// A friend who has not updated (0.3.0, which signs nothing) still sits in the room: they
+    /// are heard, marked as not signed, and they read everything we say. Once a friend's
+    /// Lamma has signed, though, an unsigned one in their name is not heard any more.
+    #[test]
+    fn a_lamma_from_before_signing_still_sits_in_the_room() {
+        unsafe { std::env::set_var("LAMMA_NO_RELAY", "1") };
+        let host = Net::start(|| {}, None);
+        let (host_id, invite) = open_room(&host, None);
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let mut old = Outsider::join(&invite).await;
+            let old_id = old.id.to_string();
+
+            // They are heard.
+            old.send(Outsider::message(old.id, 1, chat(5, "salam"))).await;
+            let signed = wait(&host, "the older Lamma's line", |e| match e {
+                NetEvent::Message { from, body: Body::Chat { id: 5, .. }, signed, .. } if from == old_id => Some(signed),
+                _ => None,
+            });
+            assert!(!signed, "nothing was signed, and it was taken as signed");
+
+            // They read what we say, signature and all.
+            host.send(Cmd::Send(chat(6, "salam, welcome")));
+            let (from, bytes) = old.hear("the host's line", |wire| matches!(wire.body, Body::Chat { id: 6, .. }).then_some(wire.from)).await;
+            assert_eq!(from.to_string(), host_id);
+            assert!(bytes.len() > Outsider::message(from, 0, chat(6, "salam, welcome")).len(), "the host's line was not signed");
+
+            // Ping times work both ways, as before.
+            let me = old.id;
+            old.send(Outsider::message(me, 4242, Body::Ping)).await;
+            old.hear("the answer to the older Lamma's ping", |wire| matches!(wire.body, Body::Pong { to, ping: 4242 } if to == me).then_some(())).await;
+            let (ping, _) = old.hear("a ping from the host", |wire| matches!(wire.body, Body::Ping).then_some(wire.nonce)).await;
+            old.send(Outsider::message(old.id, 2, Body::Pong { to: host_id.parse().unwrap(), ping })).await;
+            wait(&host, "the ping time to the older Lamma", |e| matches!(e, NetEvent::Rtt { peer, .. } if peer == old_id).then_some(()));
+
+            // The host learns that this friend's Lamma signs (it did, another evening).
+            host.signers.remember(&[old_id.clone()]);
+            let presence = Body::Presence { name: "Ben".into(), position: None, paused: true, file: None, ready: false, watching: false, identity: Default::default(), since_ms: 1 };
+            old.send(Outsider::message(old.id, 3, presence)).await;
+            old.send(Outsider::message(old.id, 4, chat(9, "can you hear me?"))).await;
+            wait(&host, "word that the friend is on an older Lamma", |e| match e {
+                NetEvent::OlderLamma { from } => Some(assert_eq!(from, old_id)),
+                NetEvent::Message { from, body, .. } if from == old_id => panic!("heard unsigned from someone whose Lamma signs: {body:?}"),
+                _ => None,
+            });
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            while let Ok(event) = host.events.try_recv() {
+                assert!(!matches!(&event, NetEvent::Message { from, .. } if *from == old_id), "heard unsigned from someone whose Lamma signs: {event:?}");
+            }
+        });
+    }
+
+    /// The whole room logic on top: a friend on a Lamma from before signing gets a seat and
+    /// one notice, someone on today's Lamma gets none, and that a friend's Lamma signs is
+    /// kept with the friend, for the evenings to come.
+    #[test]
+    fn the_room_knows_who_signs() {
+        use crate::friends::{Film, Friends};
+        use crate::session::{Link, Session};
+        unsafe { std::env::set_var("LAMMA_NO_RELAY", "1") };
+        let folder = std::env::temp_dir().join(format!("lamma-signs-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        let film_file = folder.join("Some Film 2020.mkv");
+        std::fs::write(&film_file, vec![7u8; 300_000]).unwrap();
+        let film = Film { fingerprint: "f", title: "Some Film", poster: None };
+
+        // Lina is a friend from earlier evenings, and her Lamma signed then.
+        let lina = SecretKey::from_bytes(&[21u8; 32]).public().to_string();
+        let mut friends = Friends::default();
+        friends.note(&lina, "Lina", Default::default(), &film, 1_798_000_000);
+        assert!(friends.set_signs(&lina) && !friends.set_signs(&lina));
+        friends.save(&folder).unwrap();
+
+        let mut ana = Session::new(egui::Context::default(), None, Some(folder.clone()));
+        ana.name = "Ana".into();
+        ana.tmdb_key = None; // never ask the internet from a test
+        assert!(ana.net.signers.knows(&lina), "what was kept with the friend is not used");
+        let run = |ana: &mut Session, what: &str, done: &dyn Fn(&Session) -> bool| {
+            let start = Instant::now();
+            while !done(ana) {
+                assert!(start.elapsed() < Duration::from_secs(30), "waited too long for: {what}");
+                let ctx = ana.ctx.clone();
+                ana.tick(&ctx);
+                std::thread::sleep(Duration::from_millis(15));
+            }
+        };
+        ana.open_path(&film_file.to_string_lossy());
+        run(&mut ana, "the room to open", &|a| a.in_room());
+        let Link::InRoom { invite } = &ana.link else { unreachable!() };
+        let invite = invite.clone();
+        let seat = |name: &str| Body::Presence { name: name.into(), position: None, paused: true, file: None, ready: false, watching: false, identity: Default::default(), since_ms: 1 };
+
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            // Ben has not updated: his Lamma signs nothing.
+            let ben = Outsider::join(&invite).await;
+            let ben_id = ben.id.to_string();
+            ben.send(Outsider::message(ben.id, 1, seat("Ben"))).await;
+            run(&mut ana, "Ben to have a seat", &|a| a.members.contains_key(&ben_id));
+            assert!(ana.older_noticed.contains(&ben_id), "nothing said that Ben is on an older Lamma");
+            assert!(!ana.net.signers.knows(&ben_id));
+
+            // Carl has today's Lamma.
+            let carl = Net::start(|| {}, None);
+            let (carl_id, _) = open_room(&carl, Some(invite.clone()));
+            wait(&carl, "Carl's link", |e| matches!(e, NetEvent::Linked).then_some(()));
+            carl.send(Cmd::Send(seat("Carl")));
+            run(&mut ana, "Carl to have a seat", &|a| a.members.contains_key(&carl_id));
+            assert!(!ana.older_noticed.contains(&carl_id), "Carl's Lamma signs, and the room said it is an older one");
+            assert!(ana.net.signers.knows(&carl_id));
+
+            // They watch together, so Carl becomes a friend: that his Lamma signs is kept.
+            ana.friends.note(&carl_id, "Carl", Default::default(), &film, 1_798_000_000);
+            carl.send(Cmd::Send(seat("Carl")));
+            run(&mut ana, "Carl's Lamma to be known to sign", &|a| a.friends.get(&carl_id).is_some_and(|f| f.signs));
+            let kept = Friends::load(&folder);
+            assert!(kept.get(&carl_id).is_some_and(|f| f.signs) && kept.get(&lina).is_some_and(|f| f.signs));
+            assert!(ana.friends.get(&ben_id).is_none_or(|f| !f.signs));
+        });
+        std::fs::remove_dir_all(&folder).ok();
+    }
+
+    /// The bytes of a signed message start with the message exactly as before, so an app
+    /// from before signing reads it; and the largest pieces we send still fit the room.
+    #[test]
+    fn a_signed_message_is_the_old_message_with_more_after_it() {
+        let key = SecretKey::from_bytes(&[5u8; 32]);
+        let wire = Wire { from: key.public(), nonce: 3, body: chat(1, "hello") };
+        let plain = postcard::to_stdvec(&wire).unwrap();
+        let mut bytes = plain.clone();
+        signed::sign(&key, &[9; 32], &mut bytes, 1, 1);
+        assert_eq!(&bytes[..plain.len()], &plain[..]);
+        // 0.3.0 reads with `from_bytes`, which stops where the message ends.
+        let read: Wire = postcard::from_bytes(&bytes).unwrap();
+        assert_eq!((read.from, read.nonce, read.body), (wire.from, wire.nonce, wire.body));
+        let (_, rest) = postcard::take_from_bytes::<Wire>(&bytes).unwrap();
+        assert_eq!(rest.len(), signed::TAIL);
+
+        // iroh-gossip carries 4096 bytes a message by default; that leaves this much for ours.
+        const MOST: usize = 4055;
+        let name = "ف".repeat(80) + ".srt";
+        for body in [
+            Body::Subtitle { id: u64::MAX, name: name.clone(), index: u16::MAX, total: u16::MAX, data: vec![0xFF; 3000] },
+            Body::Skips { id: u64::MAX, name, index: u16::MAX, total: u16::MAX, data: vec![0xFF; crate::skips::PIECE] },
+        ] {
+            let size = postcard::to_stdvec(&Wire { from: key.public(), nonce: u64::MAX, body }).unwrap().len() + signed::TAIL;
+            assert!(size <= MOST, "a piece of {size} bytes does not fit one room message");
+        }
     }
 }

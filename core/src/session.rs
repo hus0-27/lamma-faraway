@@ -361,6 +361,8 @@ pub struct Session {
     pub outbox: Vec<Body>,
     /// Members with connection trouble (their notice is up), and how.
     pub troubled: HashMap<String, Trouble>,
+    /// People in this room on a Lamma from before messages were signed, already told about.
+    pub older_noticed: std::collections::HashSet<String>,
     /// Paused until these members are back (someone pressed Sync for them).
     pub waiting_for: Vec<String>,
     /// Whose colour the player wears: the last person to press play, pause, seek or Sync
@@ -404,6 +406,9 @@ impl Session {
         // Our own relay, if one is set, goes before the public ones.
         net::use_relay(&prefs.relay);
         let net = Net::start(move || wake.request_repaint(), key);
+        // Friends whose Lamma signs what it says are never heard unsigned again.
+        let friends = data_folder.as_deref().map(crate::friends::Friends::load).unwrap_or_default();
+        net.signers.remember(&friends.iter().filter(|f| f.signs).map(|f| f.id.clone()).collect::<Vec<_>>());
         if prefs.user_id.is_empty() {
             prefs.user_id = format!("{:016x}", rand::random::<u64>());
             if let Some(folder) = &data_folder {
@@ -475,7 +480,7 @@ impl Session {
             sub_inbox: subs::Inbox::default(),
             sub_applied: None,
             history: data_folder.as_deref().map(history::History::load).unwrap_or_default(),
-            friends: data_folder.as_deref().map(crate::friends::Friends::load).unwrap_or_default(),
+            friends,
             friend_status: HashMap::new(),
             last_knock: None,
             last_tend: None,
@@ -525,6 +530,7 @@ impl Session {
             cut_off: None,
             outbox: Vec::new(),
             troubled: Default::default(),
+            older_noticed: Default::default(),
             waiting_for: Vec::new(),
             accent_by: None,
             accent_since: Instant::now(),
@@ -1319,9 +1325,15 @@ impl Session {
     /// Handle everything the network thread reported since the last frame.
     pub fn poll_net(&mut self) {
         while let Ok(event) = self.net.events.try_recv() {
-            if let NetEvent::Message { from, body, .. } = &event {
+            if let NetEvent::Message { from, body, signed, .. } = &event {
                 if is_an_act(body) {
                     self.last_act.insert(from.clone(), Instant::now());
+                }
+                // Kept with the friend: from now on nothing unsigned is theirs.
+                if *signed && self.friends.set_signs(from) {
+                    if let Some(folder) = &self.data_folder {
+                        let _ = self.friends.save(folder);
+                    }
                 }
             }
             match event {
@@ -1344,6 +1356,7 @@ impl Session {
                     self.home = false;
                     self.page = Page::Main;
                     self.room_people.clear();
+                    self.older_noticed.clear();
                     self.unread = 0;
                     // Everyone enters a room through the lobby, paused, even if a
                     // movie was playing here. That way nobody is ever playing on
@@ -1377,7 +1390,15 @@ impl Session {
                         m.rtt = Some(m.rtt.map_or(ms, |old| old * 0.7 + ms * 0.3));
                     }
                 }
-                NetEvent::Message { from, body, at } => match body {
+                NetEvent::OlderLamma { from } => {
+                    // A friend whose Lamma signed before is here with one that does not.
+                    if let Some(friend) = self.friends.get(&from) {
+                        if self.older_noticed.insert(from) {
+                            self.toasts.about(friend.identity, format!("{} is on an older Lamma", friend.name));
+                        }
+                    }
+                }
+                NetEvent::Message { from, body, at, signed } => match body {
                     Body::Presence { name, position, paused, file, ready, watching, identity, since_ms } => {
                         let known = self.members.contains_key(&from);
                         let m = self.members.entry(from.clone()).or_insert(Member { name: String::new(), claim: identity, since_ms, joined: Instant::now(), last_seen: at, rtt: None, position: None, paused: true, file: None, ready: false, watching: false });
@@ -1395,6 +1416,10 @@ impl Session {
                             // People who were here before us did not "join": the arrival screen shows them.
                             if self.connect_since.is_none() {
                                 self.toasts.about(identity, format!("{} joined", self.members[&from].name));
+                            }
+                            // Their Lamma is from before messages were signed: say so once.
+                            if !signed && self.older_noticed.insert(from.clone()) {
+                                self.toasts.about(identity, format!("{} is on an older Lamma", self.members[&from].name));
                             }
                             self.room_people.insert(from.clone(), self.members[&from].name.clone());
                             self.remember_room();

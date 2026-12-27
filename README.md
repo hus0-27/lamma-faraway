@@ -65,6 +65,12 @@ plugs in).
 - Rejoin: Home keeps your last room. Each profile keeps a lasting network
   key (`network-key` in its data folder), so friends are found again by it;
   whoever comes back first waits for the rest.
+- Whose words: everything an app says in a room is signed with that person's own
+  network key, so a chat line, a play, pause or seek from a friend really is theirs.
+  A friend whose Lamma is from before this (0.3.0 or older) still sits in the room,
+  with one notice ("Ben is on an older Lamma"): what they send carries no signature
+  until they update. Once a friend's Lamma has signed, nothing unsigned is taken as
+  theirs again.
 - Subtitles: add a subtitle file and everyone in the room gets it; each
   person picks their own track and sound track.
 - Fetch the film from friends: someone in the lobby without the file sees
@@ -229,6 +235,7 @@ runs it too where there is a screen (elsewhere: set `LAMMA_WINDOW_TESTS=1`).
 - `core/src/session.rs` what happens in a room: people, chat, ready check, syncing, history
 - `core/src/player.rs`  mpv engine rendering into an OpenGL texture
 - `core/src/net.rs`     rooms over iroh (peer-to-peer) and gossip
+- `core/src/signed.rs`  the signature after each room message, and hearing each one once
 - `core/src/media.rs`   file fingerprint and title from the file name
 - `core/src/tmdb.rs`    movie details and poster from TMDB
 - `core/src/subs.rs`    subtitle files shared through the room

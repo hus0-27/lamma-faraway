@@ -31,7 +31,7 @@ pub fn bring_over(folder: &Path) {
     }
     let Ok(bytes) = std::fs::read(folder.join("friends.json")) else { return };
     let Ok(old) = serde_json::from_slice::<Old>(&bytes) else { return };
-    let mut list: Vec<Friend> = old.people.into_iter().map(|(id, p)| Friend { id, name: p.name, identity: p.identity, first: p.last, last: p.last, films: Vec::new(), hint: None }).collect();
+    let mut list: Vec<Friend> = old.people.into_iter().map(|(id, p)| Friend { id, name: p.name, identity: p.identity, first: p.last, last: p.last, films: Vec::new(), hint: None, signs: false }).collect();
     list.sort_by_key(|f| std::cmp::Reverse(f.last));
     // Nothing to do about a full disk here: the list is a convenience.
     let _ = Friends { list }.save(folder);

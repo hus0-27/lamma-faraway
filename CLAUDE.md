@@ -43,6 +43,8 @@ computer make a room: see "Run on macOS" in `README.md`. Test switches (`LAMMA_D
 
 **One room for everyone.** The messages are `Body` in `core/src/net.rs`, sent by position. Never reorder or remove a variant, never add a field to one or to a
 struct inside one (`Identity`, `FileInfo`, `RoomSettings`, `MovieCard`, `ShowCard`, `Sticker`). New things are new variants at the end; an older app ignores what it does not know.
+After each message comes its sender's signature (`core/src/signed.rs`): the stay, the number, then the signature last. An app from before 0.3.1 sends none and
+reads none, and must keep its seat. Never change what is signed or its order; a later version may only add bytes between the number and the signature.
 
 **How Lamma behaves**
 - Never watch alone: opening a film opens a room and waits in the lobby until a second person is there and everyone is ready.

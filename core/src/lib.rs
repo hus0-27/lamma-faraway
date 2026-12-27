@@ -16,6 +16,7 @@ pub mod report;
 pub mod session;
 pub mod settings;
 pub mod shows;
+pub mod signed;
 pub mod skips;
 pub mod subs;
 pub mod sync;

@@ -41,6 +41,10 @@ pub struct Friend {
     /// again quickly; they are found by id alone too.
     #[serde(default)]
     pub hint: Option<String>,
+    /// Their Lamma signs what it says in a room (0.3.1 and later): since it first did,
+    /// nothing unsigned is taken as theirs.
+    #[serde(default)]
+    pub signs: bool,
 }
 
 impl Friend {
@@ -86,7 +90,7 @@ impl Friends {
         let index = match self.list.iter().position(|f| f.id == id) {
             Some(index) => index,
             None => {
-                self.list.push(Friend { id: id.to_string(), name: name.to_string(), identity, first: time, last: time, films: Vec::new(), hint: None });
+                self.list.push(Friend { id: id.to_string(), name: name.to_string(), identity, first: time, last: time, films: Vec::new(), hint: None, signs: false });
                 self.list.len() - 1
             }
         };
@@ -123,6 +127,17 @@ impl Friends {
         match self.list.iter_mut().find(|f| f.id == id) {
             Some(friend) if friend.hint.as_deref() != Some(code) => {
                 friend.hint = Some(code.to_string());
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Note that a friend's Lamma signs what it says. True when that is news.
+    pub fn set_signs(&mut self, id: &str) -> bool {
+        match self.list.iter_mut().find(|f| f.id == id) {
+            Some(friend) if !friend.signs => {
+                friend.signs = true;
                 true
             }
             _ => false,
