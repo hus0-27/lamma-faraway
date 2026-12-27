@@ -2,8 +2,7 @@
 
 ## Do next: Sunday 27 December, with Hussam
 
-The tests that are left for Tonight (branch fetch-while-away), before it goes to `main` as 0.4.0. Hussam wants
-to do them on the 27th, not the night before. "Lamma test" has to be installed on the phone again for them.
+The tests that are left for Tonight. It went to `main` in 0.4.0 on the 27th, at Hussam's word, before these were done.
 - [x] A film of 100 MB to the phone on Wi-Fi, part of it with the screen dark (up to 3 minutes at a time, on
   the cable): it kept its speed and arrived whole. Hussam chose 100 MB instead of 2 GB on the 27th.
 - [ ] Not tried: hours of copying, and a dark screen on battery (Android putting Lamma to sleep).

@@ -3,6 +3,15 @@
 Friends read the newest section in the app when an update arrives, so write it for them: short
 lines, no technical words. The heading must be the version in `Cargo.toml` (a test checks it).
 
+## 0.4.0
+- Tonight: once everyone in a watch list is in, set the film for tonight and it arrives in the background, before you sit down
+- Tonight: see who has it already and when it will be ready, and pick an hour to call everyone in (everyone needs this version)
+- All 20 characters are new, made in 3D, each with 20 moods
+- A painting greets you when Lamma opens, and another while you wait for a friend
+- The download speed shows beside the time a film needs
+- Phones: lists glide on after a flick, like everywhere else on your phone
+- Installing Lamma on a Mac or a Windows computer looks like Lamma now
+
 ## 0.3.1
 - A safer Lamma, for everyone: please update, so the whole room is on it
 - Updates: your Lamma takes a new version only when it carries its maker's seal

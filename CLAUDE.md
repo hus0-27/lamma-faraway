@@ -22,7 +22,8 @@ explain choices in plain words. Every feature is described in `README.md`; what 
 |---|---|---|
 | `main` | What friends and visitors get. A push deploys the website; a push that touches the app builds it, and publishes it **only when `version` in `Cargo.toml` went up** (its lines in `NEWS.md` are what friends read) | 0.2.0: updates itself, Windows fixes, the December website, the Android app |
 | `android` | The phone app, and small changes to `core/` and `design/` | Merged into `main` on 26 Dec 2026. Library is not built yet |
-| `hardening-0.3.1` | The fixes from the security review of 0.3.0 (27 Dec 2026): sealed releases, signed room messages, limits on what a room and a friend can send. Nearly all in `core/`, so in all three apps | Pushed, not merged. Before it is released: his two release keys in `core/release-keys.txt`, a test build, and his try on a Mac, a Windows PC and the phone |
+| `hardening-0.3.1` | The fixes from the security review of 0.3.0 (27 Dec 2026): sealed releases, signed room messages, limits on what a room and a friend can send. Nearly all in `core/`, so in all three apps | Merged into `main` on 27 Dec 2026 at his word, and the version raised to 0.3.1 the same day, which publishes the Mac and Windows apps. His two keys are in `core/release-keys.txt`. A 0.3.1 Lamma takes a later version only once he has published the APK and sealed the release on his Mac (check whether he has) |
+| `installers`, `new-characters`, `website-pictures`, `fetch-while-away` | Installer windows and paintings; Hussam's own 20 characters; the website's paintings; Tonight (a film set from a watch list and fetched while away) and the speed beside the finishing time | All merged for 0.4.0 on 27 Dec 2026, at his word |
 
 So work on a branch, and ask him before anything goes to `main`. Starting "Build apps" by hand on a branch makes a test build and never touches the release.
 
