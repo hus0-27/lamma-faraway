@@ -97,7 +97,9 @@ plugs in).
   that ends any other way gets `.mkv` after it). A file that is already in
   the folder under that name is never written to: the new film is saved
   beside it as `Name (2).mkv`, and if the very same film is already there,
-  whole, it is used as it is. Only people you can see in your room can fetch (holding the
+  whole, it is used as it is. A size no film has (nothing at all, or more
+  than 256 GB) is refused, and a full disk stops the fetch with a message;
+  what has arrived stays, and Fetch goes on from there later. Only people you can see in your room can fetch (holding the
   invite is not enough: they have to take a seat like everyone else), only
   the film you have open, and Settings has a switch for it.
 - Film details and poster from TMDB when `tmdb-key.txt` is present;

@@ -170,8 +170,12 @@ pub struct Download {
     pub cancelled: AtomicBool,
     /// What arrived first is not a film (see `media::can_be_a_film`): the fetch has stopped.
     refused: AtomicBool,
+    /// There is no room left to keep what arrives: the fetch has stopped.
+    full: AtomicBool,
 }
 
+/// No film is larger than this (256 GB), and none is empty.
+const LARGEST: u64 = 256 * 1024 * 1024 * 1024;
 /// How many films may share one name in the folder: "Film.mkv", "Film (2).mkv", and so on.
 const SAME_NAME: usize = 99;
 
@@ -231,11 +235,15 @@ pub fn film_name(offered: &str) -> String {
 impl Download {
     /// Start, or pick up again, fetching a file into `folder`.
     ///
-    /// The friend's app says how the film is called. A file that is already in the folder
-    /// under that name is never written to, unless it is the unfinished fetch of this very film: the new film is saved
+    /// The friend's app says how the film is called and how large it is. A size no film has
+    /// is refused. A file that is already in the folder under that name is never written
+    /// to, unless it is the unfinished fetch of this very film: the new film is saved
     /// beside it as "Name (2).mkv". If this very film is already there, whole, it is used
     /// as it is and nothing is fetched.
     pub fn create(folder: &Path, name: &str, size: u64, fingerprint: &str) -> std::io::Result<Arc<Self>> {
+        if size == 0 || size > LARGEST {
+            return Err(std::io::ErrorKind::InvalidInput.into());
+        }
         std::fs::create_dir_all(folder)?;
         let pieces = size.div_ceil(PIECE) as usize;
         let wanted = film_name(name);
@@ -288,6 +296,7 @@ impl Download {
             file: Mutex::new(file),
             cancelled: AtomicBool::new(false),
             refused: AtomicBool::new(false),
+            full: AtomicBool::new(false),
         });
         download.save_marker();
         Ok(download)
@@ -352,6 +361,12 @@ impl Download {
         self.refused.load(Ordering::Relaxed)
     }
 
+    /// There was no room left to keep a piece. The fetch has stopped; what arrived stays,
+    /// with its note, and a later fetch of the film goes on from there.
+    pub fn full(&self) -> bool {
+        self.full.load(Ordering::Relaxed)
+    }
+
     pub fn store(&self, piece: usize, data: &[u8]) -> std::io::Result<()> {
         if data.len() as u64 != piece_len(self.size, piece) {
             return Err(std::io::Error::other("piece has the wrong length"));
@@ -366,10 +381,18 @@ impl Download {
             self.changed.notify_all();
             return Err(std::io::ErrorKind::InvalidData.into());
         }
-        {
+        let written = {
             let mut file = self.file.lock().unwrap();
-            file.seek(SeekFrom::Start(piece as u64 * PIECE))?;
-            file.write_all(data)?;
+            file.seek(SeekFrom::Start(piece as u64 * PIECE)).and_then(|_| file.write_all(data))
+        };
+        if let Err(error) = written {
+            // No room left: asking for the piece again cannot help.
+            if matches!(error.kind(), std::io::ErrorKind::StorageFull | std::io::ErrorKind::QuotaExceeded | std::io::ErrorKind::FileTooLarge) {
+                self.full.store(true, Ordering::Relaxed);
+                self.cancelled.store(true, Ordering::Relaxed);
+                self.changed.notify_all();
+            }
+            return Err(error);
         }
         let save = {
             let mut state = self.state.lock().unwrap();
@@ -659,6 +682,31 @@ mod tests {
         std::fs::remove_dir_all(&folder).ok();
     }
 
+    /// When there is no room left to keep a piece, the fetch stops instead of asking for it
+    /// again for ever. (Linux has a file that is always full; the other systems are not tried.)
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_full_disk_stops_the_fetch() {
+        let folder = std::env::temp_dir().join(format!("lamma-full-{}", std::process::id()));
+        let download = Download::create(&folder, "Film.mkv", 2 * PIECE, "aaaa-bbbb").unwrap();
+        *download.file.lock().unwrap() = OpenOptions::new().write(true).open("/dev/full").unwrap();
+        let film = [&[0x1A, 0x45, 0xDF, 0xA3][..], &vec![0u8; PIECE as usize - 4]].concat();
+        assert!(download.store(0, &film).is_err());
+        assert!(download.full() && download.cancelled.load(Ordering::Relaxed) && !download.refused());
+        assert_eq!(download.progress().0, 0);
+        std::fs::remove_dir_all(&folder).ok();
+    }
+
+    /// A size no film has is refused before any room is made for it.
+    #[test]
+    fn a_size_no_film_has_is_refused() {
+        let folder = std::env::temp_dir().join(format!("lamma-sizes-{}", std::process::id()));
+        for size in [0, LARGEST + 1, 8 * 1024 * 1024 * 1024 * 1024, u64::MAX] {
+            assert!(Download::create(&folder, "a.mkv", size, "aaaa-bbbb").is_err(), "room was made for a film of {size} bytes");
+        }
+        assert!(!folder.join("a.mkv").exists());
+        std::fs::remove_dir_all(&folder).ok();
+    }
 
     /// The other side chooses the name. Whatever it is, what lands in the films folder is
     /// a video file and nothing a double click would run.

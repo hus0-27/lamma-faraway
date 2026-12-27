@@ -847,6 +847,19 @@ impl Session {
             self.send_presence();
             return;
         }
+        if f.download.full() {
+            // No room left on the disk. The fetch stopped by itself; what arrived stays where
+            // it is, and pressing Fetch again later goes on from there.
+            let path = f.download.path.clone();
+            self.fetch = None;
+            if self.file.as_ref().is_some_and(|file| std::path::Path::new(&file.path) == path) {
+                self.file = None;
+                self.episode = None;
+            }
+            self.toast(format!("Could not make room for the film: {}", std::io::Error::from(std::io::ErrorKind::StorageFull)));
+            self.send_presence();
+            return;
+        }
         let holders: Vec<iroh::EndpointId> = self.members.iter().filter(|(_, m)| m.fresh() && m.file.as_ref().is_some_and(|file| file.fingerprint == f.download.fingerprint && file.fetching.is_none() && file.sharing)).filter_map(|(id, _)| id.parse().ok()).collect();
         *f.providers.lock().unwrap() = holders;
         if f.download.complete() {
