@@ -1,5 +1,6 @@
 //! What opens over a room: leaving it, its settings, getting the film from a friend, chat.
 
+use crate::glide::Glide;
 use crate::app::{App, Ask};
 use crate::home::broken;
 use crate::emoji;
@@ -209,7 +210,7 @@ impl App {
         let height = (floor.screen.height() - floor.top_inset - floor.bottom_inset - 130.0).max(160.0);
         let area = Rect::from_min_max(pos2(left, y), pos2(right, y + height));
         let mut inner = ui.new_child(UiBuilder::new().max_rect(area));
-        let out = ScrollArea::vertical().id_salt("settings").max_height(height).show(&mut inner, |ui| {
+        let out = ScrollArea::vertical().id_salt("settings").max_height(height).glide(&mut inner, |ui| {
             let start = ui.max_rect().min;
             y = start.y;
             let mut row = |ui: &mut Ui, title: &str, note: Option<&str>| {
@@ -436,7 +437,7 @@ impl App {
             return;
         }
         let mut inner = ui.new_child(UiBuilder::new().max_rect(at));
-        ScrollArea::vertical().id_salt("thread").auto_shrink(false).stick_to_bottom(true).show(&mut inner, |ui| {
+        ScrollArea::vertical().id_salt("thread").auto_shrink(false).stick_to_bottom(true).glide(&mut inner, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
             let width = at.width();
             for m in &self.session.messages {
@@ -504,7 +505,7 @@ pub fn choices<T: Clone>(ui: &mut Ui, row: Rect, tallest: f32, list: &[(T, Strin
     let area = Rect::from_min_size(row.min - vec2(0.0, 8.0), vec2(row.width(), height));
     let mut chosen = None;
     let mut inner = ui.new_child(UiBuilder::new().max_rect(area));
-    ScrollArea::vertical().id_salt("choices").max_height(height).auto_shrink(false).show(&mut inner, |ui| {
+    ScrollArea::vertical().id_salt("choices").max_height(height).auto_shrink(false).glide(&mut inner, |ui| {
         ui.spacing_mut().item_spacing.y = 0.0;
         for (i, (id, label, on)) in list.iter().enumerate() {
             let (rect, _) = ui.allocate_exact_size(vec2(area.width(), TOUCH), Sense::hover());

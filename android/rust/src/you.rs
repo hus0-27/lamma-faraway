@@ -1,5 +1,6 @@
 //! "You": the settings, in cards as on the guide. What a room shares first, then yours.
 
+use crate::glide::Glide;
 use crate::app::App;
 use crate::home::broken;
 use crate::room::Over;
@@ -87,7 +88,7 @@ impl App {
     pub fn settings_screen(&mut self, ui: &mut Ui, page: Rect) {
         let mut inside = ui.new_child(UiBuilder::new().max_rect(page));
         inside.set_clip_rect(Rect::from_min_max(pos2(page.left(), ui.max_rect().top()), page.max));
-        ScrollArea::vertical().id_salt("you").auto_shrink(false).scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).show(&mut inside, |ui| {
+        ScrollArea::vertical().id_salt("you").auto_shrink(false).scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).glide(&mut inside, |ui| {
             let start = ui.cursor().min;
             widgets::heading(ui.painter(), pos2(page.left() + EDGE, start.y + 20.0), "Settings", text::SCREEN, color::WOOL);
             let mut cards = Cards { left: page.left() + EDGE_TIGHT, right: page.right() - EDGE_TIGHT, y: start.y + 68.0, card: None, empty: true };

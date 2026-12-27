@@ -35,6 +35,7 @@ The tests run on a computer:
 | `rust/src/past.rs` | History: what was watched, by week, and one card's sheet |
 | `rust/src/field.rs` | a text box; Android's own box sits over it while someone types |
 | `rust/src/friends.rs` | friends on Home, the sheet about one, asking them over |
+| `rust/src/glide.rs` | a flicked list goes on by itself and slows down like Android's own |
 | `rust/src/invite.rs` | a friend's invitation: the full-screen scene, and ringing while Lamma is off the screen |
 | `app/.../MainActivity.java` | the window: the painting while Lamma starts, files, sharing, typing, turning the screen |
 | `app/.../RoomService.java` | keeps a room open in the background, with the film's buttons on a notification |

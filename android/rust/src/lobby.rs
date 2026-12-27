@@ -1,5 +1,6 @@
 //! The lobby: the film, whether everyone has it, the seats, and "I'm ready".
 
+use crate::glide::Glide;
 use crate::app::{App, Ask};
 use crate::home::{broken, line};
 use crate::room::Over;
@@ -158,7 +159,7 @@ impl App {
         self.toasts_above = Some(button.top() - 12.0);
         let room = Rect::from_min_max(pos2(left, top), pos2(right, button.top() - 8.0));
         let mut inner = ui.new_child(UiBuilder::new().max_rect(room));
-        ScrollArea::vertical().id_salt("lobby").auto_shrink(false).show_viewport(&mut inner, |ui, _| {
+        ScrollArea::vertical().id_salt("lobby").auto_shrink(false).glide(&mut inner, |ui| {
             let origin = ui.max_rect().min;
             let height = self.lobby_rows(ui, Rect::from_min_size(origin, room.size()));
             ui.allocate_rect(Rect::from_min_size(origin, vec2(room.width(), height)), Sense::hover());
@@ -393,7 +394,7 @@ impl App {
         let band = Rect::from_min_size(middle - vec2(0.0, 48.0), vec2(width, 130.0));
         let mut ui = ui.new_child(UiBuilder::new().max_rect(band));
         let (mut toggle, mut invite) = (false, false);
-        ScrollArea::horizontal().id_salt("seats").auto_shrink(false).show(&mut ui, |ui| {
+        ScrollArea::horizontal().id_salt("seats").auto_shrink(false).glide(&mut ui, |ui| {
             let total = 102.0 + step * (count - 1) as f32;
             let (all, _) = ui.allocate_exact_size(vec2(total.max(width), 130.0), Sense::hover());
             let spot = |i: usize| pos2(all.left() + 51.0 + step * i as f32, middle.y);
