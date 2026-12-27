@@ -6,10 +6,12 @@ use crate::ld::icons::Icon;
 use crate::ld::theme;
 use crate::ld::tokens::{color, radius, text};
 use crate::ui_common::{self as common, Look};
+use crate::ui_tonight::{Pill, pill, pill_at};
 use crate::App;
 use eframe::egui::{self, Color32, CornerRadius, Id, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
 use lamma_core::lists::{Entry, Standing, Vote, WatchList};
 use lamma_core::history;
+use lamma_core::tonight::words;
 
 /// What a press on the lists asks for, done after drawing.
 enum Want {
@@ -22,6 +24,7 @@ enum Want {
     Open(String, String),
     Trailer(String),
     StartRoom(String),
+    Tonight(String, String),
     Rename(String, String),
     Leave(String),
 }
@@ -48,7 +51,7 @@ pub struct NewList {
 }
 
 impl App {
-    fn list_poster(&mut self, ctx: &egui::Context, path: &str) -> Option<egui::TextureHandle> {
+    pub(crate) fn list_poster(&mut self, ctx: &egui::Context, path: &str) -> Option<egui::TextureHandle> {
         if let Some(t) = self.lists_ui.posters.get(path) {
             return Some(t.clone());
         }
@@ -327,6 +330,7 @@ impl App {
             Some(Want::Open(l, e)) => self.lists_ui.open = Some((l, e)),
             Some(Want::Trailer(key)) => ui.ctx().open_url(egui::OpenUrl::new_tab(format!("https://www.youtube.com/watch?v={key}"))),
             Some(Want::StartRoom(path)) => self.resume_together(&path, 0.0),
+            Some(Want::Tonight(l, e)) => self.set_tonight(&l, &e),
             Some(Want::Rename(id, name)) => {
                 self.lists_ui.renaming = None;
                 if !name.trim().is_empty() {
@@ -383,11 +387,21 @@ impl App {
                     if !have.is_empty() {
                         p.text(pos2(rect.left(), art.bottom() + 50.0), egui::Align2::LEFT_TOP, have, theme::medium(11.5), color::TEAL);
                     }
+                    // Everyone's in: it can be tonight. A vote is changed in the details.
+                    let tonight = standing == Standing::Ready && list.people().count() > 1;
+                    if tonight {
+                        let button = Rect::from_min_size(pos2(rect.left(), rect.bottom() - 34.0), vec2(rect.width(), 34.0));
+                        let set = self.evening_of(&list.id, &entry.id).map(words::heading);
+                        let look = if set.is_some() { Pill::Smoke } else { Pill::Amber };
+                        if pill_at(ui, button, &entry.id, set.as_deref().unwrap_or(words::TONIGHT), Some(Icon::Moon), look, 14.0).clicked() {
+                            *want = Some(Want::Tonight(list.id.clone(), entry.id.clone()));
+                        }
+                    }
                     // Your vote.
                     let mine = entry.vote_of(&self.me);
                     let row = Rect::from_min_size(pos2(rect.left(), rect.bottom() - 30.0), vec2(rect.width(), 30.0));
                     let half = (row.width() - 6.0) / 2.0;
-                    for (i, (words, vote)) in [("I'm in", Vote::In), ("Drop", Vote::Drop)].into_iter().enumerate() {
+                    for (i, (words, vote)) in [("I'm in", Vote::In), ("Drop", Vote::Drop)].into_iter().enumerate().take(if tonight { 0 } else { 2 }) {
                         let b = Rect::from_min_size(row.min + vec2(i as f32 * (half + 6.0), 0.0), vec2(half, 30.0));
                         let r = ui.interact(b, Id::new(("vote", &list.id, &entry.id, i)), Sense::click());
                         let on = mine == Some(vote);
@@ -520,10 +534,12 @@ impl App {
             Remove,
             Move(String, bool),
             Start(String),
+            Tonight,
         }
         let mut act = None;
         let mut avatars = std::mem::take(&mut self.avatars);
         let me = self.me.clone();
+        let ready = list.standing(&entry) == Standing::Ready && list.people().count() > 1;
         sheet(ctx, "entry", vec2(640.0, 444.0), &mut close, |ui| {
             ui.horizontal_top(|ui| {
                 let (art, _) = ui.allocate_exact_size(vec2(180.0, 270.0), Sense::hover());
@@ -584,6 +600,9 @@ impl App {
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
                 let mine = entry.vote_of(&me);
+                if ready && pill(ui, words::TONIGHT, Some(Icon::Moon), Pill::Amber, 44.0).clicked() {
+                    act = Some(Act::Tonight);
+                }
                 if common::button(ui, "I'm in", Some(crate::ld::icons::Icon::Check), if mine == Some(Vote::In) { Look::Amber } else { Look::Plain }, true).clicked() {
                     act = Some(Act::Vote(Vote::In));
                 }
@@ -629,6 +648,10 @@ impl App {
             }
             Some(Act::Start(path)) => {
                 self.resume_together(&path, 0.0);
+                close = true;
+            }
+            Some(Act::Tonight) => {
+                self.set_tonight(&list_id, &entry_id);
                 close = true;
             }
             None => {}
@@ -718,7 +741,7 @@ fn dots_button(ui: &mut Ui, tip: &str) -> egui::Response {
 }
 
 /// A poster, or a quiet placeholder while it loads.
-fn poster_art(painter: &egui::Painter, rect: Rect, texture: Option<&egui::TextureHandle>) {
+pub(crate) fn poster_art(painter: &egui::Painter, rect: Rect, texture: Option<&egui::TextureHandle>) {
     match texture {
         Some(t) => {
             painter.add(egui::epaint::RectShape::filled(rect, radius::M, Color32::WHITE).with_texture(t.id(), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0))));

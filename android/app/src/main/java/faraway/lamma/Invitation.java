@@ -45,7 +45,7 @@ record Invitation(String from, String title, String words, String missed, boolea
     static void ring(Context app, Invitation it) {
         main.post(() -> {
             // Somebody came back to Lamma meanwhile, and sees it there.
-            if (!RoomService.isAway()) return;
+            if (!RoomService.isAway() && Native.window != null) return;
             NotificationManager notices = app.getSystemService(NotificationManager.class);
             NotificationChannel channel = new NotificationChannel(RINGING, "Invitations", NotificationManager.IMPORTANCE_HIGH);
             channel.setDescription("A friend asks you over to their room");
@@ -114,6 +114,7 @@ record Invitation(String from, String title, String words, String missed, boolea
             return;
         }
         open.clear();
+        WaitService.seen(notices);
         for (StatusBarNotification n : notices.getActiveNotifications()) if (n.getId() == RING || n.getId() == MISS) notices.cancel(n.getTag(), n.getId());
     }
 

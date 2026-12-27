@@ -155,7 +155,7 @@ impl App {
             words.set_opacity(words_t);
             let lift = (1.0 - words_t) * 10.0;
             let mut y = floor_y + 58.0 * scale + lift;
-            words.text(pos2(cx, y), egui::Align2::CENTER_CENTER, format!("{} is asking you over", call.name), theme::medium(text::BODY + 1.0), color::AMBER);
+            words.text(pos2(cx, y), egui::Align2::CENTER_CENTER, call.line.clone(), theme::medium(text::BODY + 1.0), color::AMBER);
             y += 44.0 * scale;
             let title = if call.film.is_empty() { "Come and pick a film".to_string() } else { call.film.clone() };
             // Long titles step down a size and wrap, instead of running off the window.

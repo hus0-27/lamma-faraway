@@ -22,7 +22,7 @@ explain choices in plain words. Every feature is described in `README.md`; what 
 |---|---|---|
 | `main` | What friends and visitors get. A push deploys the website; a push that touches the app builds it, and publishes it **only when `version` in `Cargo.toml` went up** (its lines in `NEWS.md` are what friends read) | 0.2.0: updates itself, Windows fixes, the December website, the Android app |
 | `android` | The phone app, and small changes to `core/` and `design/` | Merged into `main` on 26 Dec 2026. Library is not built yet |
-| `hardening-0.3.1` | The fixes from the security review of 0.3.0 (27 Dec 2026): sealed releases, signed room messages, limits on what a room and a friend can send. Nearly all in `core/`, so in all three apps | Merged into `main` on 27 Dec 2026 at his word, and the version raised to 0.3.1 the same day, which publishes the Mac and Windows apps. His two keys are in `core/release-keys.txt`. A 0.3.1 Lamma takes a later version only once he has published the APK and sealed the release on his Mac (check whether he has) |
+| `hardening-0.3.1` | The fixes from the security review of 0.3.0 (27 Dec 2026): sealed releases, signed room messages, limits on what a room and a friend can send. Nearly all in `core/`, so in all three apps | Pushed, not merged. Before it is released: his two release keys in `core/release-keys.txt`, a test build, and his try on a Mac, a Windows PC and the phone |
 
 So work on a branch, and ask him before anything goes to `main`. Starting "Build apps" by hand on a branch makes a test build and never touches the release.
 
@@ -56,7 +56,7 @@ reads none, and must keep its seat. Never change what is signed or its order; a 
 
 **Privacy and keys**
 - Never read, print, log or commit the TMDB key (`tmdb-key.txt`, or the GitHub secret `TMDB_KEY`). Errors never show the request address: the key is in it.
-- History, saved chat, moments, library and `network-key` stay on the device. Only people in the room can fetch the film.
+- History, saved chat, moments, library and `network-key` stay on the device. Only people in the room can fetch the film, and for an evening set from a watch list (Tonight) the people of that evening who said yes.
 - The player plays only the film it is given: never loosen `only_the_film` in `core/src/player.rs` (it is set last, so `LAMMA_MPV` cannot undo it), and keep
   `player::tests::a_film_that_is_a_list_opens_nothing_else` passing. A "film" that is text is refused before the player sees it (`media::can_be_a_film`).
 - Android signing keys are made on his machine and never committed.

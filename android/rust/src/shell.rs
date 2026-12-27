@@ -5,6 +5,7 @@
 
 use crate::app::{App, Ask, News};
 use crate::behind::{Card, Outside, Press};
+use crate::evening::Notice;
 use crate::field::Typed;
 use crate::room::Phone;
 use egui::{Context, Event, Modifiers, PointerButton, Pos2, RawInput, Rect, TouchDeviceId, TouchId, TouchPhase, ViewportId, pos2, vec2};
@@ -14,6 +15,7 @@ use jni::objects::{GlobalRef, JClass, JObject, JString, JValue};
 use jni::sys::{jboolean, jfloat, jint, jlong};
 use jni::{JNIEnv, JavaVM};
 use lamma_core::player::Player;
+use lamma_core::tonight::words::MISSED;
 use lamma_design::glass::GlassBlur;
 use lamma_design::mobile::insets::Insets;
 use std::cell::Cell;
@@ -69,13 +71,12 @@ struct Input {
     invite: Option<String>,
     film: Option<String>,
     shared: Option<String>,
-    phone: Option<Phone>,
     file: Option<String>,
     offered: Option<String>,
     outside: Outside,
     called: Option<String>,
 }
-static INPUT: Mutex<Input> = Mutex::new(Input { size: [1, 1], density: 1.0, edges: [0.0; 5], reduced_motion: false, events: Vec::new(), typed: Vec::new(), back: false, pasted: None, invite: None, film: None, shared: None, phone: None, file: None, offered: None, outside: Outside { presses: Vec::new(), quiet: None, swiped: false }, called: None });
+static INPUT: Mutex<Input> = Mutex::new(Input { size: [1, 1], density: 1.0, edges: [0.0; 5], reduced_motion: false, events: Vec::new(), typed: Vec::new(), back: false, pasted: None, invite: None, film: None, shared: None, file: None, offered: None, outside: Outside { presses: Vec::new(), quiet: None, swiped: false, phone: None, evening: Vec::new() }, called: None });
 
 /// Change what the next frame will see, and have it drawn.
 fn input(change: impl FnOnce(&mut Input)) {
@@ -161,7 +162,6 @@ fn ask(env: &mut JNIEnv, density: f32, ask: Ask) {
             words = text;
             8
         }
-        Ask::Phone => 9,
         Ask::PickFile => 10,
         Ask::Install(file) => {
             words = file.to_string_lossy().into_owned();
@@ -190,6 +190,13 @@ fn ask(env: &mut JNIEnv, density: f32, ask: Ask) {
         // These reach Android without a window as well.
         Ask::Room(card) => return tell_room(env, setup, &card),
         Ask::RoomOver => return tell(env, setup, "roomOver", "()V", &[]),
+        Ask::Phone => return tell(env, setup, "look", "()V", &[]),
+        Ask::Evening(notice) => return tell_evening(env, setup, &notice),
+        Ask::Say(say) => return tell_words(env, setup, "say", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Z)V", &[&say.key, &say.title, &say.words], JValue::Bool(say.loud.into())),
+        Ask::Alarm(alarm) => {
+            let (from, title, words, at) = alarm.map_or_else(Default::default, |a| (a.from, a.title, a.words, a.at));
+            return tell_words(env, setup, "alarm", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;J)V", &[&from, &title, &words, MISSED], JValue::Long(at * 1000));
+        }
         Ask::Reach(on) => return tell(env, setup, "reach", "(Z)V", &[JValue::Bool(on.into())]),
         Ask::Ring(ring) => {
             let made = (|| Ok::<_, jni::errors::Error>((env.new_string(&ring.from)?, env.new_string(&ring.title)?, env.new_string(&ring.words)?, env.new_string(&ring.missed)?)))();
@@ -216,6 +223,31 @@ fn tell(env: &mut JNIEnv, setup: &Setup, name: &str, kind: &str, with: &[JValue]
     let class: &JClass = setup.native.as_obj().into();
     if env.call_static_method(class, name, kind, with).is_err() {
         log(&format!("Android did not take {name}"));
+        let _ = env.exception_clear();
+    }
+}
+
+/// [`tell`], with texts and one thing more.
+fn tell_words(env: &mut JNIEnv, setup: &Setup, name: &str, kind: &str, texts: &[&str], last: JValue) {
+    if let Ok(made) = texts.iter().map(|text| env.new_string(text)).collect::<Result<Vec<_>, _>>() {
+        let with: Vec<JValue> = made.iter().map(|text| JValue::Object(text)).chain([last]).collect();
+        tell(env, setup, name, kind, &with);
+    }
+}
+
+/// What the notification of an evening's film says from now on: at most two buttons.
+fn tell_evening(env: &mut JNIEnv, setup: &Setup, notice: &Notice) {
+    let class: &JClass = setup.native.as_obj().into();
+    let sent = env.with_local_frame(8, |env| -> jni::errors::Result<()> {
+        let (title, words) = (env.new_string(&notice.title)?, env.new_string(&notice.words)?);
+        let button = |i: usize| notice.buttons.get(i).copied().unwrap_or_default();
+        let (first, second) = (env.new_string(button(0).0)?, env.new_string(button(1).0)?);
+        let part = notice.part.map_or(-1, i32::from);
+        env.call_static_method(class, "evening", "(Ljava/lang/String;Ljava/lang/String;ILjava/lang/String;ILjava/lang/String;I)V", &[JValue::Object(&title), JValue::Object(&words), JValue::Int(part), JValue::Object(&first), JValue::Int(button(0).1), JValue::Object(&second), JValue::Int(button(1).1)])?;
+        Ok(())
+    });
+    if sent.is_err() {
+        log("Android did not take the evening's notification");
         let _ = env.exception_clear();
     }
 }
@@ -448,7 +480,7 @@ fn open_film(address: &str) -> std::io::Result<std::fs::File> {
 /// The answer to `Ask::Phone`.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_faraway_lamma_Native_phone(_: JNIEnv, _: JClass, free: jlong, metered: jboolean) {
-    input(|i| i.phone = Some(Phone { free: free.max(0) as u64, metered: metered != 0 }));
+    input(|i| i.outside.phone = Some(Phone { free: free.max(0) as u64, metered: metered != 0 }));
 }
 
 /// A small file was picked in Lamma's own picker, and copied here.
@@ -471,6 +503,12 @@ pub extern "system" fn Java_faraway_lamma_Native_press(_: JNIEnv, _: JClass, wha
     if let Some(press) = Press::from_number(what, ms as f64 / 1000.0) {
         input(|i| i.outside.presses.push(press));
     }
+}
+
+/// A button on the notification of an evening's film (`App::noticed`).
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_faraway_lamma_Native_noticed(_: JNIEnv, _: JClass, what: jint) {
+    input(|i| i.outside.evening.push(what));
 }
 
 /// Another app needs the speaker (a call, say), or gave it back.
@@ -518,7 +556,8 @@ impl Stage {
 }
 
 /// In place of a frame while Lamma is off the screen. Answers 1 while the phone has to stay
-/// awake (a film plays, or is being fetched), plus 2 to be called again in a moment.
+/// awake (a film plays, or is being fetched), plus 2 to be called again in a moment, plus 4
+/// while an evening's film is on its way and needs looking after.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_faraway_lamma_Native_tick(mut env: JNIEnv, _: JClass) -> jint {
     WOKEN.store(false, Ordering::Release);
@@ -540,7 +579,7 @@ pub extern "system" fn Java_faraway_lamma_Native_tick(mut env: JNIEnv, _: JClass
     for wish in std::mem::take(&mut stage.app.asks) {
         ask(&mut env, density, wish);
     }
-    jint::from(stage.app.busy()) + if AGAIN.take() { 2 } else { 0 }
+    jint::from(stage.app.busy()) + if AGAIN.take() { 2 } else { 0 } + if stage.app.evening_on() { 4 } else { 0 }
 }
 
 /// What is on the screen right now, small and blurred, to lie behind a sheet. Without it (an
@@ -600,7 +639,6 @@ pub extern "system" fn Java_faraway_lamma_Native_draw(mut env: JNIEnv, _: JClass
             invite: i.invite.take(),
             film: i.film.take(),
             shared: i.shared.take(),
-            phone: i.phone.take(),
             file: i.file.take(),
             offered: i.offered.take(),
             outside: std::mem::take(&mut i.outside),

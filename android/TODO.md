@@ -39,11 +39,21 @@ floats, so a keyboard fixed to the bottom there was not seen.
 After that, on Hussam's wish: the timeline has its dot back for the finger, and the faces float over it in
 the same pile, as on the desktop.
 
+Tonight, on 2026-12-26 with the test app and three test friends on the Mac: a friend's question; "Get it"; the
+film arriving with Lamma left, and with Lamma swiped away from the recent apps, the same file to the last
+byte; Pause and Carry on; the hour ringing with nothing of Lamma open; both landing in one lobby, and the film
+playing; an evening set, changed and called off from the phone, with and without a copy; a friend who says no;
+the phone giving the film to a friend while Lamma is closed; "Everyone has it". On 2026-12-27: mobile data
+(waiting for Wi-Fi, "Use mobile data", never giving that way); too little room; "You won't have it by"; 100 MB on Wi-Fi, partly with the screen dark.
+
 Still to try:
 
 - [ ] The paintings of 27 December. Seen on the A36: one of the three while Lamma starts, another one the
   next time, whole for just under half a second and then a fade; the curtain at the top of the lobby.
   Not tried yet: no painting over a friend's invitation, and none when Lamma was still running.
+- [ ] Tonight: a copy over hours with the screen off, on battery too; "Choose the file" with Android's
+  own picker; the notices "Tonight's film is on" and "Everyone has it" (this phone was in its sleep
+  mode and put them aside). The hour's alarm is forgotten when the phone restarts, until Lamma is opened.
 - [ ] Another app's music, on a phone that lets one app play at a time. The A36 has Samsung's "several
   apps at once" switched on, so Android never tells Lamma about the music and both play.
 - [ ] An invite link opening Lamma by itself: only once `assetlinks.json` is on the live website.

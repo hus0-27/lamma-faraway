@@ -11,6 +11,7 @@ mod art;
 mod curtain;
 mod emoji;
 mod room_check;
+mod awake;
 mod ui_common;
 mod ui_diag;
 mod ui_friends;
@@ -19,6 +20,7 @@ mod ui_home;
 mod ui_invite;
 mod ui_lobby;
 mod ui_player;
+mod ui_tonight;
 mod ui_settings;
 mod ui_updates;
 mod ui_waits;
@@ -111,6 +113,12 @@ fn open_again() -> bool {
     fresh.env(REOPENED, "1").spawn().is_ok()
 }
 
+/// Ask for a film on this computer.
+pub(crate) fn pick_film() -> Option<String> {
+    let picked = report::waiting(|| rfd::FileDialog::new().add_filter("Video", &["mkv", "mp4", "avi", "mov", "webm", "m4v"]).pick_file());
+    picked.map(|path| path.to_string_lossy().into_owned())
+}
+
 struct App {
     /// The room and everything that happens in it, shared with the phone app.
     session: Session,
@@ -119,6 +127,7 @@ struct App {
     /// The invitation the window has already asked attention for.
     calling_shown: Option<Instant>,
     quit_at: Option<Instant>,
+    evening_ui: ui_tonight::TonightUi,
     pending_texture: Option<eframe::glow::Texture>,
     error: Option<String>,
     first_file: Option<String>,
@@ -311,6 +320,7 @@ impl App {
             quit_ask: None,
             calling_shown: None,
             quit_at: None,
+            evening_ui: Default::default(),
             pending_texture: pending,
             error,
             first_file,
@@ -430,9 +440,8 @@ impl App {
     }
 
     fn open_dialog(&mut self) {
-        let picked = report::waiting(|| rfd::FileDialog::new().add_filter("Video", &["mkv", "mp4", "avi", "mov", "webm", "m4v"]).pick_file());
-        if let Some(path) = picked {
-            self.open_path(&path.to_string_lossy());
+        if let Some(path) = pick_film() {
+            self.open_path(&path);
         }
     }
 
@@ -626,6 +635,8 @@ impl eframe::App for App {
         }
         self.session.reduced_motion = self.motion.reduced;
         self.tick(ctx);
+        let awake = self.tonight.awake && self.film_on_its_way();
+        self.evening_ui.awake.set(awake);
         // Before anything else reads the keys: Enter and Esc belong to the question.
         self.quit_window(ctx);
         if self.quit_ask.is_none() && self.quit_at.is_none() {

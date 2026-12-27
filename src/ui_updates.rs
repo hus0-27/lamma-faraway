@@ -169,7 +169,11 @@ impl App {
                 let Stage::Ready(ready) = &self.updates.stage else { return };
                 report::note(&format!("closing to become {}", ready.version));
                 match ready.install() {
-                    Ok(()) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+                    Ok(()) => {
+                        // A film on its way goes on by itself in the new version.
+                        self.evening_ui.quit = true;
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                    }
                     Err(words) => {
                         report::note(&format!("update: {words}"));
                         self.updates.stage = Stage::Trouble(words, None);

@@ -1,6 +1,7 @@
 package faraway.lamma;
 
 import android.content.Context;
+import android.net.ConnectivityManager;
 import android.net.Uri;
 import android.os.ParcelFileDescriptor;
 import android.util.Log;
@@ -38,11 +39,12 @@ final class Native {
 
     // While Lamma is off the screen (RoomService).
     static native void away(boolean away);
-    /** In place of draw(). 1 while the phone has to stay awake, plus 2 to be called again in a moment. */
+    /** In place of draw(). 1 while the phone has to stay awake, plus 2 to be called again in a moment, plus 4 while tonight's film needs looking after. */
     static native int tick();
     static native void press(int what, long ms);
     static native void quiet(boolean on);
     static native void swiped();
+    static native void noticed(int what);
 
     /** From Rust, on any thread: the room's notification, from now on. */
     static void room(String title, String with, String poster, boolean on, boolean playing, long at, long length) {
@@ -59,6 +61,22 @@ final class Native {
 
     /** From Rust, on any thread: whether friends could ask us over now. */
     static void reach(boolean on) { WaitService.reachable(app, on); }
+
+    /** From Rust, on any thread: how much room there is, and whether this connection costs money. */
+    static void look() {
+        phone(app.getFilesDir().getUsableSpace(), app.getSystemService(ConnectivityManager.class).isActiveNetworkMetered());
+    }
+
+    /** From Rust, on any thread: tonight's film is on its way. Without a title, no longer. */
+    static void evening(String title, String words, int part, String first, int firstIs, String second, int secondIs) {
+        WaitService.film(app, title.isEmpty() ? null : new WaitService.Film(title, words, part, first, firstIs, second, secondIs));
+    }
+
+    /** From Rust, on any thread: something about an evening, while nobody is looking. */
+    static void say(String key, String title, String words, boolean loud) { WaitService.say(app, key, title, words, loud); }
+
+    /** From Rust, on any thread: wake the phone for the evening's hour. `at` 0: no longer. */
+    static void alarm(String from, String title, String words, String missed, long at) { Hour.set(app, from, title, words, missed, at); }
 
     /** From Rust, on any thread: something changed, draw. */
     static void wake() {

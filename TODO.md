@@ -1,5 +1,21 @@
 # Lamma to-do
 
+## Do next: Sunday 27 December, with Hussam
+
+The tests that are left for Tonight (branch fetch-while-away), before it goes to `main` as 0.4.0. Hussam wants
+to do them on the 27th, not the night before. "Lamma test" has to be installed on the phone again for them.
+- [x] A film of 100 MB to the phone on Wi-Fi, part of it with the screen dark (up to 3 minutes at a time, on
+  the cable): it kept its speed and arrived whole. Hussam chose 100 MB instead of 2 GB on the 27th.
+- [ ] Not tried: hours of copying, and a dark screen on battery (Android putting Lamma to sleep).
+- [x] Mobile data: the phone waits and says so, "Use mobile data" goes on. It did give a film that way after
+  "Use mobile data": put right in `core/`, and seen right on the phone.
+- [x] A phone with too little room for the film.
+- [x] "Won't have it by" on a real phone: move it, another evening. ("Leave it" itself was not pressed.)
+- [ ] "Choose the file" with Android's own picker.
+- [ ] The notices "Tonight's film is on" and "Everyone has it", with the phone's sleep mode off.
+- [ ] The new parts on a Windows PC, staying awake while a film goes out above all.
+- [ ] Restart the phone before the hour. It forgets the hour until Lamma is opened: decide if that is good enough.
+
 ## Hussam's wishes for after 0.3.0 (26 December)
 
 ### Installing Lamma should feel like Lamma
@@ -23,19 +39,28 @@ A film is chosen for tonight. One friend has it, the others do not. They press o
 arrives in the background during the evening, so by night everyone has the same file and can start together.
 
 There already: fetching straight from the friends who have the film, several at once, and carrying on after
-a break. Missing:
-- [ ] A fetch belongs to the open room and its lobby. It has to live on after leaving them, and start again
+a break. Built on the branch fetch-while-away, for the computer and the phone:
+- [x] A fetch belongs to the open room and its lobby. It has to live on after leaving them, and start again
   by itself when the friend comes back or the app is opened.
-- [ ] The one who has the film can leave the room too: their Lamma keeps giving it, to the people of that
+- [x] The one who has the film can leave the room too: their Lamma keeps giving it, to the people of that
   evening only, while the computer is awake. Say so plainly, with a switch to stop.
-- [ ] Android: a notification with the progress and Stop, going on with the screen off. Ask before using
+- [x] Android: a notification with the progress and Stop, going on with the screen off. Ask before using
   mobile data, and check that there is room for the film.
-- [ ] Everyone sees who has how much, when it should be ready, and "Everyone has it" at the end.
-- [ ] Two homes that cannot connect directly go through the relay, at about 100 KB/s in our tests: a film of
+- [x] Everyone sees who has how much, when it should be ready, and "Everyone has it" at the end.
+- [x] Two homes that cannot connect directly go through the relay, at about 100 KB/s in our tests: a film of
   2 GB would take over five hours. Say this at the start, not at night.
 
-To decide with Hussam: how the evening is set (from a watch list's vote, or from a room), and whether it has
-an hour at which all are called in.
+Decided by Hussam, 26 December:
+- The evening is set from a watch list: once everyone in the list has said "I'm in", the film gets a "Tonight"
+  button. A room can offer the same thing later.
+- An hour, if they want one. It is there to warn early when a copy won't arrive in time, and to call everyone
+  in with the normal invitation. Nobody is pulled in and nothing plays by itself.
+- The drawing came first, and Hussam said yes to it. The wording may still change: all of it is in one place,
+  `core/src/tonight.rs`, `words`.
+- It should feel like a movie night date or a movie night party. The same thing could serve events later.
+
+Seen while trying it, older than this and left alone: "Not watched after all" on a film in a watch list comes
+undone when a friend's list arrives, because the lists keep the later "watched" of the two.
 
 ## After 0.3.1 (noted 27 December)
 

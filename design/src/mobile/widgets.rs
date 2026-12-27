@@ -24,6 +24,8 @@ pub enum Kind {
     Sync,
     /// Smoke fill, red words: Leave.
     Danger,
+    /// Only this edge around it: Open the room now.
+    Outline(Color32),
 }
 
 /// Full-width (or `width`) pill button with an optional leading icon.
@@ -70,6 +72,7 @@ pub fn button_sized(
         Kind::Primary => (color::AMBER, color::INK, Stroke::NONE),
         Kind::Secondary => (color::SMOKE, color::WOOL, Stroke::NONE),
         Kind::Danger => (color::SMOKE, color::BAD, Stroke::NONE),
+        Kind::Outline(edge) => (Color32::TRANSPARENT, color::WOOL, Stroke::new(1.0_f32, edge)),
         Kind::Sync => (
             crate::tokens::rgba(0x2E, 0xE6, 0xC5, 36),
             color::TEAL,
@@ -90,7 +93,7 @@ pub fn button_sized(
     }
     let font = match kind {
         Kind::Primary => theme::semibold(text::BODY),
-        Kind::Secondary | Kind::Danger => theme::medium(text::SMALL + 1.0),
+        Kind::Secondary | Kind::Danger | Kind::Outline(_) => theme::medium(text::SMALL + 1.0),
         Kind::Sync => theme::semibold(text::SMALL + 1.0),
     };
     let galley = ui.fonts(|f| f.layout_no_wrap(label.to_owned(), font, fg));

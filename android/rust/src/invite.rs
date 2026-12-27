@@ -7,6 +7,7 @@ use crate::app::{App, Ask};
 use crate::home::{broken, names};
 use egui::{Align2, Color32, Context, Id, Mesh, Order, Painter, Pos2, Rect, Sense, Shape, UiBuilder, Vec2, pos2, vec2};
 use lamma_core::session::Calling;
+use lamma_core::tonight::words::MISSED;
 use lamma_design::mobile::insets::Insets;
 use lamma_design::mobile::tokens::{BUTTON_H, EDGE, text};
 use lamma_design::mobile::widgets::{Kind, button_sized};
@@ -111,7 +112,7 @@ impl App {
     /// The friend asking us over right now, if any. Ends the ringing once nobody is.
     pub fn called(&mut self, pressed: Option<String>) -> Option<Calling> {
         self.invite.heard = None;
-        if let Some(from) = pressed.filter(|from| self.session.invitations.contains_key(from) && !self.session.player_showing()) {
+        if let Some(from) = pressed.filter(|from| (self.session.invitations.contains_key(from) || self.evening_calls(from)) && !self.session.player_showing()) {
             // Pressed on its notification, however long after: it has the stage again.
             self.session.calling_from = Some((from, Instant::now()));
             self.invite.stage = None;
@@ -131,6 +132,12 @@ impl App {
             Some(_) => {}
         }
         call
+    }
+
+    /// `from` is the call of an evening that is on, whose room we aren't in.
+    pub(crate) fn evening_calls(&self, from: &str) -> bool {
+        let now = chrono::Utc::now().timestamp();
+        from.strip_prefix("tonight-").and_then(|id| self.session.tonight.get(id)).is_some_and(|e| e.live(now) && !self.session.in_evening_room(e))
     }
 
     /// Android stops ringing, and Lamma goes back behind the lock screen. Joining from there
@@ -168,19 +175,20 @@ impl App {
         heard.clone_from(&self.session.invitations);
         let ring = if let Some(call) = call.filter(|c| self.invite.told != Some(c.since)) {
             self.invite.told = Some(call.since);
-            Some((call.from, call.name, call.film, true))
+            let missed = if self.evening_calls(&call.from) { MISSED.to_string() } else { format!("{} asked you over", call.name) };
+            Some((call.from, call.line, missed, call.film, true))
         } else {
             // In the middle of a film, or while someone else is ringing: a notice there too.
             new.and_then(|from| {
                 let name = self.session.friends.get(&from)?.name.clone();
                 let film = self.session.invitations.get(&from)?.0.clone();
-                Some((from, name, film, false))
+                Some((from, format!("{name} is asking you over"), format!("{name} asked you over"), film, false))
             })
         };
-        if let Some((from, name, film, scene)) = ring {
+        if let Some((from, title, missed, film, scene)) = ring {
             self.invite.rang = true;
             let words = if film.is_empty() { "Come and pick a film".into() } else { film };
-            self.asks.push(Ask::Ring(Ring { from, title: format!("{name} is asking you over"), words, missed: format!("{name} asked you over"), scene }));
+            self.asks.push(Ask::Ring(Ring { from, title, words, missed, scene }));
         }
     }
 
@@ -270,7 +278,7 @@ impl App {
             };
             let mut y = floor_y + if upright { 58.0 * scale } else { 30.0 } + (1.0 - words_t) * 10.0;
             let who = theme::medium(text::BODY + 1.0);
-            say(y, &broken(&painter, &format!("{} is asking you over", call.name), &who, width, 1).join(""), who, color::AMBER);
+            say(y, &broken(&painter, &call.line, &who, width, 1).join(""), who, color::AMBER);
             let title = if call.film.is_empty() { "Come and pick a film" } else { &call.film };
             // Long titles step down a size and wrap. Held sideways there is room for one line.
             let fits = upright && broken(&painter, title, &theme::semibold(34.0), width, 2).len() == 1;

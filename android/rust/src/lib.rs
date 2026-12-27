@@ -33,6 +33,7 @@ use lamma_design as ld;
 #[path = "../../../src/emoji.rs"]
 #[allow(dead_code)]
 mod emoji;
+mod evening;
 
 mod app;
 mod behind;

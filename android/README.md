@@ -3,7 +3,7 @@
 The phone's own screens over the shared parts: rooms, syncing, history and the film player
 come from `../core`, colours, characters and phone controls from `../design`.
 
-    ./build.sh            # to try on a phone: app/build/outputs/apk/debug/app-debug.apk
+    ./build.sh            # to try on a phone, as "Lamma test" beside the real one: app/build/outputs/apk/debug/app-debug.apk
     ./build.sh release    # for friends, signed: dist/Lamma-Faraway-<version>-Android.apk
     ./build.sh check      # to try, with a page under "You" that tries typing and films
 
@@ -26,6 +26,7 @@ The tests run on a computer:
 | `rust/src/home.rs` | the home screen |
 | `rust/src/join.rs` | joining with a code or an invite link |
 | `rust/src/lists.rs` | watch lists with friends, and what other apps share with Lamma |
+| `rust/src/evening.rs` | Tonight: setting an evening, a friend's question, its card on Home, its notifications |
 | `rust/src/lobby.rs` | the lobby |
 | `rust/src/curtain.rs` | the curtain at its top until the film's picture is there |
 | `rust/src/skips.rs` | the scenes a room skips |
@@ -44,11 +45,12 @@ The tests run on a computer:
 | `rust/src/friends.rs` | friends on Home, the sheet about one, asking them over |
 | `rust/src/glide.rs` | a flicked list goes on by itself and slows down like Android's own |
 | `rust/src/invite.rs` | a friend's invitation: the full-screen scene, and ringing while Lamma is off the screen |
-| `app/.../MainActivity.java` | the window: the painting while Lamma starts, files, sharing, typing, turning the screen |
 | `app/.../Door.java` | which files Lamma takes from another app: only Android's "content://" addresses, never a plain path, never something Lamma keeps. `tests/phone_door.rs` (the project's own tests) keeps it in the way |
+| `app/.../MainActivity.java` | the window: the painting while Lamma starts, files, sharing, typing, turning the screen |
 | `app/.../RoomService.java` | keeps a room open in the background, with the film's buttons on a notification |
-| `app/.../WaitService.java` | keeps Lamma reachable outside a room, so friends can ask you over |
+| `app/.../WaitService.java` | keeps Lamma reachable outside a room, so friends can ask you over, and awake while tonight's film comes or goes |
 | `app/.../Invitation.java` | rings: the invitation's notification, and the way in front of the lock screen |
+| `app/.../Hour.java` | the hour of tonight's film, kept by Android |
 
 Emoji in chat are drawn by the desktop's `../src/emoji.rs`, used as it is.
 
@@ -64,6 +66,14 @@ So while "Friends see when I'm online" is on and there is at least one friend, `
 off the screen with a quiet notification, "Friends can ask you over", and its "Go offline". Nothing
 ticks then but every five minutes: the network wakes Lamma when something comes. Opening Lamma,
 swiping it away or "Go offline" ends it.
+
+While tonight's film comes to this phone, or goes from it to friends, the same service holds the
+phone awake and its notification is about the film: how far it is, Pause and Stop, or "Stop giving
+it". It ticks every second while the film moves and every 15 while it waits. Then it also goes on after
+Lamma is swiped away. It waits for Wi-Fi unless told otherwise, and never gives a film away over mobile
+data. A friend's question makes a sound; "Everyone has it" doesn't. The evening's hour is an exact
+alarm of Android's own, set only once the film is here: it rings as an invitation also when nothing
+of Lamma runs. Android forgets it when the phone restarts, until Lamma is opened.
 
 An invitation rings like a call, with a full-screen intent: a locked phone opens Lamma on the
 scene in front of the lock screen, a phone in use shows a notice to press. "Join the room" asks for
@@ -105,8 +115,8 @@ release, for the computers too; no friend's Lamma offers the version before it.
 
 To try an update on a phone with a cable, without publishing anything: set a lower `version` for a
 moment, `./build.sh release check`, put `version` back, `./build.sh release`. Android goes back to a
-lower version, with its data, only from a build made for testing: sign `app-debug.apk` with the
-release key, `adb install -r` it, then `adb install -r -d` the lower one. Then
+lower version, with its data, only from a build made for testing: build one without the
+`applicationIdSuffix` in `app/build.gradle.kts`, sign `app-debug.apk` with the release key, `adb install -r` it, then `adb install -r -d` the lower one. Then
 
     adb reverse tcp:8899 tcp:8899
     python3 ../scripts/pretend-site.py android dist/Lamma-Faraway-<version>-Android.apk /tmp/release.seal.json

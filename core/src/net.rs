@@ -179,6 +179,22 @@ pub fn rejoin_code(invite: &str, members: &[String]) -> Option<String> {
     Some(ticket.encode())
 }
 
+/// The way into a room nobody has opened yet, for all these people: whoever is there first
+/// waits for the rest.
+///
+/// The room is named after `opener`, and the proof of that goes with the code (see `opened_by`).
+pub fn new_room_code(opener: &str, people: &[String]) -> (String, Vec<u8>) {
+    let peers = people.iter().filter_map(|p| p.parse::<EndpointId>().ok()).map(EndpointAddr::new).collect();
+    let proof: [u8; PROOF] = rand::random();
+    let topic = opener.parse::<EndpointId>().map_or_else(|_| TopicId::from_bytes(rand::random()), |opener| room_of(&opener, &proof));
+    (Ticket { topic, peers }.encode(), proof.to_vec())
+}
+
+/// Whether two codes lead to the same room.
+pub fn same_room(a: &str, b: &str) -> bool {
+    matches!((Ticket::decode(a), Ticket::decode(b)), (Ok(a), Ok(b)) if a.topic == b.topic)
+}
+
 /// The website that shows invite links (`/join/<code>`). A build can point elsewhere with
 /// LAMMA_SITE_URL.
 pub const SITE: &str = match option_env!("LAMMA_SITE_URL") {
@@ -293,6 +309,13 @@ pub enum Cmd {
     Knock { friends: Vec<(String, Option<String>)> },
     /// Ask a friend over to this room.
     Invite { friend: String, hint: Option<String>, film: String, invite: String },
+    /// Tell these people about the evenings we share: (id, where they were last seen).
+    Tonight { people: Vec<(String, Option<String>)> },
+    /// Fetch an evening's film. Unlike `Fetch` it goes on whatever room is opened or left,
+    /// until it is whole or stopped.
+    FetchAway { download: Arc<Download>, providers: Arc<Mutex<Vec<EndpointId>>> },
+    /// See how fast an evening's film would come from this person.
+    Measure { evening: String, from: String, fingerprint: String, size: u64 },
 }
 
 #[derive(Debug)]
@@ -323,6 +346,11 @@ pub enum NetEvent {
     Lists { from: String, lists: Vec<crate::lists::WatchList> },
     /// Whether an invitation reached the friend.
     InviteSent { friend: String, reached: bool },
+    /// Someone's word on the evenings we share; `None`: they can't be reached now, or their
+    /// Lamma doesn't know evenings yet.
+    Tonight { from: String, evenings: Option<String> },
+    /// How fast an evening's film would come (bytes a second), and whether through a relay.
+    Measured { evening: String, found: Option<(f64, bool)> },
 }
 
 pub struct Net {
@@ -521,6 +549,29 @@ fn friends_cmd(cmd: Cmd, station: &Station, out: &Arc<Out>) {
                 out.emit(NetEvent::InviteSent { friend: id, reached });
             });
         }
+        Cmd::Tonight { people } => {
+            for (id, code) in people {
+                let Ok(person) = id.parse::<EndpointId>() else { continue };
+                let Some(evenings) = station.door.evenings_for(&id) else { continue };
+                hint(&code);
+                let (endpoint, out) = (station.endpoint.clone(), out.clone());
+                tokio::spawn(async move {
+                    let evenings = knock::tell_evenings(&endpoint, person, evenings).await;
+                    out.emit(NetEvent::Tonight { from: id, evenings });
+                });
+            }
+        }
+        Cmd::FetchAway { download, providers } => {
+            tokio::spawn(fetch::run(station.endpoint.clone(), download, providers));
+        }
+        Cmd::Measure { evening, from, fingerprint, size } => {
+            let Ok(from) = from.parse::<EndpointId>() else { return };
+            let (endpoint, out) = (station.endpoint.clone(), out.clone());
+            tokio::spawn(async move {
+                let found = fetch::measure(&endpoint, from, &fingerprint, size).await;
+                out.emit(NetEvent::Measured { evening, found });
+            });
+        }
         _ => {}
     }
 }
@@ -635,8 +686,8 @@ async fn room(invite: Option<String>, cmds: &mut mpsc::UnboundedReceiver<Cmd>, o
                 Some(Cmd::Send(body)) => voice.say(rand::random(), body).await,
                 Some(Cmd::Fetch { download, providers }) => fetches.push(tokio::spawn(fetch::run(endpoint.clone(), download, providers))),
                 Some(Cmd::Open { .. }) => {}
-                Some(cmd @ (Cmd::Knock { .. } | Cmd::Invite { .. })) => friends_cmd(cmd, station, out),
                 Some(Cmd::Leave) | None => break,
+                Some(cmd) => friends_cmd(cmd, station, out),
             },
             event = receiver.next() => match event {
                 Some(Ok(Event::Received(message))) => {
@@ -902,6 +953,18 @@ mod tests {
         assert!(!opened_by(&older, &ana.to_string(), &proof));
         // Two rooms of one person are two rooms.
         assert_ne!(room_of(&ana, &proof), room_of(&ana, &[6u8; PROOF]));
+    }
+
+    #[test]
+    fn an_evenings_room_is_the_same_for_everyone_and_nobody_elses() {
+        let people: Vec<String> = (0..2).map(|_| SecretKey::generate().public().to_string()).collect();
+        let ((one, proof), (other, _)) = (new_room_code(&people[0], &people), new_room_code(&people[0], &people));
+        assert!(opened_by(&one, &people[0], &proof) && !opened_by(&one, &people[1], &proof) && !opened_by(&other, &people[0], &proof));
+        let ticket = Ticket::decode(&one).unwrap();
+        assert_eq!(ticket.peers.iter().map(|p| p.id.to_string()).collect::<Vec<_>>(), people);
+        // Whoever is in it hands out a code of their own, to the same room.
+        let theirs = rejoin_code(&one, &[SecretKey::generate().public().to_string()]).unwrap();
+        assert!(same_room(&one, &theirs) && !same_room(&one, &other) && !same_room(&one, "nonsense"));
     }
 
     #[test]

@@ -42,14 +42,20 @@ pub enum Over {
     Past,
     /// A file another app sent: asked about before the room gets it.
     Share,
+    /// Setting an evening, or changing its hour.
+    Tonight,
+    /// Someone's copy won't be there by the hour.
+    Late,
+    /// One small question about an evening.
+    Small,
 }
 
 impl Over {
-    const ALL: [Over; 16] = [Over::Leave, Over::Settings, Over::Fetch, Over::Chat, Over::Invite, Over::Friend, Over::Overlay, Over::Find, Over::Entry, Over::NewList, Over::EditList, Over::Relay, Over::Menu, Over::Tracks, Over::Past, Over::Share];
+    const ALL: [Over; 19] = [Over::Leave, Over::Settings, Over::Fetch, Over::Chat, Over::Invite, Over::Friend, Over::Overlay, Over::Find, Over::Entry, Over::NewList, Over::EditList, Over::Relay, Over::Menu, Over::Tracks, Over::Past, Over::Share, Over::Tonight, Over::Late, Over::Small];
 
     /// Makes no sense without a room around it.
     fn needs_room(self) -> bool {
-        !matches!(self, Over::Friend | Over::Overlay | Over::Find | Over::Entry | Over::NewList | Over::EditList | Over::Relay | Over::Past | Over::Share)
+        !matches!(self, Over::Friend | Over::Overlay | Over::Find | Over::Entry | Over::NewList | Over::EditList | Over::Relay | Over::Past | Over::Share | Over::Tonight | Over::Late | Over::Small)
     }
 }
 
@@ -100,7 +106,9 @@ impl App {
             return;
         }
         self.typing.close(&mut self.asks);
-        self.overs.open = None;
+        if let Some(over) = self.overs.open.take() {
+            self.evening_put_away(over);
+        }
     }
 
     /// `open` is what was open as the frame began.
@@ -138,6 +146,9 @@ impl App {
                 Over::Tracks => self.sound_inside(ui, floor),
                 Over::Past => self.past_inside(ui),
                 Over::Share => self.share_inside(ui),
+                Over::Tonight => self.tonight_inside(ui, floor),
+                Over::Late => self.late_inside(ui),
+                Over::Small => self.small_inside(ui),
             });
             self.overs.sheets[i].1 = sheet;
             if event == SheetEvent::Dismissed {

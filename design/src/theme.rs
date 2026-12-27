@@ -201,6 +201,30 @@ pub fn focus_ring(
     }
 }
 
+/// Words that end at the point they are painted at, line under line.
+pub fn to_the_right(painter: &egui::Painter, words: String, font: FontId, tone: Color32) -> Arc<egui::Galley> {
+    let mut job = egui::text::LayoutJob::simple(words, font, tone, f32::INFINITY);
+    job.halign = egui::Align::RIGHT;
+    painter.layout_job(job)
+}
+
+/// A ring just inside `rect`, filled clockwise from the top: how much of a film someone has.
+pub fn part_ring(painter: &egui::Painter, rect: egui::Rect, part: f32, tone: Color32) {
+    let (centre, r) = (rect.center(), rect.width() / 2.0 - 2.0);
+    painter.circle_stroke(centre, r, Stroke::new(4.0_f32, crate::tokens::color::LINE));
+    let part = part.clamp(0.0, 1.0);
+    if part >= 1.0 {
+        painter.circle_stroke(centre, r, Stroke::new(4.0_f32, tone));
+    } else if part > 0.0 {
+        let at = |t: f32| centre + r * Vec2::angled(t * std::f32::consts::TAU - std::f32::consts::FRAC_PI_2);
+        let steps = (part * 72.0).ceil() as usize;
+        let arc = (0..=steps).map(|i| at(part * i as f32 / steps as f32)).collect();
+        painter.add(egui::Shape::line(arc, Stroke::new(4.0_f32, tone)));
+        painter.circle_filled(at(0.0), 2.0, tone);
+        painter.circle_filled(at(part), 2.0, tone);
+    }
+}
+
 /// Minimum size for anything clickable that has no text.
 pub fn control_size() -> Vec2 {
     Vec2::splat(crate::tokens::size::CONTROL)
