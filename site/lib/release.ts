@@ -15,9 +15,25 @@ export type Release = { version: string; notes: string[]; published: string | nu
 /** What the browser may see (no API addresses). */
 export type PublicRelease = { version: string; notes: string[]; macMin: string; files: Partial<Record<Kind, { version: string | null; size: number; sha256: string | null }>> };
 
-function headers(extra?: Record<string, string>) {
+/** GitHub's own two places for this repository: its API, and the files of its releases. */
+const API = `https://api.github.com/repos/${REPO}/`;
+const FILES = `https://github.com/${REPO}/releases/download/`;
+
+/** Whether `url` is an address inside `place`. */
+export function inside(url: unknown, place: string): url is string {
+  if (typeof url !== 'string' || url.length > 2000) return false;
+  try {
+    const u = new URL(url), p = new URL(place);
+    return u.origin === p.origin && !u.username && !u.password && u.pathname.toLowerCase().startsWith(p.pathname.toLowerCase());
+  } catch {
+    return false;
+  }
+}
+
+/** The token is for GitHub's API for this repository: it is sent there and nowhere else. */
+function headers(url: string, extra?: Record<string, string>) {
   const h: Record<string, string> = { 'User-Agent': 'lamma-site', Accept: 'application/vnd.github+json', ...extra };
-  if (process.env.GITHUB_TOKEN) h.Authorization = 'Bearer ' + process.env.GITHUB_TOKEN;
+  if (process.env.GITHUB_TOKEN && inside(url, API)) h.Authorization = 'Bearer ' + process.env.GITHUB_TOKEN;
   return h;
 }
 
@@ -37,8 +53,8 @@ function kindOf(name: string): Kind | null {
  */
 async function ask() {
   const ways: [string, RequestInit][] = [
-    [`https://api.github.com/repos/${REPO}/releases/tags/latest`, { headers: headers() }],
-    [`https://github.com/${REPO}/releases/download/latest/release.json`, {}],
+    [`${API}releases/tags/latest`, { headers: headers(`${API}releases/tags/latest`) }],
+    [`${FILES}latest/release.json`, {}],
   ];
   let last = 'nothing';
   for (const [url, how] of ways) {
@@ -56,7 +72,9 @@ export async function latest(): Promise<Release> {
   const files: Release['files'] = {};
   let version = '';
   const newer = (a: string, b: string) => a.localeCompare(b, 'en', { numeric: true }) > 0;
-  for (const a of rel.assets || []) {
+  for (const a of Array.isArray(rel?.assets) ? rel.assets : []) {
+    // A download is one of this repository's release files on GitHub, whatever the list says.
+    if (typeof a?.name !== 'string' || !inside(a.browser_download_url, FILES)) continue;
     const kind = kindOf(a.name);
     if (!kind) continue;
     const m = String(a.name).match(/(\d+\.\d+\.\d+)/);
@@ -65,14 +83,14 @@ export async function latest(): Promise<Release> {
     const had = files[kind]?.version;
     if (had && !(m && newer(m[1], had))) continue;
     files[kind] = {
-      name: a.name, version: m ? m[1] : null, size: a.size, updated: a.updated_at,
-      sha256: typeof a.digest === 'string' && a.digest.startsWith('sha256:') ? a.digest.slice(7) : null,
-      api: a.url, direct: a.browser_download_url,
+      name: a.name, version: m ? m[1] : null, size: typeof a.size === 'number' ? a.size : 0, updated: String(a.updated_at ?? ''),
+      sha256: typeof a.digest === 'string' && /^sha256:[0-9a-f]{64}$/.test(a.digest) ? a.digest.slice(7) : null,
+      api: inside(a.url, API) ? a.url : '', direct: a.browser_download_url,
     };
   }
   // What's new: the lines of NEWS.md, which the build puts in the release's text.
-  const notes = String(rel.body || '').split(/\r?\n/).filter((l) => l.startsWith('- ')).map((l) => l.slice(2).trim());
-  return { version: version ? 'v' + version : '', notes, published: rel.published_at ?? null, files };
+  const notes = String(rel?.body || '').split(/\r?\n/).filter((l) => l.startsWith('- ')).map((l) => l.slice(2).trim().slice(0, 400)).slice(0, 40);
+  return { version: version ? 'v' + version : '', notes, published: typeof rel?.published_at === 'string' ? rel.published_at : null, files };
 }
 
 export async function publicRelease(): Promise<PublicRelease | null> {
@@ -96,7 +114,7 @@ export type Seal = { sealed: string; seal: string };
  */
 export async function seal(): Promise<Seal | null> {
   try {
-    const r = await fetch(`https://github.com/${REPO}/releases/download/latest/release.seal.json`, { next: { revalidate: 300 } });
+    const r = await fetch(`${FILES}latest/release.seal.json`, { next: { revalidate: 300 } });
     if (!r.ok) return null;
     const j = await r.json();
     if (typeof j?.sealed !== 'string' || typeof j?.seal !== 'string' || j.sealed.length > 20000 || j.seal.length > 200) return null;
@@ -108,9 +126,9 @@ export async function seal(): Promise<Seal | null> {
 
 /** Where the browser should go to download one file. */
 export async function downloadUrl(file: ReleaseFile): Promise<string> {
-  if (!process.env.GITHUB_TOKEN) return file.direct;
+  if (!process.env.GITHUB_TOKEN || !inside(file.api, API)) return file.direct;
   // Private repository: GitHub answers the asset API with a short-lived signed link.
-  const r = await fetch(file.api, { headers: headers({ Accept: 'application/octet-stream' }), redirect: 'manual', cache: 'no-store' });
+  const r = await fetch(file.api, { headers: headers(file.api, { Accept: 'application/octet-stream' }), redirect: 'manual', cache: 'no-store' });
   const to = r.headers.get('location');
   if (r.status >= 300 && r.status < 400 && to) return to;
   throw new Error('GitHub gave no download link (' + r.status + ')');

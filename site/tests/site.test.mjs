@@ -1,0 +1,67 @@
+// The site's own small checks. Run with `npm test` (Node's built-in runner; nothing to install).
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+
+process.env.GITHUB_TOKEN = 'a-made-up-token-for-this-test';
+const { latest, downloadUrl, inside, REPO } = await import('../lib/release.ts');
+
+const API = `https://api.github.com/repos/${REPO}/`;
+const FILES = `https://github.com/${REPO}/releases/download/`;
+
+/** Answer the site's questions from `answers` (address → what to say), and note who was told the token. */
+function pretend(answers) {
+  const told = [];
+  globalThis.fetch = async (url, how = {}) => {
+    const h = new Headers(how.headers || {});
+    if (h.get('authorization')) told.push(String(url));
+    const answer = answers[String(url)];
+    if (!answer) return new Response('no', { status: 503 });
+    return typeof answer === 'function' ? answer() : new Response(JSON.stringify(answer), { status: 200 });
+  };
+  return told;
+}
+
+test('the token goes to GitHub\'s API for this repository and nowhere else', async () => {
+  // GitHub's API does not answer, and the list kept beside the release names other addresses.
+  const list = {
+    body: '- Something new\n- ' + 'x'.repeat(5000),
+    assets: [
+      { name: 'Lamma-Faraway-9.9.9-Setup.exe', size: 5, digest: 'sha256:' + 'a'.repeat(64), url: 'https://elsewhere.example/asset/1', browser_download_url: 'https://elsewhere.example/Lamma-Faraway-9.9.9-Setup.exe' },
+      { name: 'Lamma-Faraway-9.9.9.dmg', size: 5, digest: 'sha256:' + 'b'.repeat(64), url: 'https://elsewhere.example/asset/2', browser_download_url: `${FILES}latest/Lamma-Faraway-9.9.9.dmg` },
+      { name: 'Lamma-Faraway-9.9.9-Android.apk', size: 'big', digest: 'not one', url: `${API}releases/assets/3`, browser_download_url: `${FILES}../../../../someone/else/releases/download/latest/x.apk` },
+      'not a file at all',
+    ],
+  };
+  const told = pretend({ [`${FILES}latest/release.json`]: list });
+  const release = await latest();
+  assert.deepEqual(Object.keys(release.files), ['mac-arm'], 'only this repository\'s own release files are offered');
+  const mac = release.files['mac-arm'];
+  assert.equal(mac.api, '');
+  assert.equal(await downloadUrl(mac), `${FILES}latest/Lamma-Faraway-9.9.9.dmg`);
+  assert.equal(await downloadUrl({ ...mac, api: 'https://elsewhere.example/asset/2' }), mac.direct);
+  assert.deepEqual(told, [`${API}releases/tags/latest`], 'the token was sent somewhere else');
+  assert.equal(release.notes.length, 2);
+  assert.ok(release.notes[1].length <= 400);
+});
+
+test('with GitHub answering, a download is the link GitHub signs', async () => {
+  const asset = `${API}releases/assets/42`;
+  const told = pretend({
+    [`${API}releases/tags/latest`]: { body: '', assets: [{ name: 'Lamma-Faraway-1.2.3-Setup.exe', size: 7, digest: 'sha256:' + 'c'.repeat(64), updated_at: 'now', url: asset, browser_download_url: `${FILES}latest/Lamma-Faraway-1.2.3-Setup.exe` }] },
+    [asset]: () => new Response(null, { status: 302, headers: { location: 'https://release-assets.githubusercontent.com/signed' } }),
+  });
+  const release = await latest();
+  assert.equal(release.version, 'v1.2.3');
+  assert.equal(release.files.windows.sha256, 'c'.repeat(64));
+  assert.equal(await downloadUrl(release.files.windows), 'https://release-assets.githubusercontent.com/signed');
+  assert.deepEqual(told, [`${API}releases/tags/latest`, asset]);
+});
+
+test('an address is inside a place only when it really is', () => {
+  assert.ok(inside(`${FILES}latest/a.dmg`, FILES));
+  assert.ok(inside(`${FILES.toUpperCase().replace('HTTPS', 'https')}latest/a.dmg`, FILES));
+  for (const other of [`${FILES}../../../x`, FILES.replace('github.com', 'github.com.elsewhere.example'), FILES.replace('https://', 'https://someone@'), FILES.replace('https', 'http'), 'not an address', 5, null, undefined]) {
+    assert.ok(!inside(other, FILES), String(other));
+  }
+});
+
