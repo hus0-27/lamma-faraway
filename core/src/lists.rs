@@ -14,6 +14,10 @@ use std::path::Path;
 const MAX_LISTS: usize = 40;
 const MAX_ENTRIES: usize = 400;
 const MAX_MEMBERS: usize = 24;
+/// Of those lists, at most this many are shared with any one friend.
+const MAX_WITH_ONE: usize = 12;
+/// A list's, an entry's or a person's id is never longer than this (ours have 16 and 64 letters).
+const MAX_ID: usize = 80;
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Vote {
@@ -152,8 +156,11 @@ impl WatchList {
                 None => {}
             }
         }
+        // Only the list's own people vote, hold a copy or leave.
+        let members = &self.members;
+        let member = |id: &str| members.iter().any(|p| p.id == id);
         for gone in &other.left {
-            if !self.left.contains(gone) {
+            if !self.left.contains(gone) && member(gone) {
                 self.left.push(gone.clone());
             }
         }
@@ -162,7 +169,7 @@ impl WatchList {
             match self.entries.iter_mut().find(|e| e.id == theirs.id) {
                 Some(mine) => {
                     for (who, vote) in &theirs.votes {
-                        if mine.votes.get(who).is_none_or(|v| v.1 < vote.1) {
+                        if member(who) && mine.votes.get(who).is_none_or(|v| v.1 < vote.1) {
                             mine.votes.insert(who.clone(), *vote);
                         }
                     }
@@ -182,25 +189,112 @@ impl WatchList {
                         mine.backdrop.clone_from(&theirs.backdrop);
                     }
                 }
-                None if room => self.entries.push(clean(theirs.clone())),
+                None if room => {
+                    let mut new = theirs.clone();
+                    clean(&mut new);
+                    new.votes.retain(|who, _| member(who));
+                    self.entries.push(new);
+                }
                 None => {}
             }
         }
         for (who, (ids, at)) in &other.has {
-            if self.has.get(who).is_none_or(|(_, mine)| mine < at) {
+            if member(who) && self.has.get(who).is_none_or(|(_, mine)| mine < at) {
                 self.has.insert(who.clone(), (ids.iter().take(MAX_ENTRIES).cloned().collect(), *at));
             }
         }
     }
+
+    /// What `from` says about themselves in their own copy is taken as they say it,
+    /// whatever anyone said about them before: their votes, the copies they hold, and
+    /// that they are still on the list.
+    fn takes_their_word(&mut self, theirs: &WatchList, from: &str) {
+        if !self.members.iter().any(|p| p.id == from) {
+            return;
+        }
+        for entry in &theirs.entries {
+            if let (Some(vote), Some(mine)) = (entry.votes.get(from), self.entries.iter_mut().find(|e| e.id == entry.id)) {
+                mine.votes.insert(from.to_string(), *vote);
+            }
+        }
+        if let Some(has) = theirs.has.get(from) {
+            self.has.insert(from.to_string(), has.clone());
+        }
+        if !theirs.left.iter().any(|id| id == from) {
+            self.left.retain(|id| id != from);
+        }
+    }
+}
+
+fn an_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= MAX_ID
+}
+
+fn cut(text: &mut String, most: usize) {
+    if text.chars().count() > most {
+        *text = text.chars().take(most).collect();
+    }
+}
+
+/// Whether this is a web address to hand a browser: http or https, then a site's name (not
+/// a number on the home network, not this computer), and nothing a person would not see.
+pub fn is_web_address(text: &str) -> bool {
+    let Some(rest) = text.strip_prefix("https://").or_else(|| text.strip_prefix("http://")) else { return false };
+    let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    let name = match host.rsplit_once(':') {
+        Some((name, port)) if !port.is_empty() && port.chars().all(|c| c.is_ascii_digit()) => name,
+        _ => host,
+    };
+    let last = name.rsplit('.').next().unwrap_or_default();
+    name.contains('.')
+        && name.split('.').all(|part| !part.is_empty() && part.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'))
+        && last.chars().any(|c| c.is_ascii_alphabetic())
+        && !text.chars().any(|c| c.is_whitespace() || unseen(c))
+}
+
+/// Marks that change how a line reads without showing themselves: control characters,
+/// switches of writing direction, joins and spaces of no width.
+fn unseen(c: char) -> bool {
+    c.is_control() || matches!(c, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{2069}' | '\u{FEFF}' | '\u{061C}')
+}
+
+/// A friend's copy of a list as it arrived, cut to what a list can honestly hold: ids and
+/// names of a sensible length, only so many people and entries, votes only by its own
+/// people, and no date later than now. `None` when it has no id to go by.
+fn tidied(mut list: WatchList, now: i64) -> Option<WatchList> {
+    if !an_id(&list.id) {
+        return None;
+    }
+    let then = |at: i64| at.clamp(0, now.max(0));
+    cut(&mut list.name, 40);
+    list.name_at = then(list.name_at);
+    let mut seen = std::collections::HashSet::new();
+    list.members.retain(|p| an_id(&p.id) && seen.insert(p.id.clone()));
+    list.members.truncate(MAX_MEMBERS);
+    for person in &mut list.members {
+        cut(&mut person.name, 40);
+    }
+    let WatchList { members, left, entries, has, .. } = &mut list;
+    let member = |id: &str| members.iter().any(|p| p.id == id);
+    let mut seen = std::collections::HashSet::new();
+    left.retain(|id| member(id) && seen.insert(id.clone()));
+    entries.retain(|e| an_id(&e.id));
+    entries.truncate(MAX_ENTRIES);
+    for e in entries.iter_mut() {
+        clean(e);
+        (e.added_at, e.removed_at, e.watched_at) = (then(e.added_at), then(e.removed_at), then(e.watched_at));
+        e.votes = std::mem::take(&mut e.votes).into_iter().filter(|(who, _)| member(who)).map(|(who, (vote, at))| (who, (vote, then(at)))).collect();
+    }
+    *has = std::mem::take(has)
+        .into_iter()
+        .filter(|(who, _)| member(who))
+        .map(|(who, (ids, at))| (who, (ids.into_iter().filter(|id| an_id(id)).take(MAX_ENTRIES).collect(), then(at))))
+        .collect();
+    Some(list)
 }
 
 /// Trim whatever a friend's app sent to sensible sizes.
-fn clean(mut e: Entry) -> Entry {
-    let cut = |s: &mut String, n: usize| {
-        if s.chars().count() > n {
-            *s = s.chars().take(n).collect();
-        }
-    };
+fn clean(e: &mut Entry) {
     cut(&mut e.title, 200);
     cut(&mut e.overview, 1200);
     // Stars are a number from 0 to 10; anything else (not a number at all, say) is no stars.
@@ -208,12 +302,24 @@ fn clean(mut e: Entry) -> Entry {
         e.rating = 0.0;
     }
     cut(&mut e.year, 8);
-    if let Some(s) = &mut e.source {
-        cut(s, 600);
-    }
+    cut(&mut e.added_by, MAX_ID);
     e.genres.truncate(4);
-    e.votes = e.votes.into_iter().take(MAX_MEMBERS).collect();
-    e
+    for genre in &mut e.genres {
+        cut(genre, 40);
+    }
+    // Pictures are TMDB's short paths, and a trailer is YouTube's short name for it.
+    e.poster = e.poster.take().filter(|path| path.len() <= 120);
+    e.backdrop = e.backdrop.take().filter(|path| path.len() <= 120);
+    e.trailer = e.trailer.take().filter(|key| !key.is_empty() && key.len() <= 20 && key.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'));
+    // Where it came from is words, or a web address that really is one: the screens offer
+    // to open whatever begins with "http".
+    e.source = e.source.take().and_then(|mut source| {
+        cut(&mut source, 600);
+        (!source.starts_with("http") || is_web_address(&source)).then_some(source)
+    });
+    while e.votes.len() > MAX_MEMBERS {
+        e.votes.pop_last();
+    }
 }
 
 /// All the lists, kept in the profile folder.
@@ -243,15 +349,29 @@ impl Lists {
 
     /// Take in lists from `from`: only lists they belong to, and only if `me` is in them.
     /// Returns true when something changed.
-    pub fn receive(&mut self, from: &str, me: &str, theirs: Vec<WatchList>) -> bool {
+    ///
+    /// Each copy is first cut to what a list can honestly hold, with no date later than
+    /// `now` (see `tidied`). In a list that is already here, nobody but me speaks for me:
+    /// my votes, the copies I hold and whether I left are mine to say. What `from` says
+    /// about themselves is taken as they say it. For everything else the newest wins.
+    pub fn receive(&mut self, from: &str, me: &str, theirs: Vec<WatchList>, now: i64) -> bool {
         let before = self.all.clone();
         for list in theirs.into_iter().take(MAX_LISTS) {
-            if !list.members.iter().any(|p| p.id == from) || !list.members.iter().any(|p| p.id == me) {
+            let Some(mut list) = tidied(list, now) else { continue };
+            if from == me || !list.members.iter().any(|p| p.id == from) || !list.members.iter().any(|p| p.id == me) {
                 continue;
             }
-            let room = self.all.len() < MAX_LISTS;
+            let room = self.all.len() < MAX_LISTS && self.all.iter().filter(|l| l.members.iter().any(|p| p.id == from)).count() < MAX_WITH_ONE;
             match self.all.iter_mut().find(|l| l.id == list.id) {
-                Some(mine) => mine.merge(&list),
+                Some(mine) => {
+                    list.left.retain(|id| id != me);
+                    list.has.remove(me);
+                    for entry in &mut list.entries {
+                        entry.votes.remove(me);
+                    }
+                    mine.merge(&list);
+                    mine.takes_their_word(&list, from);
+                }
                 None if room && !list.left.contains(&me.to_string()) => {
                     let mut fresh = WatchList::new(list.id.clone(), &list.name, Vec::new(), 0);
                     fresh.merge(&list);
@@ -460,6 +580,9 @@ mod tests {
         Person { id: id.into(), name: id.into(), identity: Identity::default() }
     }
 
+    /// The time the tests take place at.
+    const NOW: i64 = 1_800_000_000;
+
     fn entry(id: &str, at: i64) -> Entry {
         Entry {
             id: id.into(),
@@ -513,11 +636,11 @@ mod tests {
     fn lists_only_come_from_their_members() {
         let mut lists = Lists::default();
         let list = WatchList::new("L".into(), "Us", vec![person("a"), person("me")], 1);
-        assert!(!lists.receive("stranger", "me", vec![list.clone()]));
-        assert!(lists.receive("a", "me", vec![list.clone()]));
+        assert!(!lists.receive("stranger", "me", vec![list.clone()], NOW));
+        assert!(lists.receive("a", "me", vec![list.clone()], NOW));
         assert_eq!(lists.all.len(), 1);
         let other = WatchList::new("M".into(), "Not mine", vec![person("a"), person("b")], 1);
-        assert!(!lists.receive("a", "me", vec![other]));
+        assert!(!lists.receive("a", "me", vec![other], NOW));
     }
 
     /// A friend's copy of a list is taken in as it comes. Whatever is in it, the lists
@@ -537,7 +660,7 @@ mod tests {
             odd.rating = stars;
             theirs.entries.push(odd);
         }
-        lists.receive("a", "me", vec![theirs]);
+        lists.receive("a", "me", vec![theirs], NOW);
         lists.save(&folder).unwrap();
         let back = Lists::load(&folder);
         let _ = std::fs::remove_dir_all(&folder);
@@ -567,6 +690,177 @@ mod tests {
         list.entries[1].rating = 6.5;
         let bytes = postcard::to_stdvec(&list).unwrap();
         assert_eq!(postcard::from_bytes::<WatchList>(&bytes).unwrap(), list);
+    }
+
+    /// Votes, removals and a list's name carry the time they were made, and the newest
+    /// wins. A time far in the future, written by someone else's app, is taken as "now":
+    /// it settles nothing for good.
+    #[test]
+    fn a_time_from_the_future_does_not_win_for_ever() {
+        let mut mine = WatchList::new("L".into(), "Us", vec![person("a"), person("b"), person("me")], 1);
+        mine.entries.push(entry("x", 10));
+        mine.entries.push(entry("y", 11));
+        let mut theirs = mine.clone();
+        theirs.name = "Mine now".into();
+        theirs.name_at = i64::MAX;
+        theirs.entries[0].votes.insert("b".into(), (Vote::Drop, i64::MAX));
+        theirs.entries[1].removed_at = i64::MAX;
+        theirs.entries[1].watched_at = -5;
+        theirs.has.insert("b".into(), (vec!["x".into()], i64::MAX));
+        let mut lists = Lists { all: vec![mine] };
+        assert!(lists.receive("a", "me", vec![theirs], NOW));
+        let list = &lists.all[0];
+        assert_eq!((list.name.as_str(), list.name_at), ("Mine now", NOW));
+        assert_eq!(list.entries[0].votes["b"], (Vote::Drop, NOW));
+        assert_eq!((list.entries[1].removed_at, list.entries[1].watched_at), (NOW, 0));
+        assert_eq!(list.has["b"].1, NOW);
+
+        // A minute later the name is changed here, and b's vote reaches us by way of a: both
+        // are newer than "now" was, so both win.
+        lists.all[0].name = "Us again".into();
+        lists.all[0].name_at = NOW + 60;
+        let mut later = lists.all[0].clone();
+        later.entries[0].votes.insert("b".into(), (Vote::In, NOW + 30));
+        lists.receive("a", "me", vec![later], NOW + 60);
+        assert_eq!(lists.all[0].name, "Us again");
+        assert_eq!(lists.all[0].entries[0].vote_of("b"), Some(Vote::In), "a vote dated in the far future could not be changed any more");
+    }
+
+    /// On my own computer nobody else votes for me, holds copies for me or makes me leave.
+    /// And what a friend says about themselves, straight from their own app, is what counts
+    /// for them, whatever someone else said in their name.
+    #[test]
+    fn everyone_speaks_for_themselves() {
+        let mut mine = WatchList::new("L".into(), "Us", vec![person("a"), person("b"), person("me")], 1);
+        mine.entries.push(entry("x", 10));
+        mine.entries.push(entry("y", 11));
+        mine.entries[0].votes.insert("me".into(), (Vote::In, 20));
+        mine.has.insert("me".into(), (vec!["x".into()], 20));
+        let mut lists = Lists { all: vec![mine.clone()] };
+
+        // a's copy says things in my name and in b's.
+        let mut from_a = mine.clone();
+        from_a.entries[0].votes.insert("me".into(), (Vote::Drop, NOW));
+        from_a.entries[1].votes.insert("me".into(), (Vote::Drop, NOW));
+        from_a.has.insert("me".into(), (vec![], NOW));
+        from_a.left.push("me".into());
+        from_a.entries[0].votes.insert("b".into(), (Vote::Drop, NOW));
+        from_a.left.push("b".into());
+        from_a.left.push("nobody on the list".into());
+        lists.receive("a", "me", vec![from_a], NOW);
+        let list = &lists.all[0];
+        assert_eq!(list.entries[0].vote_of("me"), Some(Vote::In), "someone else changed my vote");
+        assert_eq!(list.entries[1].vote_of("me"), None, "someone else voted for me");
+        assert_eq!(list.has["me"].0, ["x"], "someone else said which films I have");
+        assert!(list.includes("me"), "someone else made me leave the list");
+        assert_eq!((list.entries[0].vote_of("b"), list.includes("b")), (Some(Vote::Drop), false), "what a says about b counts until b says otherwise");
+        assert_eq!(list.left, ["b"]);
+
+        // b's own copy, from b: an older vote than the one a wrote, and b has not left.
+        let mut from_b = mine.clone();
+        from_b.entries[0].votes.insert("b".into(), (Vote::In, 30));
+        from_b.has.insert("b".into(), (vec!["y".into()], 30));
+        lists.receive("b", "me", vec![from_b], NOW + 5);
+        let list = &lists.all[0];
+        assert_eq!(list.entries[0].votes["b"], (Vote::In, 30), "b's own word about b's vote did not count");
+        assert!(list.includes("b"), "b was still off the list after b's own app said otherwise");
+        assert_eq!(list.has["b"].0, ["y"]);
+        assert_eq!(list.entries[0].vote_of("me"), Some(Vote::In));
+
+        // When b does leave, b's own word is taken too.
+        let mut from_b = lists.all[0].clone();
+        from_b.left.push("b".into());
+        lists.receive("b", "me", vec![from_b], NOW + 6);
+        assert!(!lists.all[0].includes("b"));
+    }
+
+    /// Whatever a copy holds, what is kept of it has a size: ids and names of a sensible
+    /// length, votes only by the list's own people, pictures and trailers that are what
+    /// they say, and a source that is words or a real web address.
+    #[test]
+    fn a_copy_is_cut_to_what_a_list_can_hold() {
+        let mine = WatchList::new("L".into(), "Us", vec![person("a"), person("me")], 1);
+        let mut lists = Lists { all: vec![mine.clone()] };
+        let long = "x".repeat(100_000);
+        let mut theirs = mine.clone();
+        theirs.name = long.clone();
+        theirs.name_at = 5;
+        theirs.members.push(person(&long));
+        theirs.members[0].name = long.clone();
+        theirs.left.push(long.clone());
+        theirs.entries.push(entry(&long, 10));
+        let mut odd = entry("odd", 11);
+        (odd.poster, odd.backdrop, odd.trailer) = (Some(long.clone()), Some(long.clone()), Some("dQw4w9WgXcQ&list=x".into()));
+        (odd.added_by, odd.genres) = (long.clone(), vec![long.clone(); 9]);
+        odd.source = Some("http-or-so it says".into());
+        for n in 0..500 {
+            odd.votes.insert(format!("voter-{n}-{long}"), (Vote::In, 5));
+        }
+        odd.votes.insert("a".into(), (Vote::In, 5));
+        theirs.entries.push(odd);
+        let mut fine = entry("fine", 12);
+        (fine.poster, fine.trailer, fine.source) = (Some("/kqjL17yufvn9OVLyXYpvtyrFfak.jpg".into()), Some("dQw4w9WgXcQ".into()), Some("https://www.tiktok.com/@someone/video/1".into()));
+        theirs.entries.push(fine.clone());
+        for n in 0..300 {
+            theirs.has.insert(format!("holder-{n}"), (vec![long.clone()], 5));
+        }
+        theirs.has.insert("a".into(), (vec!["fine".into(), long.clone()], 5));
+        assert!(lists.receive("a", "me", vec![theirs], NOW));
+
+        let list = &lists.all[0];
+        assert_eq!(list.name.chars().count(), 40);
+        assert_eq!(list.members.len(), 2);
+        assert!(list.left.is_empty());
+        assert_eq!(list.entries.iter().map(|e| e.id.as_str()).collect::<Vec<_>>(), ["odd", "fine"]);
+        let odd = &list.entries[0];
+        assert_eq!((odd.poster.as_ref(), odd.backdrop.as_ref(), odd.trailer.as_ref(), odd.source.as_ref()), (None, None, None, None));
+        assert_eq!((odd.added_by.len(), odd.genres.len(), odd.genres[0].len()), (MAX_ID, 4, 40));
+        assert_eq!(odd.votes.keys().collect::<Vec<_>>(), ["a"]);
+        assert_eq!(list.entries[1], fine);
+        assert_eq!(list.has.keys().collect::<Vec<_>>(), ["a"]);
+        assert_eq!(list.has["a"].0, ["fine"]);
+        let kept = serde_json::to_string(&lists).unwrap().len();
+        assert!(kept < 4000, "{kept} bytes were kept of a copy that says very little");
+    }
+
+    /// One friend shares a dozen lists with you at most, so their app cannot use up all
+    /// the room there is for lists.
+    #[test]
+    fn one_friend_brings_only_so_many_lists() {
+        let mut lists = Lists::default();
+        let copies: Vec<WatchList> = (0..30).map(|n| WatchList::new(format!("list-{n}"), "More", vec![person("a"), person("me")], 1)).collect();
+        lists.receive("a", "me", copies, NOW);
+        assert_eq!(lists.all.len(), MAX_WITH_ONE);
+        // Another friend's list still finds room, and a known list is still kept up to date.
+        let other = WatchList::new("theirs".into(), "Film club", vec![person("b"), person("me")], 1);
+        let mut known = lists.all[0].clone();
+        known.entries.push(entry("x", 10));
+        assert!(lists.receive("b", "me", vec![other], NOW));
+        assert!(lists.receive("a", "me", vec![known], NOW));
+        assert_eq!((lists.all.len(), lists.all[0].entries.len()), (MAX_WITH_ONE + 1, 1));
+    }
+
+    #[test]
+    fn only_a_real_web_address_is_one() {
+        for good in ["https://www.tiktok.com/@a/video/1?x=1#t", "http://youtu.be/abc", "https://letterboxd.com/film/past-lives/", "https://example.org:8443/a"] {
+            assert!(is_web_address(good), "{good}");
+        }
+        for bad in [
+            "http",
+            "httpfile.html",
+            "http:/one-slash.com",
+            "https://",
+            "https://localhost/x",
+            "http://192.168.1.1/reboot",
+            "https://[::1]/",
+            "https://tiktok.com@elsewhere.example/",
+            "https://exa mple.com/",
+            "https://example.com/a\u{202e}gpj.exe",
+            "https://example.com/\n",
+            "the long ridge",
+        ] {
+            assert!(!is_web_address(bad), "{bad:?}");
+        }
     }
 
     #[test]

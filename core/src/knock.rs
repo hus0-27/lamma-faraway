@@ -48,6 +48,31 @@ const MAX_BYTES: usize = 1024 * 1024;
 /// a knock can carry a megabyte of lists, and one that never stops is not taken in each time.
 const KNOCKS_AT_ONCE: f32 = 12.0;
 const ONE_MORE_KNOCK_EVERY: Duration = Duration::from_secs(3);
+/// Room for the lists in one knock or answer; the rest is for the greeting itself.
+const LISTS_BYTES: usize = MAX_BYTES - 64 * 1024;
+
+/// The lists that go into one knock or answer: all of them, nearly always. If they would
+/// make it larger than a friend's Lamma takes (a list grown very large), the smaller ones
+/// go and the others wait, so that friends still find each other.
+fn fitting(lists: Vec<WatchList>, room: usize) -> Vec<WatchList> {
+    let size = |list: &WatchList| postcard::to_stdvec(list).map_or(usize::MAX, |bytes| bytes.len());
+    let sizes: Vec<usize> = lists.iter().map(size).collect();
+    if sizes.iter().fold(0usize, |sum, size| sum.saturating_add(*size)) <= room {
+        return lists;
+    }
+    let mut smallest_first: Vec<usize> = (0..lists.len()).collect();
+    smallest_first.sort_by_key(|at| sizes[*at]);
+    let mut left = room;
+    let mut going = vec![false; lists.len()];
+    for at in smallest_first {
+        if sizes[at] > left {
+            break;
+        }
+        left -= sizes[at];
+        going[at] = true;
+    }
+    lists.into_iter().zip(going).filter_map(|(list, goes)| goes.then_some(list)).collect()
+}
 
 /// Who may knock, and what they are told.
 #[derive(Debug, Default)]
@@ -130,7 +155,7 @@ impl ProtocolHandler for Door {
                         postcard::to_stdvec(&status)
                     }
                     Ok(Knock::Lists { lists }) => {
-                        let ours = self.share.lists_for(&from);
+                        let ours = fitting(self.share.lists_for(&from), LISTS_BYTES);
                         self.out.emit(NetEvent::Knocked { from: from.clone() });
                         if !lists.is_empty() {
                             self.out.emit(NetEvent::Lists { from, lists });
@@ -156,6 +181,7 @@ impl ProtocolHandler for Door {
 /// can't be reached or don't answer.
 pub async fn knock(endpoint: &Endpoint, friend: EndpointId, invite: Option<(String, String)>, lists: Vec<WatchList>) -> Option<(Status, Vec<WatchList>)> {
     let with_lists = invite.is_none() && !lists.is_empty();
+    let lists = fitting(lists, LISTS_BYTES);
     let ask = match invite {
         Some((film, invite)) => Knock::Invite { film, invite },
         None if with_lists => Knock::Lists { lists },
@@ -195,5 +221,23 @@ mod tests {
 
         let usual = FriendShare::default();
         assert!((0..1000u64).all(|round| usual.answers(friend, start + Duration::from_secs(30 * round))));
+    }
+
+    /// A list grown too large for one knock does not keep friends from finding each other:
+    /// the knock goes with the lists that fit, in the order they were.
+    #[test]
+    fn a_knock_goes_even_when_a_list_has_grown_too_large() {
+        let list = |id: &str, letters: usize| {
+            let mut list = WatchList::new(id.into(), "Us", Vec::new(), 1);
+            list.name = "n".repeat(letters);
+            list
+        };
+        let all = vec![list("small", 100), list("huge", 2 * MAX_BYTES), list("middling", 300_000), list("large", 600_000)];
+        let ids = |lists: &[WatchList]| lists.iter().map(|l| l.id.clone()).collect::<Vec<_>>();
+        assert_eq!(ids(&fitting(all[..1].to_vec(), LISTS_BYTES)), ["small"]);
+        let going = fitting(all.clone(), LISTS_BYTES);
+        assert_eq!(ids(&going), ["small", "middling", "large"]);
+        assert!(postcard::to_stdvec(&Knock::Lists { lists: going }).unwrap().len() < MAX_BYTES);
+        assert_eq!(ids(&fitting(all, 400_000)), ["small", "middling"]);
     }
 }

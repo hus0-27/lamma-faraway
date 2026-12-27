@@ -97,6 +97,15 @@ plugs in).
   one every ten seconds, so nobody's program can swap the room's subtitles over
   and over. The sixteen newest shared subtitle files are kept in the computer's
   temporary folder; older ones are cleared away when a new one arrives.
+- Watch lists: a friend's copy of a list is cut to size before it is taken in
+  (names, ids, up to 400 films and 24 people, votes only by the list's own
+  people), and no date in it counts as later than now, so nothing is settled
+  for good. On your own computer nobody else votes for you, says which films
+  you have or makes you leave a list; and what a friend says about themselves,
+  straight from their own Lamma, is what counts for them. One friend shares at
+  most 12 lists with you. A film's "where it came from" opens only when it is a
+  real web address. When a list has grown too large for one knock, the smaller
+  lists go and friends still find each other.
 - Subtitles: add a subtitle file and everyone in the room gets it; each
   person picks their own track and sound track. A shared file has to read as
   subtitles (.srt, .vtt, .ass, .ssa, .sub): another kind of file that only has

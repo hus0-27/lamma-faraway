@@ -1814,7 +1814,7 @@ impl Session {
                     self.net_error = Some(error);
                 }
                 NetEvent::Lists { from, lists } => {
-                    if self.friends.get(&from).is_some() && self.lists.receive(&from, &self.me.clone(), lists) {
+                    if self.friends.get(&from).is_some() && self.lists.receive(&from, &self.me.clone(), lists, chrono::Utc::now().timestamp()) {
                         self.lists_changed(false);
                     }
                 }
