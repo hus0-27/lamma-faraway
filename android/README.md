@@ -36,6 +36,7 @@ The tests run on a computer:
 | `rust/src/friends.rs` | friends on Home, the sheet about one, asking them over |
 | `rust/src/invite.rs` | a friend's invitation: the full-screen scene, and ringing while Lamma is off the screen |
 | `app/.../MainActivity.java` | the window: files, sharing, typing, turning the screen |
+| `app/.../Door.java` | which files Lamma takes from another app: only Android's "content://" addresses, never a plain path, never something Lamma keeps. `tests/phone_door.rs` (the project's own tests) keeps it in the way |
 | `app/.../RoomService.java` | keeps a room open in the background, with the film's buttons on a notification |
 | `app/.../WaitService.java` | keeps Lamma reachable outside a room, so friends can ask you over |
 | `app/.../Invitation.java` | rings: the invitation's notification, and the way in front of the lock screen |

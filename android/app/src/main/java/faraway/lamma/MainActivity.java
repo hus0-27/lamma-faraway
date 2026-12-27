@@ -9,6 +9,7 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
+import android.content.pm.ProviderInfo;
 import android.database.Cursor;
 import android.graphics.Insets;
 import android.graphics.Typeface;
@@ -21,6 +22,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.Parcelable;
 import android.provider.DocumentsContract;
 import android.provider.OpenableColumns;
 import android.provider.Settings;
@@ -129,13 +131,19 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
     /** What opened the app: a tapped invite link fills in the join sheet, a shared file goes to the room. */
     private void arrived(Intent intent) {
         if ((intent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return;
-        if (intent.hasExtra(Invitation.FROM)) Native.called(intent.getStringExtra(Invitation.FROM));
-        if (Intent.ACTION_VIEW.equals(intent.getAction()) && intent.getData() != null) Native.invite(intent.getDataString());
-        if (Intent.ACTION_SEND.equals(intent.getAction())) {
-            Uri shared = intent.getParcelableExtra(Intent.EXTRA_STREAM);
-            String words = intent.getStringExtra(Intent.EXTRA_TEXT);
-            if (shared != null) new Thread(() -> bringFile(shared)).start();
-            else if (words != null) Native.shared(words);
+        try {
+            if (intent.hasExtra(Invitation.FROM)) Native.called(intent.getStringExtra(Invitation.FROM));
+            if (Intent.ACTION_VIEW.equals(intent.getAction()) && intent.getData() != null) Native.invite(intent.getDataString());
+            if (Intent.ACTION_SEND.equals(intent.getAction())) {
+                // Another app filled this in: what it calls a file may be anything.
+                Parcelable shared = intent.getParcelableExtra(Intent.EXTRA_STREAM);
+                String words = intent.getStringExtra(Intent.EXTRA_TEXT);
+                if (shared instanceof Uri) new Thread(() -> bringFile((Uri) shared)).start();
+                else if (words != null) Native.shared(words);
+            }
+        } catch (RuntimeException e) {
+            // What another app sent cannot be read at all: then nothing arrived.
+            Log.w("Lamma", "what arrived could not be read: " + e.getClass().getSimpleName());
         }
     }
 
@@ -472,6 +480,11 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
 
     /** Copies a small file (subtitles, scenes to skip) to where Rust can read it, under its own name. */
     private void bringFile(Uri from) {
+        if (!mayTake(from)) {
+            Log.w("Lamma", "a file that is not the other app's to give was not taken");
+            Native.file("");
+            return;
+        }
         File folder = new File(getCacheDir(), "files"), to = new File(folder, nameOf(from, "subtitles.srt"));
         folder.mkdirs();
         try (InputStream in = getContentResolver().openInputStream(from); OutputStream out = new FileOutputStream(to)) {
@@ -484,6 +497,13 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
             return;
         }
         Native.file(to.getPath());
+    }
+
+    /** Whether a file may be taken by this address: see Door. Android is asked whose the address is. */
+    private boolean mayTake(Uri file) {
+        String keeper = file.getAuthority();
+        ProviderInfo found = keeper == null ? null : getPackageManager().resolveContentProvider(Door.bare(keeper), 0);
+        return Door.lets(file.getScheme(), keeper, found == null ? null : found.packageName, getPackageName());
     }
 
     private void paste() {
