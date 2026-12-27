@@ -5,3 +5,5 @@
 #   cargo run --release -p lamma_core --example seal -- new-keys ~/lamma-keys
 #
 # which also writes the two lines here. A build with no lines below never offers an update.
+872e459e1479471a6bca3adb331dfb7821bdee9bd0372d5bd6f5ae4c3bc823e9
+07ac0439316569a3a85b5e4a0a1cf1b2b7bf87f2dbd2bbf99688314bb626337b
