@@ -247,7 +247,9 @@ pub fn film_name(offered: &str) -> String {
     if name.trim_matches('.').trim().is_empty() {
         return "movie.mkv".to_string();
     }
-    let ending = name.rsplit_once('.').map(|(_, ending)| ending.to_ascii_lowercase());
+    // A name is something before a dot and an ending after it: ".mkv" alone is a hidden
+    // file with no ending at all.
+    let ending = name.rsplit_once('.').filter(|(before, _)| !before.trim_matches(['.', ' ']).is_empty()).map(|(_, ending)| ending.to_ascii_lowercase());
     if !ending.is_some_and(|ending| VIDEO.contains(&ending.as_str())) {
         name.push_str(".mkv");
     }
@@ -796,6 +798,7 @@ mod tests {
         assert_eq!(film_name("Film.exe"), "Film.exe.mkv");
         assert_eq!(film_name("Film"), "Film.mkv");
         assert_eq!(film_name("..."), "movie.mkv");
+        assert_eq!(film_name(".mkv"), ".mkv.mkv");
         // The names Windows keeps for itself are not used as they are.
         assert_eq!(film_name("CON.mkv"), "_CON.mkv");
         assert_eq!(film_name("nul"), "_nul.mkv");
