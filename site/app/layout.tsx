@@ -13,7 +13,7 @@ export const metadata: Metadata = {
   title: { default: 'Lamma Faraway · so what we watching', template: '%s · Lamma Faraway' },
   description: blurb,
   icons: { icon: '/favicon.svg', apple: '/apple-touch-icon.png' },
-  openGraph: { siteName: 'Lamma Faraway', title: 'Lamma Faraway · so what we watching', description: blurb, images: [{ url: '/api/og?home=1', width: 1200, height: 630 }], type: 'website' },
+  openGraph: { siteName: 'Lamma Faraway', title: 'Lamma Faraway · so what we watching', description: blurb, images: [{ url: '/api/og?home=2', width: 1200, height: 630 }], type: 'website' },
   twitter: { card: 'summary_large_image' },
 };
 export const viewport: Viewport = { themeColor: '#0E0D12', colorScheme: 'dark' };

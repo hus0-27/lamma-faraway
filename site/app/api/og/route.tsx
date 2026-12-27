@@ -35,12 +35,13 @@ export async function GET(req: Request) {
   if (u.searchParams.get('home')) {
     return new ImageResponse(
       <div style={{ width: 1200, height: 630, display: 'flex', position: 'relative', background: NIGHT, fontFamily: family }}>
-        <img src={land} width={1200} height={670} style={{ position: 'absolute', left: 0, top: -20, width: 1200, height: 670, objectFit: 'cover' }} />
-        <div style={{ position: 'absolute', left: 0, top: 0, width: 1200, height: 630, background: 'linear-gradient(90deg, rgba(14,13,18,.88) 0%, rgba(14,13,18,.35) 55%, rgba(14,13,18,0) 100%)' }} />
-        <div style={{ position: 'absolute', left: 72, top: 0, height: 630, width: 640, display: 'flex', flexDirection: 'column', justifyContent: 'center', color: CREAM }}>
+        <img src={land} width={1200} height={670} style={{ position: 'absolute', left: 0, top: -40, width: 1200, height: 670, objectFit: 'cover' }} />
+        <div style={{ position: 'absolute', left: 0, top: 0, width: 1200, height: 630, background: 'linear-gradient(0deg, rgba(14,13,18,.96) 0%, rgba(14,13,18,.82) 28%, rgba(14,13,18,0) 52%)' }} />
+        {/* On the seats, where nobody's face is. */}
+        <div style={{ position: 'absolute', left: 64, bottom: 46, width: 1072, display: 'flex', flexDirection: 'column', color: CREAM }}>
           <div style={{ fontSize: 28, fontWeight: 600, color: AMBER, display: 'flex' }}>Lamma Faraway</div>
-          <div style={{ fontSize: 80, fontWeight: 600, lineHeight: 1, letterSpacing: '-0.04em', marginTop: 18, display: 'flex' }}>so what we watching</div>
-          <div style={{ fontSize: 30, fontWeight: 500, lineHeight: 1.35, marginTop: 24, color: '#E4DDEE', display: 'flex' }}>Your own films, together, on the same second.</div>
+          <div style={{ fontSize: 76, fontWeight: 600, lineHeight: 1, letterSpacing: '-0.04em', marginTop: 10, display: 'flex' }}>so what we watching</div>
+          <div style={{ fontSize: 30, fontWeight: 500, lineHeight: 1.35, marginTop: 14, color: '#E4DDEE', display: 'flex' }}>Your own films, together, on the same second.</div>
         </div>
       </div>,
       { width: 1200, height: 630, fonts, headers: cache },

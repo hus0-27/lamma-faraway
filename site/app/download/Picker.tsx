@@ -8,6 +8,7 @@ import { SendLink } from '@/components/SendLink';
 import type { Os } from '@/lib/os';
 import type { Kind, PublicRelease } from '@/lib/release';
 import { mb, REPO_URL } from '@/lib/site';
+import { Wallpapers } from './Wallpapers';
 
 // The sky painting is 1412 × 789; the TV's screen sits here in it.
 const W = 1412, SCREEN = { x: 616, y: 148, w: 149, h: 120 };
@@ -189,6 +190,8 @@ export function Picker({ release, os: guess, soon, error }: { release: PublicRel
           </ul>
           <p className="tc mt-5">{release?.version ? `Version ${release.version} · ` : ''}<a href={`${REPO_URL}/releases`} className="inline-flex min-h-[44px] items-center underline underline-offset-4">all releases</a></p>
         </section>
+
+        <Wallpapers />
       </div>
     </main>
   );
