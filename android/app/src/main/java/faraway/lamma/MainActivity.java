@@ -22,6 +22,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.provider.DocumentsContract;
 import android.provider.OpenableColumns;
 import android.provider.Settings;
@@ -81,8 +82,12 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
     /** Turned by a button: sideways (true), upright (false), or not (null). */
     private Boolean wanted;
     private OrientationEventListener turned;
-    /** Over everything, until Rust has drawn its first picture. */
+    /** Over everything until Rust has drawn its first picture, and for half a second at least, as on the computer. */
     private volatile ImageView painting;
+    private static final long PAINTING_STAYS = 500;
+    /** When Android's own start icon began to make room for the painting. */
+    private long paintingSeen;
+    private boolean drawn;
 
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
@@ -96,6 +101,7 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
         // Not over a friend's invitation, and not again while Lamma still runs.
         if (saved == null && !greeted && !getIntent().hasExtra(Invitation.FROM)) painting = painting();
         greeted = true;
+        afterTheIcon();
         Native.app = getApplicationContext();
         Native.init(Native.app, getFilesDir().getPath());
 
@@ -159,10 +165,26 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
         return view;
     }
 
-    /** Rust's first picture is there: away with the painting. */
+    /** Android's icon covers the painting at first. It fades, and the half second counts from there. */
+    private void afterTheIcon() {
+        if (painting == null || Build.VERSION.SDK_INT < 31) return;
+        getSplashScreen().setOnExitAnimationListener(icon -> {
+            paintingSeen = SystemClock.uptimeMillis();
+            icon.animate().alpha(0f).setDuration(120).withEndAction(icon::remove);
+        });
+    }
+
+    /** Rust's first picture is there: away with the painting, once it has been seen. */
     private void uncover() {
         ImageView view = painting;
         if (view == null) return;
+        // Without an icon it has been in sight since about now.
+        if (paintingSeen == 0) paintingSeen = SystemClock.uptimeMillis();
+        long left = paintingSeen + PAINTING_STAYS - SystemClock.uptimeMillis();
+        if (left > 0) {
+            later.postDelayed(this::uncover, left);
+            return;
+        }
         painting = null;
         view.animate().alpha(0f).setDuration(300).withEndAction(() -> ((FrameLayout) view.getParent()).removeView(view));
     }
@@ -236,7 +258,10 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
 
     @Override public void onDrawFrame(GL10 gl) {
         int wait = Native.draw();
-        if (painting != null) later.post(this::uncover);
+        if (painting != null && !drawn) {
+            drawn = true;
+            later.post(this::uncover);
+        }
         if (wait == 0) {
             surface.requestRender();
         } else if (wait > 0) {
