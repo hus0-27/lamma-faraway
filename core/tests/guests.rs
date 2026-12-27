@@ -357,3 +357,29 @@ fn where_nothing_proves_who_opened_the_room_the_first_crown_stays() {
     assert!(ben.covered.is_none(), "someone who did not open the room covered the picture");
 }
 
+
+/// What a room tells a newcomer is heard by everyone in it. So when a crowd comes in at the
+/// same moment, each app says it once for the first and once more for the rest, not once
+/// for every one of them.
+#[test]
+fn a_crowd_coming_in_is_told_about_the_room_together() {
+    let (mut ana, mut ben) = (person("Ana"), person("Ben"));
+    let invite = room(&mut ana, &mut ben, "crowd");
+    let (wendy, _) = guest(&invite, Some("Wendy"));
+    a_moment(&mut ana, &mut ben);
+    a_moment(&mut ana, &mut ben);
+    while wendy.events.try_recv().is_ok() {}
+
+    // From here on Ben hears what this test says: twenty people take a seat in one moment.
+    let (arrive, events) = std::sync::mpsc::channel();
+    ben.net.events = events;
+    for n in 0..20 {
+        arrive.send(NetEvent::Message { from: format!("one-of-the-crowd-{n}"), body: seat(&format!("Guest {n}")), at: Instant::now(), signed: true }).unwrap();
+    }
+    let start = Instant::now();
+    until("the crowd to be told", &mut ana, &mut ben, |_, _| start.elapsed() > Duration::from_millis(4500));
+    assert!(ben.members.len() >= 21, "the crowd took its seats");
+    let me = ben.me.clone();
+    let told = std::iter::from_fn(|| wendy.events.try_recv().ok()).filter(|event| matches!(event, NetEvent::Message { from, body: Body::Host { .. }, .. } if *from == me)).count();
+    assert_eq!(told, 2, "Ben told the room about itself {told} times for one crowd");
+}

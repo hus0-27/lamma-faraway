@@ -193,6 +193,11 @@ pub enum Link {
 /// in case their seat is on its way.
 const WAIT_FOR_A_SEAT: Duration = Duration::from_secs(5);
 const KEPT_BEFORE_A_SEAT: usize = 64;
+/// Newcomers are told about the room together, at most this often. What is told to one is
+/// heard by everyone, so a crowd coming in must not make every app repeat it for each.
+const GREET_EVERY: Duration = Duration::from_secs(3);
+/// How many people's names are kept for coming back to a room, and for the history.
+const ROOM_PEOPLE: usize = 48;
 
 fn is_an_act(body: &Body) -> bool {
     matches!(body, Body::Chat { .. } | Body::Reaction { .. } | Body::Moment { .. } | Body::Play | Body::Pause | Body::Seek { .. } | Body::SyncNow | Body::Settings(_) | Body::SkipIntro { .. } | Body::NextEpisode { .. } | Body::Cover { .. })
@@ -373,6 +378,11 @@ pub struct Session {
     pub troubled: HashMap<String, Trouble>,
     /// People in this room on a Lamma from before messages were signed, already told about.
     pub older_noticed: std::collections::HashSet<String>,
+    /// Someone new took a seat and has not been told about the room yet; when the room was last told.
+    greet_due: bool,
+    last_greeting: Option<Instant>,
+    /// People who became friends in this room: one evening makes only so many (see `places`).
+    new_friends: usize,
     /// What someone without a seat in the room said, kept for a moment in case their seat is
     /// on its way (their first hello can arrive after their first words): (who, what, when, signed).
     pub before_a_seat: std::collections::VecDeque<(String, Body, Instant, bool)>,
@@ -546,6 +556,9 @@ impl Session {
             outbox: Vec::new(),
             troubled: Default::default(),
             older_noticed: Default::default(),
+            greet_due: false,
+            last_greeting: None,
+            new_friends: 0,
             before_a_seat: Default::default(),
             waiting_for: Vec::new(),
             accent_by: None,
@@ -939,6 +952,13 @@ impl Session {
             .collect();
         if !together.is_empty() {
             for (id, name, identity) in &together {
+                // One evening makes only as many new friends as a room holds.
+                if self.friends.get(id).is_none() {
+                    if self.new_friends >= crate::places::MOST {
+                        continue;
+                    }
+                    self.new_friends += 1;
+                }
                 self.friends.note(id, name, *identity, &film, now);
                 if let Some(code) = self.addr_hints.get(id) {
                     self.friends.set_hint(id, code);
@@ -1426,6 +1446,7 @@ impl Session {
                     self.room_people.clear();
                     self.older_noticed.clear();
                     self.before_a_seat.clear();
+                    (self.greet_due, self.last_greeting, self.new_friends) = (false, None, 0);
                     self.unread = 0;
                     // Everyone enters a room through the lobby, paused, even if a
                     // movie was playing here. That way nobody is ever playing on
@@ -1499,44 +1520,15 @@ impl Session {
                                     self.before_a_seat.push_back((who, body, at, signed));
                                 }
                             }
-                            self.room_people.insert(from.clone(), self.members[&from].name.clone());
-                            self.remember_room();
-                            // Introduce ourselves to the newcomer right away,
-                            // and tell them what we're watching.
-                            self.send_presence();
-                            // Only someone on the room's film says what it is (see `speaks_for_film`).
-                            if !self.speaks_for_film() {
-                            } else if let Some(card) = &self.show {
-                                self.net.send(Cmd::Send(Body::Show(card.clone())));
-                            } else if let Some(card) = &self.movie {
-                                self.net.send(Cmd::Send(Body::Movie(card.clone())));
+                            if self.room_people.len() < ROOM_PEOPLE {
+                                self.room_people.insert(from.clone(), self.members[&from].name.chars().take(40).collect());
+                                self.remember_room();
                             }
-                            if let Some(intro) = self.intro() {
-                                self.net.send(Cmd::Send(Body::Intro { start: intro.start, length: intro.length }));
-                            }
-                            if let Some(host) = &self.room_host {
-                                self.net.send(Cmd::Send(Body::Host { id: host.clone() }));
-                            }
-                            if let Some((id, proof)) = &self.opened {
-                                self.net.send(Cmd::Send(Body::OpenedBy { id: id.clone(), proof: proof.clone() }));
-                            }
-                            if let Some(code) = self.my_addr_code() {
-                                self.net.send(Cmd::Send(Body::Address { code }));
-                            }
-                            self.send_skips();
-                            if self.covered.is_some() && self.is_owner() {
-                                self.net.send(Cmd::Send(Body::Cover { on: true }));
-                            }
-                            if !self.last_places.is_empty() {
-                                let places = self.last_places.iter().map(|p| (p.id.clone(), p.who.clone(), p.identity, p.at, p.when)).collect();
-                                self.net.send(Cmd::Send(Body::LastPlaces { places }));
-                            }
-                            if let Some(position) = self.start_at {
-                                self.net.send(Cmd::Send(Body::StartAt { position }));
-                            }
-                            self.send_subtitle();
-                            if self.room.rev > 0 {
-                                self.net.send(Cmd::Send(Body::Settings(self.room.clone())));
+                            // Introduce ourselves to the newcomer, and tell them about the room:
+                            // right away, or with the others who come in at the same moment.
+                            self.greet_due = true;
+                            if self.last_greeting.is_none_or(|at| at.elapsed() >= GREET_EVERY) {
+                                self.greet();
                             }
                         }
                         if new_file {
@@ -1888,6 +1880,9 @@ impl Session {
                     eprintln!("[{}] {}", self.name, all.join(" "));
                 }
             }
+            if self.greet_due && self.last_greeting.is_none_or(|at| at.elapsed() >= GREET_EVERY) {
+                self.greet();
+            }
             // Leaving says goodbye. Someone silent has connection trouble and keeps their seat;
             // only after a long silence are they taken to have gone (the app crashed, say).
             let share = self.net.share.clone();
@@ -1899,11 +1894,72 @@ impl Session {
                 }
                 here
             });
+            self.forget_who_left();
             self.watch_connections();
             self.maybe_start();
         }
         self.mind_skips();
         self.tend_friends();
+    }
+
+    /// Tell whoever just took a seat who we are and what this room is watching. Everyone in
+    /// the room hears it, so newcomers who arrive together are told together (`GREET_EVERY`).
+    fn greet(&mut self) {
+        self.greet_due = false;
+        self.last_greeting = Some(Instant::now());
+        self.send_presence();
+        // Only someone on the room's film says what it is (see `speaks_for_film`).
+        if !self.speaks_for_film() {
+        } else if let Some(card) = &self.show {
+            self.net.send(Cmd::Send(Body::Show(card.clone())));
+        } else if let Some(card) = &self.movie {
+            self.net.send(Cmd::Send(Body::Movie(card.clone())));
+        }
+        if let Some(intro) = self.intro() {
+            self.net.send(Cmd::Send(Body::Intro { start: intro.start, length: intro.length }));
+        }
+        if let Some(host) = &self.room_host {
+            self.net.send(Cmd::Send(Body::Host { id: host.clone() }));
+        }
+        if let Some((id, proof)) = &self.opened {
+            self.net.send(Cmd::Send(Body::OpenedBy { id: id.clone(), proof: proof.clone() }));
+        }
+        if let Some(code) = self.my_addr_code() {
+            self.net.send(Cmd::Send(Body::Address { code }));
+        }
+        self.send_skips();
+        if self.covered.is_some() && self.is_owner() {
+            self.net.send(Cmd::Send(Body::Cover { on: true }));
+        }
+        if !self.last_places.is_empty() {
+            let places = self.last_places.iter().map(|p| (p.id.clone(), p.who.clone(), p.identity, p.at, p.when)).collect();
+            self.net.send(Cmd::Send(Body::LastPlaces { places }));
+        }
+        if let Some(position) = self.start_at {
+            self.net.send(Cmd::Send(Body::StartAt { position }));
+        }
+        self.send_subtitle();
+        if self.room.rev > 0 {
+            self.net.send(Cmd::Send(Body::Settings(self.room.clone())));
+        }
+    }
+
+    /// What is kept about each person in the room goes with them once enough of it has
+    /// piled up, so a crowd passing through leaves nothing behind.
+    fn forget_who_left(&mut self) {
+        let most = self.members.len() + 2 * crate::places::MOST;
+        if self.last_act.len() > most {
+            self.last_act.retain(|id, _| self.members.contains_key(id));
+        }
+        if self.heard_cards.len() > most {
+            self.heard_cards.retain(|id, _| self.members.contains_key(id) || self.room_host.as_ref() == Some(id));
+        }
+        if self.addr_hints.len() > most {
+            self.addr_hints.retain(|id, _| self.members.contains_key(id));
+        }
+        if self.older_noticed.len() > most {
+            self.older_noticed.retain(|id| self.members.contains_key(id));
+        }
     }
 
     /// Is this person the room's owner (the crown)? Alone in a room, you are.

@@ -10,6 +10,9 @@ use std::path::Path;
 
 /// Watching the same film again within this many seconds is the same evening.
 const SAME_EVENING: i64 = 6 * 3600;
+/// The list holds this many friends. Someone new is not added to a full list (forget
+/// someone first); nobody is ever dropped from it to make room.
+pub const MOST: usize = 500;
 
 /// One film watched together, with when it was last watched.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -86,6 +89,7 @@ impl Friends {
     pub fn note(&mut self, id: &str, name: &str, identity: Identity, film: &Film, time: i64) {
         let index = match self.list.iter().position(|f| f.id == id) {
             Some(index) => index,
+            None if self.list.len() >= MOST => return,
             None => {
                 self.list.push(Friend { id: id.to_string(), name: name.to_string(), identity, first: time, last: time, films: Vec::new(), hint: None, signs: false });
                 self.list.len() - 1

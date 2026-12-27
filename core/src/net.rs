@@ -18,6 +18,7 @@ use n0_future::StreamExt;
 use serde::{Deserialize, Serialize};
 use crate::fetch::{self, Download, FileServer, FileShare};
 use crate::knock::{self, Door, FriendShare};
+use crate::places::Places;
 use crate::signed::{self, Heard, Signers, Tail, Verdict};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
@@ -600,6 +601,8 @@ async fn room(invite: Option<String>, cmds: &mut mpsc::UnboundedReceiver<Cmd>, o
     // What we say is signed with our key, as one stay in this room (see `signed`).
     let mut voice = Voice { sender, me, key: endpoint.secret_key().clone(), room: *topic.as_bytes(), stay: rand::random(), number: 0 };
     let mut heard: Heard<(Body, Instant)> = Heard::default();
+    // A room holds so many people; whoever has no place is not heard at all (see `places`).
+    let mut places: Places<EndpointId> = Places::new(Instant::now());
     let mut told_older: HashSet<EndpointId> = HashSet::new();
     let mut fetches: Vec<tokio::task::JoinHandle<()>> = Vec::new();
     let mut pings: HashMap<u64, Instant> = HashMap::new();
@@ -636,15 +639,33 @@ async fn room(invite: Option<String>, cmds: &mut mpsc::UnboundedReceiver<Cmd>, o
                             continue;
                         }
                         Tail::Unsigned => None,
-                        Tail::Signed { stay, number } => {
-                            station.signers.note(from);
-                            Some((stay, number))
-                        }
+                        Tail::Signed { stay, number } => Some((stay, number)),
                     };
+                    let friend = station.door.friends.lock().unwrap().contains(&from);
+                    let asked = places.asks(&from, friend, at);
+                    for id in asked.gone.iter().chain(&asked.made_room) {
+                        heard.forget(id);
+                        station.share.forget(id);
+                    }
+                    if let Some(stranger) = asked.made_room {
+                        // A friend took the last stranger's place: for the room they have left.
+                        out.emit(NetEvent::Message { from: stranger.to_string(), body: Body::Bye, at, signed: true });
+                    }
+                    if !asked.has_place {
+                        continue;
+                    }
+                    if signed.is_some() {
+                        station.signers.note(from);
+                    }
                     let mut now_heard: Vec<(Body, Instant)> = Vec::new();
                     match (wire.body, signed) {
-                        // Always answered: the answer is how the two of us show each other we are here.
-                        (Body::Ping, _) => voice.say(rand::random(), Body::Pong { to: from, ping: wire.nonce }).await,
+                        // Answered: the answer is how the two of us show each other we are here.
+                        // (Everyone hears every answer, so each person gets only so many.)
+                        (Body::Ping, _) => {
+                            if places.answers(&from, at) {
+                                voice.say(rand::random(), Body::Pong { to: from, ping: wire.nonce }).await;
+                            }
+                        }
                         (Body::Pong { to, ping }, signed) => {
                             let Some(sent) = pings.get(&ping).filter(|_| to == me) else { continue };
                             let ms = sent.elapsed().as_secs_f32() * 1000.0;
@@ -668,8 +689,15 @@ async fn room(invite: Option<String>, cmds: &mut mpsc::UnboundedReceiver<Cmd>, o
                         // Only people with a seat in this room may fetch the movie from us:
                         // saying who you are takes the seat, leaving gives it up.
                         match body {
-                            Body::Presence { .. } => station.share.admit(from),
-                            Body::Bye => station.share.forget(&from),
+                            Body::Presence { .. } => {
+                                places.seen(&from);
+                                station.share.admit(from);
+                            }
+                            Body::Bye => {
+                                places.left(&from);
+                                heard.forget(&from);
+                                station.share.forget(&from);
+                            }
                             _ => {}
                         }
                         out.emit(NetEvent::Message { from: from.to_string(), body, at, signed: signed.is_some() });
@@ -911,6 +939,64 @@ mod tests {
 
     fn chat(id: u64, text: &str) -> Body {
         Body::Chat { id, author: "x".into(), text: text.into(), movie_time: 0.0, at: 0 }
+    }
+
+    /// One program that comes into the room as hundreds of people gets as many places as a
+    /// room holds. The rest are not heard and their pings get no answer, and a friend who
+    /// arrives after them still gets in.
+    #[test]
+    fn a_crowd_gets_only_as_many_places_as_a_room_holds() {
+        unsafe { std::env::set_var("LAMMA_NO_RELAY", "1") };
+        let host = Net::start(|| {}, None);
+        let (_, invite) = open_room(&host, None);
+        let seat = |name: &str| Body::Presence { name: name.into(), position: None, paused: true, file: None, ready: false, watching: false, identity: Default::default(), since_ms: 1 };
+        let person = |n: u32| {
+            let mut key = [7u8; 32];
+            key[..4].copy_from_slice(&n.to_le_bytes());
+            SecretKey::from_bytes(&key).public()
+        };
+        let friend = SecretKey::from_bytes(&[9; 32]).public();
+        host.friends.set_friends(&[friend.to_string()]);
+
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let mut crowd = Outsider::join(&invite).await;
+            let people: HashSet<EndpointId> = (0..300).map(person).collect();
+            for n in 0..300 {
+                crowd.send(Outsider::message(person(n), u64::from(n), seat("One of many"))).await;
+                crowd.send(Outsider::message(person(n), 1000 + u64::from(n), Body::Ping)).await;
+            }
+            crowd.send(Outsider::message(friend, 1, seat("A friend"))).await;
+            crowd.send(Outsider::message(friend, 2, chat(96, "here at last"))).await;
+
+            let (mut seated, mut made_room) = (HashSet::new(), Vec::new());
+            wait(&host, "the friend's line", |e| match e {
+                NetEvent::Message { from, body: Body::Presence { .. }, .. } => {
+                    seated.insert(from);
+                    None
+                }
+                NetEvent::Message { from, body: Body::Bye, .. } => {
+                    made_room.push(from);
+                    None
+                }
+                NetEvent::Message { from, body: Body::Chat { id: 96, .. }, .. } => Some(assert_eq!(from, friend.to_string())),
+                _ => None,
+            });
+            assert!(seated.remove(&friend.to_string()), "the friend was kept out by the crowd");
+            assert_eq!(seated.len(), crate::places::MOST, "the crowd got more places than a room holds");
+            assert_eq!(made_room.len(), 1, "one of the crowd makes room for the friend");
+            assert!(seated.contains(&made_room[0]));
+
+            // Each ping is answered to the whole room: only people with a place get an answer.
+            let mut answered = HashSet::new();
+            while let Ok(Some(Ok(event))) = tokio::time::timeout(Duration::from_secs(1), crowd.receiver.next()).await {
+                if let Event::Received(message) = event {
+                    if let Ok(Wire { body: Body::Pong { to, .. }, .. }) = postcard::from_bytes(&message.content) {
+                        answered.extend(people.contains(&to).then_some(to));
+                    }
+                }
+            }
+            assert!(answered.len() <= crate::places::MOST, "{} of the crowd got an answer to their ping", answered.len());
+        });
     }
 
     /// Someone else in the room fills in a friend's id as the sender. Nothing they write

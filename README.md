@@ -77,6 +77,13 @@ plugs in).
   before this (0.3.0 or older) nothing proves it: there the first word about the
   host stays. The room's settings can always be changed again, and keep to the
   numbers the screens offer.
+- How many: a room holds 32 others. After the first 32, new people are let in
+  one every two seconds, so one program cannot come in as a crowd. Friends always
+  find a place: a friend who arrives at a full room takes the place of the
+  stranger who came last. Whoever has no place is not heard, not answered and not
+  handed the film. Newcomers who arrive together are told about the room
+  together, and one evening adds at most 32 new people to your friends (the list
+  holds 500).
 - Subtitles: add a subtitle file and everyone in the room gets it; each
   person picks their own track and sound track. A shared file has to read as
   subtitles (.srt, .vtt, .ass, .ssa, .sub): another kind of file that only has

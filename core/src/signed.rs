@@ -173,6 +173,18 @@ impl<T> Heard<T> {
         Some(heard)
     }
 
+    /// They left, or their place in the room is gone: nothing is kept of them. To be heard
+    /// again they show that they are here again.
+    pub fn forget(&mut self, from: &PublicKey) {
+        self.alive.remove(from);
+        let theirs: Vec<(PublicKey, u64)> = self.held.keys().filter(|(who, _)| who == from).copied().collect();
+        for key in theirs {
+            if let Some(held) = self.held.remove(&key) {
+                self.held_bytes -= held.items.iter().map(|(_, size, _)| size).sum::<usize>();
+            }
+        }
+    }
+
     /// Whether this sender has shown they are here, in the stay we hear them in.
     pub fn is_here(&self, from: &PublicKey) -> bool {
         self.alive.contains_key(from)
