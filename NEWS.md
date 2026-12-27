@@ -3,6 +3,9 @@
 Friends read the newest section in the app when an update arrives, so write it for them: short
 lines, no technical words. The heading must be the version in `Cargo.toml` (a test checks it).
 
+## 0.4.1
+- Windows: film posters and details show now, and watch lists can look films up
+
 ## 0.4.0
 - Tonight: once everyone in a watch list is in, set the film for tonight and it arrives in the background, before you sit down
 - Tonight: see who has it already and when it will be ready, and pick an hour to call everyone in (everyone needs this version)
