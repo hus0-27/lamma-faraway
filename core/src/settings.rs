@@ -31,8 +31,35 @@ impl Default for RoomSettings {
 
 impl RoomSettings {
     /// Whether a set of settings received from `their_id` should replace ours.
+    ///
+    /// The count goes round like the hand of a clock: newer means up to half the way ahead, so
+    /// no count, however large, is the last one, and nobody can use the counting up. A count of 0
+    /// means "nothing was ever changed": whoever has that takes the room's settings as they
+    /// are, and settings that claim it are nobody's.
     pub fn is_older_than(&self, theirs: &RoomSettings, my_id: &str, their_id: &str) -> bool {
-        (theirs.rev, their_id) > (self.rev, my_id)
+        match theirs.rev.wrapping_sub(self.rev) {
+            _ if theirs.rev == 0 => false,
+            _ if self.rev == 0 => true,
+            0 => their_id > my_id,
+            ahead => ahead < u64::MAX / 2,
+        }
+    }
+
+    /// The count after one more change. Never 0.
+    pub fn next_rev(&self) -> u64 {
+        self.rev.wrapping_add(1).max(1)
+    }
+
+    /// The same settings with only the numbers the screens offer: a drift of 1 to 3 s, and a
+    /// countdown of 3 or 5 s or none.
+    pub fn tidy(mut self) -> Self {
+        self.margin = self.margin.clamp(1, 3);
+        self.countdown = match self.countdown {
+            0 => 0,
+            1..=3 => 3,
+            _ => 5,
+        };
+        self
     }
 }
 
@@ -256,6 +283,37 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn no_count_of_changes_is_the_last_one() {
+        // The largest number there is: the next change still counts as newer, on both sides.
+        let top = RoomSettings { rev: u64::MAX, ..Default::default() };
+        let next = RoomSettings { rev: top.next_rev(), margin: 1, ..Default::default() };
+        assert_eq!(next.rev, 1);
+        assert!(top.is_older_than(&next, "aaa", "bbb") && !next.is_older_than(&top, "bbb", "aaa"));
+        // A count from far ahead is not a newer one, wherever the room stands.
+        for rev in [1, 2, 700, 1 << 40, u64::MAX - 3] {
+            let mine = RoomSettings { rev, ..Default::default() };
+            let far = RoomSettings { rev: rev.wrapping_add(u64::MAX / 2), ..Default::default() };
+            assert!(!mine.is_older_than(&far, "aaa", "zzz"), "{rev}");
+            let one_more = RoomSettings { rev: mine.next_rev(), ..Default::default() };
+            assert!(mine.is_older_than(&one_more, "zzz", "aaa") && !one_more.is_older_than(&mine, "aaa", "zzz"), "{rev}");
+        }
+        // A guest who has changed nothing takes the room's settings, whatever their count;
+        // settings that were never changed are not sent, so none are taken.
+        let guest = RoomSettings::default();
+        assert!(guest.is_older_than(&RoomSettings { rev: u64::MAX - 3, ..Default::default() }, "zzz", "aaa"));
+        assert!(!guest.is_older_than(&RoomSettings { margin: 3, ..Default::default() }, "aaa", "zzz"));
+        assert!(!top.is_older_than(&RoomSettings { margin: 3, ..Default::default() }, "aaa", "zzz"));
+    }
+
+    #[test]
+    fn room_settings_keep_to_the_numbers_the_screens_offer() {
+        for (margin, countdown, tidy) in [(2, 3, (2, 3)), (1, 0, (1, 0)), (3, 5, (3, 5)), (0, 1, (1, 3)), (255, 255, (3, 5)), (9, 4, (3, 5)), (2, 2, (2, 3))] {
+            let room = RoomSettings { margin, countdown, ..Default::default() }.tidy();
+            assert_eq!((room.margin, room.countdown), tidy);
+        }
+    }
 
     #[test]
     fn newest_room_settings_win_and_ties_are_settled_the_same_everywhere() {

@@ -1416,7 +1416,7 @@ impl Session {
                     // we join tells us its settings when the others greet us.
                     self.room = if std::mem::take(&mut self.creating) {
                         let only_me = self.prefs.room.controller.is_some().then(|| self.me.clone());
-                        RoomSettings { controller: only_me, rev: 1, ..self.prefs.room.clone() }
+                        RoomSettings { controller: only_me, rev: 1, ..self.prefs.room.clone() }.tidy()
                     } else {
                         RoomSettings::default()
                     };
@@ -1517,7 +1517,11 @@ impl Session {
                         }
                     }
                     Body::Settings(theirs) => {
-                        if self.room.is_older_than(&theirs, &self.me, &from) {
+                        let theirs = theirs.tidy();
+                        // "Only X may play" names someone in the room, or is left as it was. A guest
+                        // who has no settings yet takes the room's as they are.
+                        let steers = theirs.controller.as_ref().is_none_or(|c| *c == self.me || self.members.contains_key(c));
+                        if (steers || theirs.controller == self.room.controller || self.room.rev == 0) && self.room.is_older_than(&theirs, &self.me, &from) {
                             let who = self.members.get(&from).map_or("Someone".to_string(), |m| m.name.clone());
                             self.adopt_room(theirs, &who);
                         }
@@ -2853,10 +2857,11 @@ impl Session {
     pub fn change_room(&mut self, change: impl FnOnce(&mut RoomSettings)) {
         let mut next = self.room.clone();
         change(&mut next);
+        let mut next = next.tidy();
         if next == self.room {
             return;
         }
-        next.rev += 1;
+        next.rev = next.next_rev();
         if self.in_room() {
             self.net.send(Cmd::Send(Body::Settings(next.clone())));
         }

@@ -231,3 +231,37 @@ fn a_film_from_a_guest_that_is_text_is_not_kept() {
     assert!(left.is_empty(), "something of it was kept: {left:?}");
     std::fs::remove_dir_all(&folder).ok();
 }
+
+#[test]
+fn a_guest_cannot_freeze_the_rooms_settings() {
+    let (mut ana, mut ben) = (person("Ana"), person("Ben"));
+    let invite = room(&mut ana, &mut ben, "settings");
+    let (carl, carl_id) = guest(&invite, Some("Carl"));
+    until("Carl to be seen", &mut ana, &mut ben, |a, b| a.members.contains_key(&carl_id) && b.members.contains_key(&carl_id));
+    let settings = |rev: u64, controller: Option<&str>| Body::Settings(settings::RoomSettings { rev, controller: controller.map(str::to_string), margin: 255, countdown: 255, ..Default::default() });
+
+    // "Only I steer", with numbers no screen offers and the largest count of changes there is.
+    carl.send(Cmd::Send(settings(u64::MAX, Some(&carl_id))));
+    a_moment(&mut ana, &mut ben);
+    assert!(ben.room.countdown <= 5 && ben.room.margin <= 3, "the room took a countdown of {} s and a drift of {} s", ben.room.countdown, ben.room.margin);
+
+    // Ana changes the room as on any evening, and it still reaches Ben.
+    ana.change_room(|room| room.countdown = 0);
+    ana.change_room(|room| room.controller = None);
+    let start = Instant::now();
+    until("a moment to pass", &mut ana, &mut ben, |_, b| (b.room.controller.is_none() && b.room.countdown == 0) || start.elapsed() > Duration::from_secs(8));
+    assert!(ben.room.controller.is_none() && ben.room.countdown == 0, "after the guest's message nobody could change the room's settings again");
+
+    // A count from a good way ahead is a change like any other: the next one still follows it.
+    carl.send(Cmd::Send(settings(1 << 40, Some(&carl_id))));
+    until("Carl's change", &mut ana, &mut ben, |a, b| a.room.controller.as_deref() == Some(carl_id.as_str()) && b.room.controller.as_deref() == Some(carl_id.as_str()));
+    assert_eq!((ben.room.margin, ben.room.countdown), (3, 5));
+    ana.change_room(|room| room.controller = None);
+    until("the controls to come back", &mut ana, &mut ben, |a, b| a.room.controller.is_none() && b.room.controller.is_none());
+
+    // And the controls cannot be handed to someone who is not in the room.
+    carl.send(Cmd::Send(settings(ana.room.rev + 1, Some("nobody at all"))));
+    a_moment(&mut ana, &mut ben);
+    assert!(ana.room.controller.is_none() && ben.room.controller.is_none(), "the controls went to someone who is not there");
+}
+
