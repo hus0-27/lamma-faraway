@@ -317,13 +317,13 @@ begin
     { What went wrong }
     Reason := Line('', 24, 98, 318, 60, '#F2EBDD');
     for I := 0 to 2 do begin
-      Steps[I] := Line(IntToStr(I + 1), 24, 152 + 25 * I, 16, 20, '#F2EBDD');
+      Steps[I] := Line(IntToStr(I + 1), 24, 152 + 25 * I + 20 * (I div 2), 16, 20, '#F2EBDD');
       Steps[I].Font.Style := [fsBold];
     end;
     Steps[3] := Line('Press Back.', 42, 152, 300, 20, '#F2EBDD');
-    Steps[4] := Line('Pick another folder, or keep the one we suggest.', 42, 177, 330, 20, '#F2EBDD');
-    Steps[5] := Line('Press Install again.', 42, 202, 300, 20, '#F2EBDD');
-    Stuck := Line('Still stuck? Write to contact@hesoken.com.', 24, 236, 318, 20, '#CFC8D8');
+    Steps[4] := Line('Pick another folder, or keep the one we suggest.', 42, 177, 282, 40, '#F2EBDD');
+    Steps[5] := Line('Press Install again.', 42, 222, 300, 20, '#F2EBDD');
+    Stuck := Line('Still stuck? Write to contact@hesoken.com.', 24, 256, 318, 20, '#CFC8D8');
 
     { Done }
     Put(WizardBitmapImage2, 518, 14, 58, 58);
@@ -361,7 +361,7 @@ begin
           Scene('back-ready', 'Ready when you are', 'One click, and the bear lets everyone in.')
         else begin
           Scene('back-error', 'That didn’t work', 'The llama tripped on a cable. Nothing was installed.');
-          if Trouble = CannotWrite then Stuck.Top := ScaleY(236 - PageTop) else Stuck.Top := ScaleY(160 - PageTop);
+          if Trouble = CannotWrite then Stuck.Top := ScaleY(256 - PageTop) else Stuck.Top := ScaleY(160 - PageTop);
           NextButton.Hide;
           CancelButton.Caption := 'Close';
           if BackButton.Visible then ActiveControl := BackButton;
