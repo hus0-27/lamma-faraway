@@ -71,6 +71,12 @@ plugs in).
   with one notice ("Ben is on an older Lamma"): what they send carries no signature
   until they update. Once a friend's Lamma has signed, nothing unsigned is taken as
   theirs again.
+- Whose room: a room is named after whoever opened it (worked out from their network
+  key and a number drawn for that room), so every app in it can check who wears the
+  crown, and saying "the host is me" takes nothing. In a room opened by a Lamma from
+  before this (0.3.0 or older) nothing proves it: there the first word about the
+  host stays. The room's settings can always be changed again, and keep to the
+  numbers the screens offer.
 - Subtitles: add a subtitle file and everyone in the room gets it; each
   person picks their own track and sound track. A shared file has to read as
   subtitles (.srt, .vtt, .ass, .ssa, .sub): another kind of file that only has

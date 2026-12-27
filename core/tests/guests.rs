@@ -265,3 +265,95 @@ fn a_guest_cannot_freeze_the_rooms_settings() {
     assert!(ana.room.controller.is_none() && ben.room.controller.is_none(), "the controls went to someone who is not there");
 }
 
+#[test]
+fn a_guest_cannot_take_the_crown_or_cover_the_picture() {
+    let (mut ana, mut ben) = (person("Ana"), person("Ben"));
+    let invite = room(&mut ana, &mut ben, "crown");
+    let (carl, carl_id) = guest(&invite, Some("Carl"));
+    until("Carl to be seen", &mut ana, &mut ben, |a, b| a.members.contains_key(&carl_id) && b.members.contains_key(&carl_id));
+
+    carl.send(Cmd::Send(Body::Host { id: carl_id.clone() }));
+    carl.send(Cmd::Send(Body::Cover { on: true }));
+    a_moment(&mut ana, &mut ben);
+    assert_eq!(ben.room_host.as_deref(), Some(ana.me.as_str()), "the guest wears the crown because their app said so");
+    assert!(ben.covered.is_none(), "the guest covered Ben's picture");
+    assert!(ana.is_owner() && ana.covered.is_none());
+    // The room itself says who opened it, and Ben has checked.
+    assert_eq!(ben.opened.as_ref().map(|(id, _)| id.as_str()), Some(ana.me.as_str()));
+
+    // Dora comes in while Carl keeps saying it and Ana is not looking: Ben passes the proof on.
+    let mut dora = person("Dora");
+    dora.join_code = invite.clone();
+    dora.join_room();
+    let start = Instant::now();
+    while dora.opened.is_none() || start.elapsed() < Duration::from_secs(4) {
+        assert!(start.elapsed() < Duration::from_secs(40), "Dora never learned who opened the room");
+        for body in [seat("Carl"), Body::Host { id: carl_id.clone() }, Body::Cover { on: true }] {
+            carl.send(Cmd::Send(body));
+        }
+        let round = Instant::now();
+        until("a little while", &mut ben, &mut dora, |_, _| round.elapsed() > Duration::from_millis(200));
+    }
+    assert_eq!(dora.room_host.as_deref(), Some(ana.me.as_str()), "a newcomer took the guest for the host");
+    assert!(dora.covered.is_none(), "the guest covered the newcomer's picture");
+}
+
+#[test]
+fn where_nothing_proves_who_opened_the_room_the_first_crown_stays() {
+    // SAFETY: every test here sets the same value before anything reads it.
+    unsafe { std::env::set_var("LAMMA_NO_RELAY", "1") };
+    // A room that Olga opened. Ben comes in and, from then on, hears only what this test says:
+    // as in a room from an older Lamma, nobody shows him the proof.
+    let olga = Net::start(|| {}, None);
+    olga.send(Cmd::Open { invite: None });
+    let (olga_id, invite, proof) = loop {
+        if let NetEvent::Joined { me, invite, opened } = olga.events.recv_timeout(Duration::from_secs(20)).expect("the room to open") {
+            break (me, invite, opened.expect("a new room has a proof"));
+        }
+    };
+    let (_xena, xena_id) = guest(&invite, None);
+    let (_yann, yann_id) = guest(&invite, None);
+    let mut ben = person("Ben");
+    ben.join_code = invite.clone();
+    ben.join_room();
+    let ctx = ben.ctx.clone();
+    let start = Instant::now();
+    while !ben.in_room() {
+        assert!(start.elapsed() < Duration::from_secs(40), "waited too long for Ben to come in");
+        ben.tick(&ctx);
+        std::thread::sleep(Duration::from_millis(15));
+    }
+    let (arrive, events) = std::sync::mpsc::channel();
+    ben.net.events = events;
+    let mut hears = |ben: &mut Session, from: &str, body: Body| {
+        arrive.send(NetEvent::Message { from: from.to_string(), body, at: Instant::now(), signed: true }).unwrap();
+        ben.tick(&ctx);
+    };
+    hears(&mut ben, &xena_id, seat("Xena"));
+    hears(&mut ben, &yann_id, seat("Yann"));
+
+    // The first word fills the gap.
+    hears(&mut ben, &xena_id, Body::Host { id: xena_id.clone() });
+    assert_eq!(ben.room_host.as_deref(), Some(xena_id.as_str()));
+    // A later "the host is me" takes nothing, and neither does a proof that proves nothing.
+    hears(&mut ben, &yann_id, Body::Host { id: yann_id.clone() });
+    hears(&mut ben, &yann_id, Body::Cover { on: true });
+    hears(&mut ben, &yann_id, Body::OpenedBy { id: yann_id.clone(), proof: vec![9; 16] });
+    hears(&mut ben, &yann_id, Body::OpenedBy { id: yann_id.clone(), proof: proof.clone() });
+    assert_eq!(ben.room_host.as_deref(), Some(xena_id.as_str()), "the crown went to whoever said so last");
+    assert!(ben.covered.is_none() && ben.opened.is_none());
+    // Xena covers the picture, as the host may.
+    hears(&mut ben, &xena_id, Body::Cover { on: true });
+    assert!(ben.covered.is_some());
+
+    // The real proof, whoever passes it on, settles it: Olga opened the room, and what
+    // someone else covered is uncovered.
+    hears(&mut ben, &yann_id, Body::OpenedBy { id: olga_id.clone(), proof });
+    assert_eq!(ben.room_host.as_deref(), Some(olga_id.as_str()));
+    assert!(ben.covered.is_none() && ben.opened.is_some());
+    hears(&mut ben, &xena_id, Body::Host { id: xena_id.clone() });
+    hears(&mut ben, &xena_id, Body::Cover { on: true });
+    assert_eq!(ben.room_host.as_deref(), Some(olga_id.as_str()));
+    assert!(ben.covered.is_none(), "someone who did not open the room covered the picture");
+}
+

@@ -243,6 +243,11 @@ pub struct Session {
     followed_file: Option<String>,
     /// The host of the room being rejoined, until we are in.
     pub pending_host: Option<String>,
+    /// Who opened this room, with the proof (`net::opened_by`): that person is its host, and
+    /// nobody's word changes it. None in a room opened by a Lamma from before 0.3.1.
+    pub opened: Option<(String, Vec<u8>)>,
+    /// The same for the room being rejoined, until we are in.
+    pending_opened: Option<(String, Vec<u8>)>,
     /// Since when a room is being opened or found.
     pub connect_since: Option<Instant>,
     /// The try to open or find a room was cancelled: its late answer is not for us.
@@ -462,6 +467,8 @@ impl Session {
             showing_owners_film: false,
             followed_file: None,
             pending_host: None,
+            opened: None,
+            pending_opened: None,
             connect_since: None,
             ignore_join: false,
             looking_up: None,
@@ -1382,7 +1389,7 @@ impl Session {
             }
             match event {
                 NetEvent::Joined { .. } if self.ignore_join => {}
-                NetEvent::Joined { me, invite } => {
+                NetEvent::Joined { me, invite, opened } => {
                     println!("invite: {invite}");
                     if std::env::var_os("LAMMA_DEBUG").is_some() {
                         eprintln!("[{}] my id {me}", self.name);
@@ -1391,10 +1398,14 @@ impl Session {
                     if let Some(code) = net::addr_code_of_invite(&invite) {
                         self.net.send(Cmd::Send(Body::Address { code }));
                     }
+                    let remembered = self.pending_opened.take().filter(|(id, proof)| net::opened_by(&invite, id, proof));
                     self.link = Link::InRoom { invite };
                     self.me = me;
-                    // Whoever opens a new room is its host; a rejoined room keeps the one it had.
-                    self.room_host = if self.creating { Some(self.me.clone()) } else { self.pending_host.take() };
+                    // Whoever opens a new room is its host, and the room's name proves it; a
+                    // rejoined room keeps the one it had.
+                    self.opened = if self.creating { opened.map(|proof| (self.me.clone(), proof)) } else { remembered };
+                    let said = self.pending_host.take();
+                    self.room_host = if self.creating { Some(self.me.clone()) } else { self.opened.as_ref().map(|(id, _)| id.clone()).or(said) };
                     self.net_error = None;
                     self.toasts.resolve("net");
                     self.home = false;
@@ -1492,6 +1503,9 @@ impl Session {
                             }
                             if let Some(host) = &self.room_host {
                                 self.net.send(Cmd::Send(Body::Host { id: host.clone() }));
+                            }
+                            if let Some((id, proof)) = &self.opened {
+                                self.net.send(Cmd::Send(Body::OpenedBy { id: id.clone(), proof: proof.clone() }));
                             }
                             if let Some(code) = self.my_addr_code() {
                                 self.net.send(Cmd::Send(Body::Address { code }));
@@ -1649,12 +1663,27 @@ impl Session {
                         self.settle_room_film(Some(&from));
                     }
                     Body::Host { id } => {
-                        // The host's own word wins; anyone else's fills a gap.
-                        if (id == from || self.room_host.is_none()) && self.room_host.as_ref() != Some(&id) {
+                        // A word fills a gap, and the first one stays: saying "the host is me"
+                        // takes nothing. Where the room proves who opened it, no word is needed.
+                        if self.room_host.is_none() && self.opened.is_none() {
                             self.room_host = Some(id);
                             self.remember_room();
                             self.settle_room_film(None);
                             self.follow_room_film();
+                        }
+                    }
+                    Body::OpenedBy { id, proof } => {
+                        let Link::InRoom { invite } = &self.link else { continue };
+                        if self.opened.is_none() && net::opened_by(invite, &id, &proof) {
+                            self.opened = Some((id.clone(), proof));
+                            if self.room_host.as_ref() != Some(&id) {
+                                // Whoever was taken for the host until now did not open this room.
+                                self.room_host = Some(id);
+                                self.covered = None;
+                                self.settle_room_film(None);
+                                self.follow_room_film();
+                            }
+                            self.remember_room();
                         }
                     }
                     Body::Intro { start, length } => {
@@ -1813,6 +1842,7 @@ impl Session {
                     self.tray_open = false;
                     self.chat_counts.clear();
                     self.room_host = None;
+                    self.opened = None;
                     self.heard_cards.clear();
                     self.followed_file = None;
                     if std::mem::take(&mut self.showing_owners_film) {
@@ -2541,6 +2571,7 @@ impl Session {
 
     pub fn create_room(&mut self) {
         self.pending_host = None;
+        self.pending_opened = None;
         self.net_error = None;
         self.toasts.resolve("net");
         self.creating = true;
@@ -2555,8 +2586,8 @@ impl Session {
         let Some(code) = net::rejoin_code(invite, &ids) else { return };
         let title = self.movie.as_ref().map(|m| m.title.clone()).or_else(|| self.file.as_ref().map(|f| media::title_from_name(&f.name))).unwrap_or_default();
         let with: Vec<String> = self.room_people.values().cloned().collect();
-        let last = settings::LastRoom { code, title, with, at: chrono::Utc::now().timestamp(), host: self.room_host.clone() };
-        if self.prefs.last_room.as_ref().is_none_or(|old| (&old.code, &old.title, &old.with, &old.host) != (&last.code, &last.title, &last.with, &last.host)) {
+        let last = settings::LastRoom { code, title, with, at: chrono::Utc::now().timestamp(), host: self.room_host.clone(), opened: self.opened.clone() };
+        if self.prefs.last_room.as_ref().is_none_or(|old| (&old.code, &old.title, &old.with, &old.host, &old.opened) != (&last.code, &last.title, &last.with, &last.host, &last.opened)) {
             self.prefs.last_room = Some(last);
             self.save_prefs();
         }
@@ -2566,9 +2597,10 @@ impl Session {
     pub fn rejoin_room(&mut self) {
         if let Some(last) = &self.prefs.last_room {
             self.join_code = last.code.clone();
-            let host = last.host.clone();
+            let (host, opened) = (last.host.clone(), last.opened.clone());
             self.join_room();
             self.pending_host = host;
+            self.pending_opened = opened;
         }
     }
 
@@ -2604,6 +2636,9 @@ impl Session {
         }
         self.net_error = None;
         self.toasts.resolve("net");
+        // What was known of another room's host says nothing about this one.
+        self.pending_host = None;
+        self.pending_opened = None;
         self.net.send(Cmd::Open { invite: Some(code.trim().to_string()) });
         self.link = Link::Connecting;
     }

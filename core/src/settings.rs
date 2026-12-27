@@ -116,6 +116,9 @@ pub struct LastRoom {
     /// The network id of whoever started the room.
     #[serde(default)]
     pub host: Option<String>,
+    /// Who opened the room, with the proof of it (`net::opened_by`), when the room has one.
+    #[serde(default)]
+    pub opened: Option<(String, Vec<u8>)>,
 }
 
 /// A reaction pinned to a second of a film. Everyone in the room keeps a copy.

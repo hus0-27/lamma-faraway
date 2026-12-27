@@ -98,6 +98,9 @@ pub enum Body {
     Skips { id: u64, name: String, index: u16, total: u16, data: Vec<u8> },
     /// What the room skips: kinds as bits, from which level, times shifted (tenths of a second).
     SkipFilter { kinds: u8, from_level: u8, shift: i32 },
+    /// Who opened this room, with the proof: the room's own name is made from the two (see
+    /// `opened_by`), so anyone in the room can check it, whoever passes it on. From 0.3.1.
+    OpenedBy { id: String, proof: Vec<u8> },
 }
 
 /// No film is this long, in seconds (about four months). A film time beyond it is no film time.
@@ -122,7 +125,7 @@ impl Body {
             Body::Show(card) => stars(&card.rating),
             Body::Reaction { .. } | Body::Ping | Body::Pong { .. } | Body::Bye | Body::Play | Body::Pause | Body::SyncNow => true,
             Body::Subtitle { .. } | Body::Settings(_) | Body::NextEpisode { .. } | Body::Host { .. } | Body::Address { .. } => true,
-            Body::Cover { .. } | Body::Skips { .. } | Body::SkipFilter { .. } => true,
+            Body::Cover { .. } | Body::Skips { .. } | Body::SkipFilter { .. } | Body::OpenedBy { .. } => true,
         }
     }
 }
@@ -258,6 +261,26 @@ impl Ticket {
     }
 }
 
+/// A room opened by Lamma 0.3.1 or later is named after its opener: the name is worked out
+/// from the opener's id and a number drawn for that room (the proof). Nobody else can show a
+/// proof that leads to the same name, so "who opened this room" cannot be taken by saying so.
+fn room_of(opener: &EndpointId, proof: &[u8]) -> TopicId {
+    let mut name = blake3::Hasher::new_derive_key("Lamma Faraway 0.3.1: a room and who opened it");
+    name.update(opener.as_bytes());
+    name.update(proof);
+    TopicId::from_bytes(*name.finalize().as_bytes())
+}
+
+/// How long a room's proof is, in bytes.
+const PROOF: usize = 16;
+
+/// Whether the room this invite leads to was opened by `id`. Never true for a room opened by
+/// an older Lamma: its name was drawn by chance and says nothing about who opened it.
+pub fn opened_by(invite: &str, id: &str, proof: &[u8]) -> bool {
+    let (Ok(ticket), Ok(opener)) = (Ticket::decode(invite), id.parse::<EndpointId>()) else { return false };
+    proof.len() == PROOF && ticket.topic == room_of(&opener, proof)
+}
+
 pub enum Cmd {
     /// Create a room (`invite: None`) or join one.
     Open { invite: Option<String> },
@@ -275,7 +298,8 @@ pub enum Cmd {
 #[allow(dead_code)]
 pub enum NetEvent {
     /// We are in a room. `invite` is the code others can join with.
-    Joined { me: String, invite: String },
+    /// `opened`: the room is new and ours, and this is its proof (see `opened_by`).
+    Joined { me: String, invite: String, opened: Option<Vec<u8>> },
     /// A direct link to another member came up; a good moment to say hello.
     Linked,
     /// `signed`: their Lamma signed it, so it is theirs. Without: it came from a Lamma from
@@ -546,14 +570,17 @@ async fn room(invite: Option<String>, cmds: &mut mpsc::UnboundedReceiver<Cmd>, o
         return Err("Could not reach the internet relay. Check your connection and try again.".into());
     }
 
-    let (topic, peers) = match invite {
+    let me = endpoint.id();
+    let (topic, peers, opened) = match invite {
         Some(code) => {
             let ticket = Ticket::decode(&code)?;
-            (ticket.topic, ticket.peers)
+            (ticket.topic, ticket.peers, None)
         }
-        None => (TopicId::from_bytes(rand::random()), Vec::new()),
+        None => {
+            let proof: [u8; PROOF] = rand::random();
+            (room_of(&me, &proof), Vec::new(), Some(proof.to_vec()))
+        }
     };
-    let me = endpoint.id();
     let peer_ids: Vec<EndpointId> = peers.iter().map(|p| p.id).filter(|id| *id != me).collect();
     for peer in peers {
         known.add_endpoint_info(peer);
@@ -568,7 +595,7 @@ async fn room(invite: Option<String>, cmds: &mut mpsc::UnboundedReceiver<Cmd>, o
     let my_invite = Ticket { topic, peers: vec![my_addr] }.encode();
 
     let (sender, mut receiver) = gossip.subscribe(topic, peer_ids).await.map_err(text("Could not open the room"))?.split();
-    out.emit(NetEvent::Joined { me: me.to_string(), invite: my_invite });
+    out.emit(NetEvent::Joined { me: me.to_string(), invite: my_invite, opened });
 
     // What we say is signed with our key, as one stay in this room (see `signed`).
     let mut voice = Voice { sender, me, key: endpoint.secret_key().clone(), room: *topic.as_bytes(), stay: rand::random(), number: 0 };
@@ -730,7 +757,7 @@ mod tests {
         let host = Net::start(|| {}, None);
         host.send(Cmd::Open { invite: None });
         let (host_id, invite) = wait(&host, "host to open a room", |e| match e {
-            NetEvent::Joined { me, invite } => Some((me, invite)),
+            NetEvent::Joined { me, invite, .. } => Some((me, invite)),
             _ => None,
         });
 
@@ -791,6 +818,28 @@ mod tests {
     }
 
     #[test]
+    fn a_new_room_is_named_after_whoever_opened_it() {
+        let ana = SecretKey::from_bytes(&[21u8; 32]).public();
+        let carl = SecretKey::from_bytes(&[22u8; 32]).public();
+        let proof = [5u8; PROOF];
+        let invite = Ticket { topic: room_of(&ana, &proof), peers: vec![EndpointAddr::new(ana)] }.encode();
+        assert!(opened_by(&invite, &ana.to_string(), &proof));
+        // Not by anyone else, not with another proof, and half a proof is none.
+        assert!(!opened_by(&invite, &carl.to_string(), &proof));
+        assert!(!opened_by(&invite, &ana.to_string(), &[6u8; PROOF]));
+        assert!(!opened_by(&invite, &ana.to_string(), &proof[..8]) && !opened_by(&invite, &ana.to_string(), &[]));
+        assert!(!opened_by(&invite, "not an id", &proof) && !opened_by("not an invite", &ana.to_string(), &proof));
+        // The code to come back with leads to the same room, so it proves the same.
+        let back = rejoin_code(&invite, &[carl.to_string()]).unwrap();
+        assert!(opened_by(&back, &ana.to_string(), &proof) && !opened_by(&back, &carl.to_string(), &proof));
+        // A room from an older Lamma has a name drawn by chance: nothing proves who opened it.
+        let older = Ticket { topic: TopicId::from_bytes([3u8; 32]), peers: vec![EndpointAddr::new(ana)] }.encode();
+        assert!(!opened_by(&older, &ana.to_string(), &proof));
+        // Two rooms of one person are two rooms.
+        assert_ne!(room_of(&ana, &proof), room_of(&ana, &[6u8; PROOF]));
+    }
+
+    #[test]
     fn bad_invite_is_rejected() {
         assert!(Ticket::decode("not a real code").is_err());
     }
@@ -798,7 +847,7 @@ mod tests {
     fn open_room(net: &Net, invite: Option<String>) -> (String, String) {
         net.send(Cmd::Open { invite });
         wait(net, "a room to open", |e| match e {
-            NetEvent::Joined { me, invite } => Some((me, invite)),
+            NetEvent::Joined { me, invite, .. } => Some((me, invite)),
             _ => None,
         })
     }
