@@ -181,8 +181,16 @@ macOS, on your own Mac (an app with its icon, plus a .dmg):
 Windows and macOS installers are built by GitHub (`.github/workflows/build.yml`)
 on every push to main that touches the app. **A new version reaches friends only when its number
 goes up**: raise `version` in `Cargo.toml`, write its lines at the top of `NEWS.md`, and push to
-main. The installers then go to the repository's Releases page. With the same number, the build
-only checks that everything works.
+main. The installers then go to the repository's Releases page, once both are built. With the
+same number, the build only checks that everything works.
+
+What the build takes from other people is fixed, so it cannot change under it: each helper in the
+build file is named by its exact commit, and libmpv for Windows is one named build whose SHA-256
+is checked before it is used. The people who make those libmpv builds take old ones away after
+some weeks; when the build says it can no longer fetch it, `bash scripts/pin-libmpv.sh` names
+the newest one (it rewrites three lines in the build file: try a test build, then commit). Only
+the build's last job, `publish`, may write to the repository, and it runs nothing but
+`scripts/publish-release.sh`. `tests/build_file.rs` keeps all of this so.
 
 ### Lamma updates itself
 
@@ -212,7 +220,9 @@ is lost, the spare seals; if both are lost, friends install the next version by 
 
 A test build of the Windows app: on GitHub, Actions → Build apps → Run workflow → pick a branch.
 The app is then on that run's page under "Artifacts" for three days (unless the account's
-storage there is full), and the Releases page stays as it is.
+storage there is full), and the Releases page stays as it is. The installer is there as well
+for a day (`for-release-windows`), and a last job, `rehearse`, goes through the motions of
+publishing and says what would happen from main, without writing anything.
 Neither is signed by a paid developer certificate, so each system warns once
 on first open.
 

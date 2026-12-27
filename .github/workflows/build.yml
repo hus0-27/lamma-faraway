@@ -1,10 +1,18 @@
 # Builds the installable apps on real Windows and macOS machines.
-# From main: a new version (Cargo.toml) goes to the repository's Releases page, tag "latest".
-# Friends' apps offer it once Hussam has sealed it on his Mac (scripts/seal-release.sh): the key for
-# that is not here, so nothing this build makes can reach a friend's computer on its own.
-# With the version unchanged, the build only checks that all is well.
+# From main: a new version (Cargo.toml) goes to the repository's Releases page, tag "latest", once
+# both apps are built. Friends' apps offer it once Hussam has sealed it on his Mac
+# (scripts/seal-release.sh): the key for that is not here, so nothing this build makes can reach a
+# friend's computer on its own. With the version unchanged, the build only checks that all is well.
 # Started by hand on another branch: a test build of the Windows app only. It is kept on that
 # run's own page (under "Artifacts") for three days and never touches the Releases page.
+#
+# What comes from other people is fixed, so that it cannot change under the build:
+# - each helper ("uses:") is named by its exact commit, with its version beside it;
+# - libmpv for Windows is one named build, checked by its SHA-256 before it is used (MPV_* below).
+# Only the last job, "publish", may write to the repository, and it runs nothing but this
+# repository's own script. The jobs that build can only read.
+# Keep it started by pushes to main and by hand only: with no "pull_request" here, a stranger's
+# pull request runs nothing.
 name: Build apps
 on:
   push:
@@ -19,23 +27,42 @@ on:
         default: false
 
 permissions:
-  contents: write
+  contents: read
+
+env:
+  # The player inside the Windows app. The people who make these builds take old ones away after
+  # some weeks; to move to a newer one, run `bash scripts/pin-libmpv.sh`, which rewrites these lines.
+  MPV_BUILD: "20261210"
+  MPV_FILE: mpv-dev-x86_64-20261210-git-afd386480c.7z
+  MPV_SHA256: 9f7cb0c52e4e1297aa5ab2e33fe59273b81646a8d93b9361042d8d4c875d3af5
+  # Draws the window on GitHub's Windows machine for the room check. It is not put in the app.
+  MESA_BUILD: "26.3.3"
+  MESA_FILE: mesa3d-26.3.3-release-msvc.7z
+  MESA_SHA256: 13e1eac06eae95235d9fc539479e76249aae620073db2a9f3724c25a4d92f48c
 
 jobs:
   windows:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-      - uses: ilammy/msvc-dev-cmd@v1
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # its "stable" line on 27 Dec 2026
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
       - name: Get libmpv (the build mpv.io points to for Windows)
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release download --repo shinchiro/mpv-winbuild-cmake --pattern "mpv-dev-x86_64-2*.7z" --dir mpv-dl
-          7z x (Get-ChildItem mpv-dl\*.7z)[0].FullName -ompv
+          gh release download $env:MPV_BUILD --repo shinchiro/mpv-winbuild-cmake --pattern $env:MPV_FILE --dir mpv-dl
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path "mpv-dl\$env:MPV_FILE")) { throw "libmpv build $env:MPV_BUILD could not be fetched. If it is no longer offered, name a newer one: bash scripts/pin-libmpv.sh" }
+          $found = (Get-FileHash "mpv-dl\$env:MPV_FILE" -Algorithm SHA256).Hash.ToLower()
+          if ($found -ne $env:MPV_SHA256) { throw "libmpv is not the file this build names: its SHA-256 is $found" }
+          7z x "mpv-dl\$env:MPV_FILE" -ompv
+          if ($LASTEXITCODE -ne 0) { throw "libmpv could not be unpacked" }
           cd mpv
           # List what the DLL offers, and make the file the linker needs from that list.
           $names = dumpbin /exports libmpv-2.dll | Select-String '^\s+\d+\s+[0-9A-Fa-f]+\s+[0-9A-Fa-f]+\s+(mpv_\w+)' | ForEach-Object { $_.Matches[0].Groups[1].Value }
@@ -145,8 +172,11 @@ jobs:
           LAMMA_MPV: ao=null
         run: |
           # Windows on GitHub has no OpenGL of its own: Mesa draws with the processor.
-          gh release download --repo pal1000/mesa-dist-win --pattern "mesa3d-*-release-msvc.7z" --dir mesa-dl
-          7z x (Get-ChildItem mesa-dl\*.7z)[0].FullName -omesa | Out-Null
+          gh release download $env:MESA_BUILD --repo pal1000/mesa-dist-win --pattern $env:MESA_FILE --dir mesa-dl
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path "mesa-dl\$env:MESA_FILE")) { throw "Mesa $env:MESA_BUILD could not be fetched" }
+          $found = (Get-FileHash "mesa-dl\$env:MESA_FILE" -Algorithm SHA256).Hash.ToLower()
+          if ($found -ne $env:MESA_SHA256) { throw "Mesa is not the file this build names: its SHA-256 is $found" }
+          7z x "mesa-dl\$env:MESA_FILE" -omesa | Out-Null
           New-Item -ItemType Directory -Force check | Out-Null
           Copy-Item target\release\lamma.exe, "$env:MPV_DIR\libmpv-2.dll", mesa\x64\opengl32.dll, mesa\x64\libgallium_wgl.dll check
           $app = Start-Process check\lamma.exe -ArgumentList "--check-rooms", "6" -PassThru
@@ -159,17 +189,24 @@ jobs:
         if: github.ref != 'refs/heads/main'
         # Refused when the account's storage for such files is full; the checks above still count.
         continue-on-error: true
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: Lamma-Faraway-Windows-test
           path: "dist/Lamma Faraway/"
           retention-days: 3
-      - name: Publish to the repository's Releases page
-        if: github.ref == 'refs/heads/main'
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: scripts/publish-release.sh dist/*-Setup.exe dist/*-Windows.zip
+      - name: Hand the installer and the zip to the last job
+        # From main the last job publishes them; on a test build it only goes through the motions,
+        # and a refusal here (see above) does not spoil the test build.
+        continue-on-error: ${{ github.ref != 'refs/heads/main' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: for-release-windows
+          path: |
+            dist/*-Setup.exe
+            dist/*-Windows.zip
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
 
   mac:
     if: github.ref == 'refs/heads/main' || inputs.mac
@@ -180,9 +217,13 @@ jobs:
     env:
       MACOSX_DEPLOYMENT_TARGET: "15.0"
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # its "stable" line on 27 Dec 2026
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Get mpv
         run: brew install mpv dylibbundler
       - name: A throwaway key to seal the test update with (test builds)
@@ -241,8 +282,63 @@ jobs:
           # Written when the window is about to open, so Lamma did come back.
           cat "$log"
           kill $site
+      - name: Hand the .dmg to the last job
+        continue-on-error: ${{ github.ref != 'refs/heads/main' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: for-release-mac
+          path: dist/*.dmg
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+  publish:
+    # From main, once both apps are built. The only job that may write to the repository: it
+    # takes the files the two jobs above made and runs this repository's own script on them,
+    # and nothing that comes from anywhere else. If one app fails to build, nothing is published.
+    if: github.ref == 'refs/heads/main'
+    needs: [windows, mac]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: publish
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: for-release-*
+          path: built
+          merge-multiple: true
       - name: Publish to the repository's Releases page
-        if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: scripts/publish-release.sh dist/*.dmg
+          GH_REPO: ${{ github.repository }}
+        run: scripts/publish-release.sh built/*
+
+  rehearse:
+    # On a test build: the same hand-over as "publish", to see that it works before it matters.
+    # It may only read, and the script only says what it would do.
+    if: github.ref != 'refs/heads/main'
+    needs: [windows]
+    runs-on: ubuntu-latest
+    # For reading: the test build above stands whatever this says.
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: for-release-*
+          path: built
+          merge-multiple: true
+      - name: Go through the motions of publishing
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          LAMMA_PUBLISH_REHEARSAL: "1"
+        run: scripts/publish-release.sh built/*

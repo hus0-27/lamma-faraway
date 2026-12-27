@@ -1,9 +1,11 @@
 #!/bin/bash
 # Puts this version's files on the Releases page (tag "latest"), where the website and the app's
-# own "Update" button look. Run by .github/workflows/build.yml, once for Windows, once for the Mac.
+# own "Update" button look. Run by the last job of .github/workflows/build.yml with the Windows
+# and Mac files together, and by hand with the Android APK.
 #
 #   scripts/publish-release.sh FILE...
 #
+# With LAMMA_PUBLISH_REHEARSAL=1 it only says what it would do and writes nothing (test builds).
 # Only a new version is published: raise `version` in Cargo.toml and write its lines in NEWS.md.
 # With the version unchanged nothing happens, so every push doesn't tell friends to update.
 # Friends' apps offer it once it is sealed too: scripts/seal-release.sh, on Hussam's Mac.
@@ -18,14 +20,30 @@ write_list() {
   rm release.json
 }
 
-gh release view latest >/dev/null 2>&1 || gh release create latest --prerelease --title "Lamma $VERSION" --notes "" || true
+REHEARSAL=${LAMMA_PUBLISH_REHEARSAL:-}
+if [ -z "$REHEARSAL" ]; then
+  gh release view latest >/dev/null 2>&1 || gh release create latest --prerelease --title "Lamma $VERSION" --notes "" || true
+fi
 have=$(gh release view latest --json assets --jq '.assets[].name')
 new=no
 for file in "$@"; do
   name=$(basename "$file")
+  [ -f "$file" ] || { echo "$file is not there"; exit 1; }
   case "$name" in *"-$VERSION-"*) ;; *) echo "$name should have the version $VERSION in its name"; exit 1 ;; esac
   grep -qxF "$name" <<<"$have" || new=yes
 done
+if [ -n "$REHEARSAL" ]; then
+  # A test build: the files arrived and the Releases page can be read. Say what would happen.
+  echo "Rehearsal only, nothing is written. These files arrived:"
+  ls -l "$@"
+  if [ $new = no ]; then
+    echo "From main: Lamma $VERSION is already out, so nothing would be published."
+  else
+    echo "From main: these would be published as Lamma $VERSION, in place of the files with the same ending."
+    echo "Keys in core/release-keys.txt: $(grep -cE '^[0-9a-f]{64}$' core/release-keys.txt || true) of 2 (a version goes out only with both)."
+  fi
+  exit 0
+fi
 if [ $new = no ]; then
   echo "::notice::Lamma $VERSION is already out, so nothing was published. To send this to friends, raise the version in Cargo.toml and add its lines to NEWS.md."
   write_list

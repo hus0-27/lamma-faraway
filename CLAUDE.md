@@ -65,6 +65,8 @@ reads none, and must keep its seat. Never change what is signed or its order; a 
 **Working**
 - Commit as `Hussam <hus0-27@users.noreply.github.com>`. Push only to this repository.
 - Before a push that touches the app: run the tests and build the desktop app. A change in `core/` or `design/` reaches both apps: say so.
+- In `.github/workflows/build.yml` every helper is named by its exact commit and libmpv for Windows by one build and its SHA-256 (`scripts/pin-libmpv.sh`
+  moves it); only the job `publish` may write, and nothing starts it but a push to main or his own hand. `tests/build_file.rs` checks this: keep it passing.
 - Ask before installing large tools and before anything that cannot be undone.
 
 ## By hand, only Hussam
