@@ -176,25 +176,28 @@ begin
   Shown := Which;
   case Which of
     1: Scene('back-copying-1', 'Doors are open', 'Everyone’s on the list. Even the popcorn.');
-    2: Scene('back-copying-2', 'Finding everyone a seat', 'Bring your own chair.');
     3: Scene('back-copying-3', 'The llama is late', 'Sorry. Excuse me. Sorry.');
-    4: Scene('back-copying-4', 'Everyone’s watching', 'Don’t tell them it’s only a progress bar.');
     5: Scene('back-copying-5', 'Nearly full', 'The ghost didn’t use the door.');
-    6: Scene('back-copying-6', 'Lights down', 'Phones away, please. Android can stay.');
   end;
   { Its time starts once it can be seen: loading it takes a moment too. }
   ShownAt := GetTickCount;
 end;
 
-{ The picture follows the bar, but each stays 1.2 seconds. The install never waits for one. }
+{ A third of the bar for each picture: 1, 3 and 5. Each stays 1.2 seconds, and the install never waits for one. }
 procedure CurInstallProgressChanged(CurProgress, MaxProgress: Integer);
 var
   Want: Integer;
+  Left: Extended;
 begin
   if WizardSilent then Exit;
-  { Whole numbers: here even "/" drops what is left over. From 1 to 6. }
-  Want := CurProgress div (MaxProgress div 6 + 1) + 1;
-  if (Want > Shown) and (GetTickCount - ShownAt >= 1200) then ShowFilm(Want);
+  { Whole numbers: here even "/" drops what is left over. }
+  Want := CurProgress div (MaxProgress div 3 + 1) * 2 + 1;
+  if (Want <= Shown) or (GetTickCount - ShownAt < 1200) then Exit;
+  { No time left for 3 and for 5 after it: then only 5. Until here, 1 was on since the start. }
+  Left := GetTickCount - ShownAt;
+  Left := Left * (MaxProgress - CurProgress) / CurProgress;
+  if (Want = 3) and (Left < 2400) then Exit;
+  ShowFilm(Want);
 end;
 
 { Windows will not open a program for writing while it runs. }

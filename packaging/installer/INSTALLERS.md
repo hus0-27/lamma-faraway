@@ -1,7 +1,7 @@
 # Lamma's two installer windows
 
-For Claude Code. Hussam chose and approved this design on 26 December 2026. The pictures are final: do not
-redraw, recolour or crop them. Build both windows, then show him real screenshots before anything goes to `main`.
+For Claude Code. Hussam chose and approved this design on 26 December 2026, and its paintings on 27 December.
+The pictures are final: do not redraw, recolour or crop them. Build both windows, then show him real screenshots before anything goes to `main`.
 
 Put this folder at `packaging/installer/`. `preview/` shows how every page must look when it is done.
 
@@ -13,7 +13,6 @@ Mac or on Windows.** Code below is a starting point, and every "test this" is a 
 | `mac/` | The picture behind the Mac window, at 1x and 2x |
 | `windows/` | One picture per page, each at 1988 x 1440 and 994 x 720, and the corner picture |
 | `preview/` | The approved pages, with icons and controls. For comparing only |
-| `source/` | What draws the pictures. `python3 final.py` makes them all again |
 
 ## 1. Mac
 
@@ -61,7 +60,7 @@ format = "UDZO"
 
 Test this:
 
-- Open the .dmg on his Mac in light and in dark mode. Each name must sit on the carpet or on the stone block.
+- Open the .dmg on his Mac in light and in dark mode. Each name must sit on its stone.
 - `window_rect` may count the title bar. If the bottom of step 1 is cut, make the height 508. **It does: 508.**
 - The app updates itself from the .dmg (`core/src/updates.rs`). Check that it still finds the app inside.
 - `mac-readme.txt` is for the "is damaged" case. Its steps already match the picture.
@@ -122,11 +121,8 @@ Window title: `Set up Lamma Faraway`
 |---|---|---|---|
 | Ready | `back-ready` | Ready when you are | One click, and the bear lets everyone in. |
 | Copying 1 | `back-copying-1` | Doors are open | Everyone’s on the list. Even the popcorn. |
-| Copying 2 | `back-copying-2` | Finding everyone a seat | Bring your own chair. |
 | Copying 3 | `back-copying-3` | The llama is late | Sorry. Excuse me. Sorry. |
-| Copying 4 | `back-copying-4` | Everyone’s watching | Don’t tell them it’s only a progress bar. |
 | Copying 5 | `back-copying-5` | Nearly full | The ghost didn’t use the door. |
-| Copying 6 | `back-copying-6` | Lights down | Phones away, please. Android can stay. |
 | Done | `back-done` | All set | We saved you a seat. Bring someone along. |
 | Error | `back-error` | That didn’t work | The llama tripped on a cable. Nothing was installed. |
 
@@ -158,52 +154,9 @@ Each ends with `Still stuck? Write to contact@hesoken.com.`
 
 ### The little film
 
-The picture follows the bar: picture = whole part of (progress x 6), from 1 to 6. **Each one stays at least 1.2
-seconds.** When the next is due too early, wait. When several are due, jump to the newest. An install of three
-seconds then shows 1, 3 and 5, and never flickers. Never slow the install down to show more.
-
-```pascal
-function GetTickCount: DWORD; external 'GetTickCount@kernel32.dll stdcall';
-
-var
-  Shown: Integer;
-  ShownAt: DWORD;
-
-procedure SetPicture(const Name: String);
-var
-  Pics: TArrayOfGraphic;
-begin
-  SetLength(Pics, 2);
-  Pics[0] := TPngImage.Create;
-  Pics[1] := TPngImage.Create;
-  try
-    ExtractTemporaryFile(Name + '-994.png');
-    ExtractTemporaryFile(Name + '.png');
-    Pics[0].LoadFromFile(ExpandConstant('{tmp}\' + Name + '-994.png'));
-    Pics[1].LoadFromFile(ExpandConstant('{tmp}\' + Name + '.png'));
-    WizardSetBackImage(Pics, True, True, 255);
-  finally
-    Pics[1].Free;
-    Pics[0].Free;
-  end;
-end;
-
-procedure CurInstallProgressChanged(CurProgress, MaxProgress: Integer);
-var
-  Want: Integer;
-begin
-  if WizardSilent or (MaxProgress <= 0) then Exit;
-  { Wrong: "/" drops what is left over here, so this stays 1 until the end. See packaging/windows.iss. }
-  Want := Trunc(CurProgress / MaxProgress * 6) + 1;
-  if Want > 6 then Want := 6;
-  if (Want > Shown) and ((Shown = 0) or (GetTickCount - ShownAt >= 1200)) then begin
-    SetPicture('back-copying-' + IntToStr(Want));
-    { set the title and the line for this picture here }
-    Shown := Want;
-    ShownAt := GetTickCount;
-  end;
-end;
-```
+Three pictures, 1, 3 and 5, and about a third of the bar for each. **Each one stays at least 1.2 seconds.** When
+the next is due too early, wait. When the install is too fast for all three, skip 3 first. Never slow the install
+down to show more. The code is `CurInstallProgressChanged` in `packaging/windows.iss`.
 
 List the pictures first in `[Files]`, with `Flags: dontcopy noencryption`. With solid compression, a picture listed
 last means unpacking everything before it, and the window would freeze.
@@ -213,7 +166,7 @@ A picture that fails to load must never stop an install: catch it, log it, carry
 Test this on a real Windows PC, at 100 % and 150 % or more:
 
 - The words stay readable and nothing overlaps at both sizes.
-- The pictures change without a white flash. If there is one, load all six before copying starts.
+- The pictures change without a white flash. If there is one, load all three before copying starts.
 - With `/VERYSILENT`, no picture is loaded and the update works as before.
 - The installer grows by about 5 MB for the pictures.
 
@@ -225,12 +178,5 @@ One line beside the Windows button, because Windows' blue warning comes before o
 
 ## 4. Changing the pictures later
 
-The scenes are drawn from `source/f/` (characters, 256 x 256) and `source/a/` (site paintings, houses, logo). If
-the characters are ever made again, replace the files in `source/f/` under the same names and run:
-
-```
-pip install playwright pillow imagequant
-cd packaging/installer/source && python3 final.py ..
-```
-
-It needs Chrome, and writes `mac/` and `windows/` again. The words on the Mac picture are in `full.py`.
+The pictures are finished paintings and are not drawn by a script. Hussam keeps the originals (3840 x 2160). A new
+one goes in under the same name and at the same sizes, and `.github/workflows/installer.yml` photographs the result.

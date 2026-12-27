@@ -1,7 +1,7 @@
 # Walks through the Windows installer on a real Windows desktop, photographs every page, and checks what
 # INSTALLERS.md asks. Used by .github/workflows/installer.yml:
 #   python scripts/photograph-installer.py <setup.exe> <slow-setup.exe> <pictures folder> <percent>
-# The slow one holds the same Lamma many times over, so that all six pictures of the little film have time.
+# The slow one holds the same Lamma many times over, so that all three pictures of the little film have time.
 import ctypes, glob, os, subprocess, sys, time
 from ctypes import wintypes as w
 from PIL import Image, ImageChops, ImageGrab, ImageStat
@@ -93,7 +93,8 @@ def photo(win, name, behind=None):
     shot = grab(win)
     shot.save(f"{out}/{percent}-{name}.png")
     if behind:
-        check(f"{name}: the picture is {behind}", scene(shot) == behind)
+        # By the picture, not its name: "Nearly full" and "All set" share one.
+        check(f"{name}: the picture is {behind}", approved[scene(shot)] == approved[behind])
 
 
 def start(exe):
@@ -133,14 +134,14 @@ def refused(win, path, name, says):
 
 def install(win, name=None):
     """Presses Install and watches the pictures until the last page. Gives the ones seen."""
-    titles = ["Doors are open", "Finding everyone a seat", "The llama is late", "Everyone’s watching", "Nearly full", "Lights down"]
+    titles = {1: "Doors are open", 3: "The llama is late", 5: "Nearly full"}
     press(win, "Install")
     seen, whitest, end = [], 0.0, time.time() + 120
     while True:
         at = time.time()
         shot = grab(win)
         behind = scene(shot)
-        if behind == "done":
+        if part(win, "All set")():
             break
         if at > end:
             shot.save(f"{out}/{percent}-stuck.png")
@@ -154,7 +155,7 @@ def install(win, name=None):
             seen.append((now, at))
         elif name and at - seen[-1][1] > 0.5 and not os.path.exists(f"{out}/{percent}-{name}-{now}.png"):
             shot.save(f"{out}/{percent}-{name}-{now}.png")
-            check(f"picture {now} has its own words", titles[now - 1] in [text(h) for h in listed(win)])
+            check(f"picture {now} has its own words", titles[now] in [text(h) for h in listed(win)])
     stays = [round(b[1] - a[1], 2) for a, b in zip(seen, seen[1:])]
     print(f"pictures {[s[0] for s in seen]}, each stayed {stays} s, whitest moment {whitest:.0%}")
     check("each picture stays 1.2 seconds", all(s > 1.1 for s in stays))
@@ -181,7 +182,8 @@ check("nothing left behind", os.listdir(os.environ["LOCKED"]) == [] and not any(
 folder(win, home)
 press(win, "Create a desktop shortcut")
 time.sleep(0.3)
-install(win)
+seen = install(win)
+check("too fast for all three: 3 goes first", seen in ([1, 5], [1, 3, 5]))
 photo(win, "done", "done")
 check("Open Lamma Faraway is ticked", ticked(win, "Open Lamma Faraway"))
 press(win, "Finish")
@@ -231,7 +233,7 @@ p, win = start(slow)
 press(win, "Create a desktop shortcut")
 time.sleep(0.3)
 seen = install(win, "copying")
-check("the film shows all six, in order", seen == [1, 2, 3, 4, 5, 6])
+check("the film shows all three, in order", seen == [1, 3, 5])
 press(win, "Finish")
 p.wait(60)
 check("the shortcut is there now", os.path.exists(link))
