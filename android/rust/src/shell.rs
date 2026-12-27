@@ -71,10 +71,11 @@ struct Input {
     shared: Option<String>,
     phone: Option<Phone>,
     file: Option<String>,
+    offered: Option<String>,
     outside: Outside,
     called: Option<String>,
 }
-static INPUT: Mutex<Input> = Mutex::new(Input { size: [1, 1], density: 1.0, edges: [0.0; 5], reduced_motion: false, events: Vec::new(), typed: Vec::new(), back: false, pasted: None, invite: None, film: None, shared: None, phone: None, file: None, outside: Outside { presses: Vec::new(), quiet: None, swiped: false }, called: None });
+static INPUT: Mutex<Input> = Mutex::new(Input { size: [1, 1], density: 1.0, edges: [0.0; 5], reduced_motion: false, events: Vec::new(), typed: Vec::new(), back: false, pasted: None, invite: None, film: None, shared: None, phone: None, file: None, offered: None, outside: Outside { presses: Vec::new(), quiet: None, swiped: false }, called: None });
 
 /// Change what the next frame will see, and have it drawn.
 fn input(change: impl FnOnce(&mut Input)) {
@@ -448,11 +449,18 @@ pub extern "system" fn Java_faraway_lamma_Native_phone(_: JNIEnv, _: JClass, fre
     input(|i| i.phone = Some(Phone { free: free.max(0) as u64, metered: metered != 0 }));
 }
 
-/// A small file was picked or shared, and copied here.
+/// A small file was picked in Lamma's own picker, and copied here.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_faraway_lamma_Native_file(mut env: JNIEnv, _: JClass, path: JString) {
     let path: String = env.get_string(&path).map(Into::into).unwrap_or_default();
     input(|i| i.file = Some(path));
+}
+
+/// Another app sent a small file, and it was copied here. It is asked about first (`offer.rs`).
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_faraway_lamma_Native_offered(mut env: JNIEnv, _: JClass, path: JString) {
+    let path: String = env.get_string(&path).map(Into::into).unwrap_or_default();
+    input(|i| i.offered = Some(path));
 }
 
 /// A button on the room's notification, the lock screen or the headphones (`Press`).
@@ -592,6 +600,7 @@ pub extern "system" fn Java_faraway_lamma_Native_draw(mut env: JNIEnv, _: JClass
             shared: i.shared.take(),
             phone: i.phone.take(),
             file: i.file.take(),
+            offered: i.offered.take(),
             outside: std::mem::take(&mut i.outside),
             called: i.called.take(),
         };

@@ -46,6 +46,7 @@ mod join;
 mod lists;
 mod lobby;
 mod me;
+mod offer;
 mod past;
 mod react;
 mod relay;

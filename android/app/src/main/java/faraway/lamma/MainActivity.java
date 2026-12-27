@@ -128,7 +128,7 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
         requestPermissions(new String[] {Manifest.permission.POST_NOTIFICATIONS}, 0);
     }
 
-    /** What opened the app: a tapped invite link fills in the join sheet, a shared file goes to the room. */
+    /** What opened the app: a tapped invite link fills in the join sheet, a shared file is asked about, then goes to the room. */
     private void arrived(Intent intent) {
         if ((intent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return;
         try {
@@ -138,7 +138,7 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
                 // Another app filled this in: what it calls a file may be anything.
                 Parcelable shared = intent.getParcelableExtra(Intent.EXTRA_STREAM);
                 String words = intent.getStringExtra(Intent.EXTRA_TEXT);
-                if (shared instanceof Uri) new Thread(() -> bringFile((Uri) shared)).start();
+                if (shared instanceof Uri) new Thread(() -> bringFile((Uri) shared, false)).start();
                 else if (words != null) Native.shared(words);
             }
         } catch (RuntimeException e) {
@@ -446,7 +446,7 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
         Uri picked = data == null ? null : data.getData();
         if (result != RESULT_OK || picked == null) return;
         // It may live in the cloud: never wait for it here.
-        if (request == PICK_FILE) new Thread(() -> bringFile(picked)).start();
+        if (request == PICK_FILE) new Thread(() -> bringFile(picked, true)).start();
         if (request == PICK_FILM) new Thread(() -> bringFilm(picked)).start();
     }
 
@@ -478,14 +478,19 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
         return otherwise;
     }
 
-    /** Copies a small file (subtitles, scenes to skip) to where Rust can read it, under its own name. */
-    private void bringFile(Uri from) {
+    /**
+     * Copies a small file (subtitles, scenes to skip) to where Rust can read it, under its own name.
+     * One picked here was asked for. One another app sent is asked about before the room gets it,
+     * and waits in a folder of its own, so it never takes the place of a file already in use.
+     */
+    private void bringFile(Uri from, boolean picked) {
         if (!mayTake(from)) {
             Log.w("Lamma", "a file that is not the other app's to give was not taken");
-            Native.file("");
+            hand(picked, "");
             return;
         }
-        File folder = new File(getCacheDir(), "files"), to = new File(folder, nameOf(from, "subtitles.srt"));
+        File folder = picked ? new File(getCacheDir(), "files") : new File(getCacheDir(), "offered/" + System.nanoTime());
+        File to = new File(folder, nameOf(from, "subtitles.srt"));
         folder.mkdirs();
         try (InputStream in = getContentResolver().openInputStream(from); OutputStream out = new FileOutputStream(to)) {
             byte[] some = new byte[65536];
@@ -493,10 +498,15 @@ public class MainActivity extends Activity implements GLSurfaceView.Renderer {
             for (int n, all = 0; all < 3_000_000 && (n = in.read(some)) > 0; all += n) out.write(some, 0, n);
         } catch (Exception e) {
             Log.w("Lamma", "could not bring the file: " + e.getClass().getSimpleName());
-            Native.file("");
+            hand(picked, "");
             return;
         }
-        Native.file(to.getPath());
+        hand(picked, to.getPath());
+    }
+
+    /** A file picked in Lamma goes to the room; one another app sent goes to the sheet that asks. */
+    private static void hand(boolean picked, String path) {
+        if (picked) Native.file(path); else Native.offered(path);
     }
 
     /** Whether a file may be taken by this address: see Door. Android is asked whose the address is. */

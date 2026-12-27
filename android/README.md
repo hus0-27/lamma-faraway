@@ -28,6 +28,7 @@ The tests run on a computer:
 | `rust/src/lists.rs` | watch lists with friends, and what other apps share with Lamma |
 | `rust/src/lobby.rs` | the lobby |
 | `rust/src/skips.rs` | the scenes a room skips |
+| `rust/src/offer.rs` | a small file another app sent: asked about before the room gets it |
 | `rust/src/room.rs` | what opens over a room: leaving, settings, getting the film, chat, sound and subtitles |
 | `rust/src/watch.rs` | the film, its room and its chat, upright and sideways |
 | `rust/src/controls.rs` | the buttons over the film, and its timeline |

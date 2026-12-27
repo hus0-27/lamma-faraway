@@ -39,14 +39,16 @@ pub enum Over {
     Tracks,
     /// One card of the history.
     Past,
+    /// A file another app sent: asked about before the room gets it.
+    Share,
 }
 
 impl Over {
-    const ALL: [Over; 15] = [Over::Leave, Over::Settings, Over::Fetch, Over::Chat, Over::Invite, Over::Friend, Over::Overlay, Over::Find, Over::Entry, Over::NewList, Over::EditList, Over::Relay, Over::Menu, Over::Tracks, Over::Past];
+    const ALL: [Over; 16] = [Over::Leave, Over::Settings, Over::Fetch, Over::Chat, Over::Invite, Over::Friend, Over::Overlay, Over::Find, Over::Entry, Over::NewList, Over::EditList, Over::Relay, Over::Menu, Over::Tracks, Over::Past, Over::Share];
 
     /// Makes no sense without a room around it.
     fn needs_room(self) -> bool {
-        !matches!(self, Over::Friend | Over::Overlay | Over::Find | Over::Entry | Over::NewList | Over::EditList | Over::Relay | Over::Past)
+        !matches!(self, Over::Friend | Over::Overlay | Over::Find | Over::Entry | Over::NewList | Over::EditList | Over::Relay | Over::Past | Over::Share)
     }
 }
 
@@ -110,6 +112,10 @@ impl App {
                 self.typing.close(&mut self.asks);
             }
         }
+        // A file that waited on its sheet is not shared once the sheet is gone.
+        if self.overs.open != Some(Over::Share) {
+            self.put_away_offer();
+        }
         let motion = self.motion;
         for i in 0..Over::ALL.len() {
             let over = self.overs.sheets[i].0;
@@ -130,6 +136,7 @@ impl App {
                 Over::Menu => self.menu_inside(ui),
                 Over::Tracks => self.sound_inside(ui, floor),
                 Over::Past => self.past_inside(ui),
+                Over::Share => self.share_inside(ui),
             });
             self.overs.sheets[i].1 = sheet;
             if event == SheetEvent::Dismissed {

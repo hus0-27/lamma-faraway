@@ -245,6 +245,13 @@ fn shots() {
     camera.app.open_over(Over::Invite);
     camera.shoot("lobby-invite", lobby);
     camera.app.overs.open = None;
+    // A file another app sent, waiting for its answer.
+    let sent = std::env::temp_dir().join(format!("lamma-shots-{}", std::process::id())).join("offered");
+    std::fs::create_dir_all(&sent).unwrap();
+    std::fs::write(sent.join("The.Long.Ridge.2024.1080p.WEB.x264.English.srt"), "1\n00:00:01,000 --> 00:00:02,000\nHi\n".repeat(1400)).unwrap();
+    camera.app.offered(&sent.join("The.Long.Ridge.2024.1080p.WEB.x264.English.srt").to_string_lossy());
+    camera.shoot("lobby-share", lobby);
+    camera.app.answer_offer(false);
     camera.row("row-lobby");
     let skipping = |app: &mut App| {
         in_a_room(app);

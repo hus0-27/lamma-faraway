@@ -34,6 +34,7 @@ final class Native {
     static native void called(String from);
     static native void phone(long free, boolean metered);
     static native void file(String path);
+    static native void offered(String path);
 
     // While Lamma is off the screen (RoomService).
     static native void away(boolean away);

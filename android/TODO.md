@@ -48,6 +48,9 @@ Still to try:
 - [ ] After 0.3.1 (`Door.java`, read and type-checked but never run on a phone): in a room, share a
   subtitle file to Lamma from Files or a chat app, and pick a file from the room's sheet ("Scenes to
   skip"). Both still arrive.
+- [ ] After 0.3.1 (`offer.rs`, seen only in the pictures the tests make): a file shared to Lamma from
+  another app opens the sheet "Share this with the room?". Share sends it; Not now, the back button
+  and a swipe down do not. A file picked from the room's own sheet is sent without the question.
 
 Seen once or twice, not explained:
 

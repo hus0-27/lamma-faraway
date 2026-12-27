@@ -76,8 +76,10 @@ pub struct News {
     /// An invite link that was tapped somewhere on the phone.
     pub invite: Option<String>,
     pub phone: Option<Phone>,
-    /// A small file that was picked or shared, copied to where we can read it. Empty: it couldn't be.
+    /// A small file that was picked in Lamma, copied to where we can read it. Empty: it couldn't be.
     pub file: Option<String>,
+    /// A small file another app sent, copied likewise. It is asked about before the room gets it.
+    pub offered: Option<String>,
     /// Words another app shared, or the words on a shared picture.
     pub shared: Option<String>,
     /// The address of a film that was just picked.
@@ -110,6 +112,8 @@ pub struct App {
     pub overs: Overs,
     /// What Android last said about its storage and connection.
     pub phone: Option<Phone>,
+    /// A file another app sent, and whether it still waits for its answer.
+    pub offer: Option<crate::offer::Offer>,
     /// The landscape behind a lobby without a picture of its own.
     pub ridge: Option<TextureHandle>,
     /// Where notices sit on this screen, when not above the bottom bar.
@@ -181,6 +185,7 @@ impl App {
             pretend: None,
             overs: Overs::default(),
             phone: None,
+            offer: None,
             ridge: None,
             toasts_above: None,
             toasts_below: None,
@@ -267,17 +272,10 @@ impl App {
             self.phone = Some(phone);
         }
         if let Some(path) = news.file {
-            // Android's picker shows every kind of file.
-            let ending = path.rsplit('.').next().unwrap_or_default().to_lowercase();
-            if path.is_empty() {
-                self.session.toasts.info("That file couldn't be opened");
-            } else if matches!(ending.as_str(), "mcf" | "skp") {
-                self.session.share_skips(&path);
-            } else if lamma_core::subs::is_subtitle(&path) {
-                self.session.share_subtitle(&path);
-            } else {
-                self.session.toasts.info("That isn't a subtitle or a skip file");
-            }
+            self.picked(&path);
+        }
+        if let Some(path) = news.offered {
+            self.offered(&path);
         }
         self.toasts_above = None;
         self.toasts_below = None;
