@@ -34,6 +34,16 @@ pub fn open_film(path: &str) -> std::io::Result<File> {
     }
 }
 
+/// What someone is told when the file they chose is not a film.
+pub const NOT_A_FILM: &str = "That is not a film";
+/// What someone is told when what was fetched as the room's film is not one.
+pub const NOT_A_FILM_FETCHED: &str = "What arrived is not a film, so it was not kept";
+
+/// Why a chosen file was not opened, in words for the person who chose it.
+pub fn why_not(error: &std::io::Error) -> String {
+    if error.kind() == std::io::ErrorKind::InvalidData { NOT_A_FILM.into() } else { format!("Could not open that file: {error}") }
+}
+
 /// The video file open on this computer.
 pub struct LocalFile {
     pub path: String,
@@ -47,7 +57,7 @@ impl LocalFile {
         let name = Path::new(path).file_name().map_or_else(|| path.to_string(), |n| n.to_string_lossy().into_owned());
         if !can_be_a_film(&start_of(path)?) {
             // Text, or a list of other files and addresses: never handed to the player.
-            return Err(std::io::ErrorKind::InvalidData.into());
+            return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, NOT_A_FILM));
         }
         let (size, fingerprint) = fingerprint(path)?;
         Ok(Self { path: path.to_string(), name, size, fingerprint })
@@ -261,7 +271,12 @@ mod tests {
         std::fs::write(&film, vec![7u8; 5000]).unwrap();
         let refused = LocalFile::open(list.to_str().unwrap()).map(|f| f.name);
         let opened = LocalFile::open(film.to_str().unwrap()).map(|f| f.size);
+        let missing = LocalFile::open(folder.join("Gone.mkv").to_str().unwrap()).map(|f| f.name);
         std::fs::remove_dir_all(&folder).ok();
+        // The person who chose it is told what is wrong with it, in plain words.
+        assert_eq!(refused.as_ref().map_err(why_not), Err("That is not a film".to_string()));
+        let said = missing.as_ref().map_err(why_not).unwrap_err();
+        assert!(said.starts_with("Could not open that file: ") && !said.contains("not a film"), "{said}");
         assert_eq!(refused.map_err(|e| e.kind()), Err(std::io::ErrorKind::InvalidData));
         assert_eq!(opened.unwrap(), 5000);
     }

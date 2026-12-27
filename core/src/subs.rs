@@ -14,6 +14,10 @@ use std::path::{Path, PathBuf};
 
 /// The largest subtitle file we accept, before compression.
 pub const MAX_BYTES: u64 = 2_000_000;
+/// What someone is told when the file they chose to share is not subtitles.
+pub const NOT_SUBTITLES: &str = "That is not a subtitle file";
+/// What someone is told when a file a friend shared as subtitles is not.
+pub const NOT_SUBTITLES_SHARED: &str = "A shared file was not subtitles, so it was not used";
 /// Room messages are limited to 4096 bytes; this leaves room for the rest.
 const PIECE: usize = 3000;
 const KINDS: [&str; 5] = ["srt", "ass", "ssa", "vtt", "sub"];
@@ -141,7 +145,7 @@ impl Subtitle {
         let content = std::fs::read(path).map_err(|e| format!("Could not open the subtitles: {e}"))?;
         if !looks_like_subtitles(&content) {
             // Some other kind of file with a subtitle's name: it stays on this computer.
-            return Err(format!("Could not open the subtitles: {}", std::io::Error::from(std::io::ErrorKind::InvalidData)));
+            return Err(NOT_SUBTITLES.into());
         }
         let mut packer = GzEncoder::new(Vec::new(), Compression::best());
         packer.write_all(&content).map_err(|e| e.to_string())?;
@@ -202,7 +206,7 @@ impl Inbox {
         }
         // What arrives is handed to the player only if it reads as subtitles.
         if !looks_like_subtitles(&content) {
-            return Some(Err("A shared subtitle file arrived damaged".into()));
+            return Some(Err(NOT_SUBTITLES_SHARED.into()));
         }
         Some(save(id, &done.name, &content).map(|path| Subtitle { id, name: done.name, from: from.to_string(), path, packed }))
     }
@@ -317,7 +321,7 @@ mod tests {
         let other = folder.join("history.srt");
         std::fs::write(&other, r#"{"movies":[{"title":"A film","position":12.5}]}"#).unwrap();
         let refused = Subtitle::from_file(other.to_str().unwrap(), "You").map(|s| s.name);
-        assert_eq!(refused, Err("Could not open the subtitles: invalid data".to_string()));
+        assert_eq!(refused, Err("That is not a subtitle file".to_string()));
 
         let pack = |content: &[u8]| {
             let mut packer = GzEncoder::new(Vec::new(), Compression::best());
@@ -327,7 +331,7 @@ mod tests {
         let mut inbox = Inbox::default();
         let kept = |id: u64| std::fs::read_dir(std::env::temp_dir().join("lamma-subtitles")).map_or(0, |files| files.flatten().filter(|f| f.file_name().to_string_lossy().starts_with(&format!("{id:016x}-"))).count());
         let list = inbox.add(0x51ab_0000_0000_0001, "Film.srt", 0, 1, pack(b"#EXTM3U\nhttp://example.invalid/a.mkv\n"), "x");
-        assert!(matches!(list, Some(Err(_))));
+        assert_eq!(list.map(|shared| shared.map(|s| s.name)), Some(Err("A shared file was not subtitles, so it was not used".to_string())));
         assert_eq!(kept(0x51ab_0000_0000_0001), 0, "nothing was written for it");
         let real = inbox.add(0x51ab_0000_0000_0002, "Film.srt", 0, 1, pack(b"1\n00:00:01,000 --> 00:00:02,000\nHi\n"), "x").expect("complete").expect("subtitles");
         assert_eq!(kept(0x51ab_0000_0000_0002), 1);

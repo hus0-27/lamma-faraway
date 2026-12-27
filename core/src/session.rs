@@ -676,7 +676,7 @@ impl Session {
         let file = match LocalFile::open(path) {
             Ok(file) => file,
             Err(error) => {
-                self.toast(format!("Could not open that file: {error}"));
+                self.toast(crate::media::why_not(&error));
                 return;
             }
         };
@@ -862,7 +862,7 @@ impl Session {
                 self.file = None;
                 self.episode = None;
             }
-            self.toast(format!("Could not open that file: {}", std::io::Error::from(std::io::ErrorKind::InvalidData)));
+            self.toast(crate::media::NOT_A_FILM_FETCHED.to_string());
             self.send_presence();
             return;
         }
