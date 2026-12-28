@@ -24,7 +24,7 @@ explain choices in plain words. Every feature is described in `README.md`; what 
 | `android` | The phone app, and small changes to `core/` and `design/` | Merged into `main` on 26 Dec 2026. Library is not built yet |
 | `hardening-0.3.1` | The fixes from the security review of 0.3.0 (27 Dec 2026): sealed releases, signed room messages, limits on what a room and a friend can send. Nearly all in `core/`, so in all three apps | Merged into `main` on 27 Dec 2026 at his word, and the version raised to 0.3.1 the same day, which publishes the Mac and Windows apps. His two keys are in `core/release-keys.txt`. A 0.3.1 Lamma takes a later version only once he has published the APK and sealed the release on his Mac (check whether he has) |
 | `installers`, `new-characters`, `website-pictures`, `fetch-while-away` | Installer windows and paintings; Hussam's own 20 characters; the website's paintings; Tonight (a film set from a watch list and fetched while away) and the speed beside the finishing time | All merged for 0.4.0 on 27 Dec 2026, at his word |
-| `release-0.4.2` | 0.4.1 with `fix/watch-lists`, and getting films from friends locked in both apps (one switch: `core/src/lock.rs`) | Built on 28 Dec 2026, waits for his OK. Then `main`, the APK and the seal |
+| `release-0.4.2` | 0.4.1 with `fix/watch-lists`, and getting films from friends locked in both apps (one switch: `core/src/lock.rs`) | Merged into `main` on 28 Dec 2026 at his word, which publishes the Mac and Windows apps. The APK and the seal are his (check whether he has) |
 
 So work on a branch, and ask him before anything goes to `main`. Starting "Build apps" by hand on a branch makes a test build and never touches the release.
 
