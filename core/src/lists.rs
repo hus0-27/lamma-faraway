@@ -3,7 +3,8 @@
 //!
 //! Every member keeps the whole list. Lists travel between friends' apps directly (see
 //! `knock`) and are merged so nothing is lost when two people change them at once: each
-//! person's vote, the list's name and an entry's removal keep the newest change.
+//! person's vote, the list's name and whether an entry was watched keep the newest change. An
+//! entry that was removed stays removed: a film added back is a new entry.
 
 use lamma_design::identity::Identity;
 use serde::{Deserialize, Serialize};
@@ -56,14 +57,38 @@ pub struct Entry {
     pub added_at: i64,
     /// Each person's vote and when they gave it.
     pub votes: BTreeMap<String, (Vote, i64)>,
-    /// When it was taken off the list (0: it's on it), and watched together (0: not yet).
+    /// When it was taken off the list (0: it's on it). That is for good: adding the film
+    /// back makes a new entry, which every version of Lamma understands.
     pub removed_at: i64,
+    /// When it was watched together (0: not yet). Below 0: it was marked "not watched" at
+    /// that time, written with a minus, so that this too has a date to go by. Lamma 0.4.1
+    /// and older read anything below 0 as 0. Set it with `set_watched`.
     pub watched_at: i64,
 }
 
 impl Entry {
     pub fn vote_of(&self, id: &str) -> Option<Vote> {
         self.votes.get(id).map(|v| v.0)
+    }
+
+    pub fn is_watched(&self) -> bool {
+        self.watched_at > 0
+    }
+
+    /// Mark it watched or not, as of `now`; always later than what was said before, also
+    /// within the same second.
+    pub fn set_watched(&mut self, watched: bool, now: i64) {
+        let at = now.max(self.watched_at.saturating_abs().saturating_add(1));
+        self.watched_at = if watched { at } else { -at };
+    }
+
+    /// What a friend's copy says about it being watched: the newer word wins, and of two
+    /// from the same second "not watched" does, so that every copy ends up the same.
+    fn hear_watched(&mut self, theirs: i64) {
+        let (mine, other) = (self.watched_at.unsigned_abs(), theirs.unsigned_abs());
+        if other > mine || (other == mine && theirs < 0) {
+            self.watched_at = theirs;
+        }
     }
 }
 
@@ -114,7 +139,7 @@ impl WatchList {
     }
 
     pub fn standing(&self, entry: &Entry) -> Standing {
-        if entry.watched_at > 0 {
+        if entry.is_watched() {
             return Standing::Watched;
         }
         let people: Vec<&Person> = self.people().collect();
@@ -134,7 +159,8 @@ impl WatchList {
     }
 
     /// Fold a friend's copy of the same list into this one. Nothing is lost: every entry
-    /// either side knows stays, and for each vote, the name and a removal, the newer wins.
+    /// either side knows stays, what was removed stays removed, and for each vote, the name
+    /// and "watched" or "not watched", the newer wins.
     pub fn merge(&mut self, other: &WatchList) {
         if other.id != self.id {
             return;
@@ -174,7 +200,7 @@ impl WatchList {
                         }
                     }
                     mine.removed_at = mine.removed_at.max(theirs.removed_at);
-                    mine.watched_at = mine.watched_at.max(theirs.watched_at);
+                    mine.hear_watched(theirs.watched_at);
                     // Details filled in later (a trailer found) travel too.
                     if mine.trailer.is_none() {
                         mine.trailer.clone_from(&theirs.trailer);
@@ -282,7 +308,9 @@ fn tidied(mut list: WatchList, now: i64) -> Option<WatchList> {
     entries.truncate(MAX_ENTRIES);
     for e in entries.iter_mut() {
         clean(e);
-        (e.added_at, e.removed_at, e.watched_at) = (then(e.added_at), then(e.removed_at), then(e.watched_at));
+        (e.added_at, e.removed_at) = (then(e.added_at), then(e.removed_at));
+        // Below 0 is a date too: when it was marked "not watched".
+        e.watched_at = e.watched_at.clamp(-now.max(0), now.max(0));
         e.votes = std::mem::take(&mut e.votes).into_iter().filter(|(who, _)| member(who)).map(|(who, (vote, at))| (who, (vote, then(at)))).collect();
     }
     *has = std::mem::take(has)
@@ -643,6 +671,30 @@ mod tests {
         assert_eq!(y.vote_of("a"), Some(Vote::In));
     }
 
+    /// "Watched" and "not watched" have a date each, and whichever copy is joined into which,
+    /// the later word is what both end up with. No date (0) never wins over one.
+    #[test]
+    fn the_later_word_on_watched_wins_both_ways() {
+        let list = |watched_at| {
+            let mut list = WatchList::new("L".into(), "Us", vec![person("a"), person("b")], 1);
+            list.entries.push(Entry { watched_at, ..entry("x", 10) });
+            list
+        };
+        for (one, other, end) in [(20, -30, -30), (-20, 30, 30), (20, 0, 20), (-20, 0, -20), (20, -20, -20), (20, 30, 30), (-20, -30, -30), (0, 0, 0)] {
+            for (mine, theirs) in [(one, other), (other, one)] {
+                let mut joined = list(mine);
+                joined.merge(&list(theirs));
+                assert_eq!(joined.entries[0].watched_at, end, "{theirs} joined into {mine}");
+            }
+        }
+        // Each press is later than the one before, even within a second or with a clock set back.
+        let mut x = entry("x", 10);
+        for (watched, now, at) in [(true, 50, 50), (false, 50, -51), (true, 40, 52), (false, 60, -60)] {
+            x.set_watched(watched, now);
+            assert_eq!((x.watched_at, x.is_watched()), (at, watched));
+        }
+    }
+
     #[test]
     fn lists_only_come_from_their_members() {
         let mut lists = Lists::default();
@@ -716,14 +768,14 @@ mod tests {
         theirs.name_at = i64::MAX;
         theirs.entries[0].votes.insert("b".into(), (Vote::Drop, i64::MAX));
         theirs.entries[1].removed_at = i64::MAX;
-        theirs.entries[1].watched_at = -5;
+        theirs.entries[1].watched_at = i64::MIN;
         theirs.has.insert("b".into(), (vec!["x".into()], i64::MAX));
         let mut lists = Lists { all: vec![mine] };
         assert!(lists.receive("a", "me", vec![theirs], NOW));
         let list = &lists.all[0];
         assert_eq!((list.name.as_str(), list.name_at), ("Mine now", NOW));
         assert_eq!(list.entries[0].votes["b"], (Vote::Drop, NOW));
-        assert_eq!((list.entries[1].removed_at, list.entries[1].watched_at), (NOW, 0));
+        assert_eq!((list.entries[1].removed_at, list.entries[1].watched_at), (NOW, -NOW));
         assert_eq!(list.has["b"].1, NOW);
 
         // A minute later the name is changed here, and b's vote reaches us by way of a: both
@@ -732,7 +784,9 @@ mod tests {
         lists.all[0].name_at = NOW + 60;
         let mut later = lists.all[0].clone();
         later.entries[0].votes.insert("b".into(), (Vote::In, NOW + 30));
+        later.entries[1].set_watched(true, NOW + 30);
         lists.receive("a", "me", vec![later], NOW + 60);
+        assert!(lists.all[0].entries[1].is_watched(), "\"not watched\" dated in the far future could not be changed any more");
         assert_eq!(lists.all[0].name, "Us again");
         assert_eq!(lists.all[0].entries[0].vote_of("b"), Some(Vote::In), "a vote dated in the far future could not be changed any more");
     }

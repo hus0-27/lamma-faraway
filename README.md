@@ -179,6 +179,8 @@ in the evening who has it, a window can be minimised and a phone can be put away
   an anime; an anime film is a film.
 - Home has one switch, **Library** or **Watch lists**: what you watched (only on this computer),
   or what you and your friends want to watch. The number on it counts films waiting for your vote.
+- On a watch list the last word counts, whoever said it: "Watched", then "Not watched", and a film that
+  was removed can be added back. It comes back as new, so everyone says "I'm in" again.
 - A click beside the chat, the reactions, the emoji or the shortcuts closes them, one at a time.
   The film and its controls carry on.
 - **Library** on Home shows films, series and anime together, newest first; press Films, Series

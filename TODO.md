@@ -58,8 +58,8 @@ Decided by Hussam, 26 December:
   `core/src/tonight.rs`, `words`.
 - It should feel like a movie night date or a movie night party. The same thing could serve events later.
 
-Seen while trying it, older than this and left alone: "Not watched after all" on a film in a watch list comes
-undone when a friend's list arrives, because the lists keep the later "watched" of the two.
+Seen while trying it: "Not watched after all" on a film in a watch list came undone when a friend's list
+arrived. Put right on branch `fix/watch-lists`, below.
 
 ## After 0.3.1 (noted 27 December)
 
@@ -67,8 +67,10 @@ undone when a friend's list arrives, because the lists keep the later "watched" 
 - [ ] Rooms: ask to come in.
 - [ ] Invite picture: Arabic letters drawn from a font kept with the site (emoji stay as they are).
 - [ ] Invitations: after three full-screen rings from one friend in ten minutes, a quiet notice instead.
-- [ ] Watch lists: "Not watched", and adding back a film that was removed, should hold when a friend's copy
-  of the list arrives.
+- [x] Watch lists: "Not watched", and adding back a film that was removed, hold when a friend's copy of the
+  list arrives (28 December, branch `fix/watch-lists`, not released yet). A film added back is a new entry, so
+  a friend on 0.4.1 sees it too, and everyone says "I'm in" again. Until a friend on 0.4.1 updates: a film you
+  marked "Not watched" still says watched on their side, and those two buttons pressed on their side don't hold.
 
 ## Lamma updates itself, 26 December (branch in-app-updates, on top of fix/windows)
 
