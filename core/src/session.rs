@@ -1005,8 +1005,8 @@ impl Session {
                 if !together.iter().any(|(id, _, _)| list.includes(id)) {
                     continue;
                 }
-                for e in list.entries.iter_mut().filter(|e| e.watched_at == 0 && e.removed_at == 0 && norm(&e.title) == norm(&title)) {
-                    e.watched_at = now;
+                for e in list.entries.iter_mut().filter(|e| !e.is_watched() && e.removed_at == 0 && norm(&e.title) == norm(&title)) {
+                    e.set_watched(true, now);
                     marked = true;
                 }
             }
@@ -1118,8 +1118,9 @@ impl Session {
         let now = chrono::Utc::now().timestamp();
         let me = self.me.clone();
         let Some(l) = self.lists.get_mut(list) else { return };
-        if let Some(existing) = l.entries.iter_mut().find(|e| e.tmdb == found.id && e.series == found.series && found.id != 0) {
-            existing.removed_at = 0;
+        // One that was removed stays removed, in every friend's copy: the film comes back as
+        // a new entry, which nobody's older copy of the list can take away again.
+        if l.entries.iter().any(|e| e.removed_at == 0 && e.tmdb == found.id && e.series == found.series && found.id != 0) {
             self.toast(format!("{} is already on the list", found.title));
             self.lists_changed(true);
             return;
@@ -1184,7 +1185,7 @@ impl Session {
 
     pub fn mark_watched(&mut self, list: &str, entry: &str) {
         if let Some(e) = self.lists.get_mut(list).and_then(|l| l.entries.iter_mut().find(|e| e.id == entry)) {
-            e.watched_at = if e.watched_at == 0 { chrono::Utc::now().timestamp() } else { 0 };
+            e.set_watched(!e.is_watched(), chrono::Utc::now().timestamp());
         }
         self.lists_changed(true);
     }
