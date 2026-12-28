@@ -164,6 +164,10 @@ impl App {
 
     /// "Tonight" was pressed on a watch list's entry.
     pub fn set_tonight(&mut self, list: &str, entry: &str) {
+        if !self.session.films_open() {
+            self.session.say_locked();
+            return;
+        }
         let evening = self.session.evening_of(list, entry).cloned();
         if let Some(e) = evening.as_ref().filter(|e| e.by != self.session.me) {
             // A friend set it already: their question comes back, or Home shows the evening.
@@ -765,7 +769,7 @@ impl App {
         }
         let s = &self.session;
         let now = chrono::Utc::now().timestamp();
-        let next = s.tonight.all.iter().filter(|e| e.live(now) && e.answer(&s.me) == Answer::In && s.has_copy(e) && e.called_at(now).is_none()).filter_map(|e| Some((e.hour().filter(|h| *h > now)?, e))).min_by_key(|(hour, _)| *hour);
+        let next = s.tonight.all.iter().filter(|e| s.films_open() && e.live(now) && e.answer(&s.me) == Answer::In && s.has_copy(e) && e.called_at(now).is_none()).filter_map(|e| Some((e.hour().filter(|h| *h > now)?, e))).min_by_key(|(hour, _)| *hour);
         let alarm = next.map(|(at, e)| Alarm { from: format!("tonight-{}", e.id), at, title: words::call(e, &e.by, &s.me), words: e.title.clone() });
         // The first time also when there is none: an older one may still be set.
         if self.evening.alarm.as_ref() != Some(&alarm) {
@@ -865,6 +869,7 @@ mod tests {
         std::fs::remove_dir_all(&folder).ok();
         std::fs::create_dir_all(&folder).unwrap();
         let mut app = App::new(&Context::default(), Err("no player here".into()), folder.clone());
+        app.session.net.share.set_open(true);
         let me = app.session.me.clone();
         let hour = chrono::Utc::now().timestamp() + 3600;
         let identity = app.session.prefs.identity;
@@ -901,6 +906,15 @@ mod tests {
         app.session.tonight.mine.insert("e".into(), Mine { film: "f".into(), size: 1000, path: Some("/nowhere.mkv".into()), ..Default::default() });
         app.tell_android_tonight();
         assert_eq!(app.evening.alarm.clone().flatten().map(|a| (a.from, a.at)), Some(("tonight-e".into(), hour)));
+
+        // Getting films from friends is locked: the hour is taken back, and none can be set.
+        app.session.net.share.set_open(false);
+        app.asks.clear();
+        app.tell_android_tonight();
+        assert!(app.evening.alarm == Some(None) && matches!(app.asks.last(), Some(Ask::Alarm(None))), "a locked Lamma left the hour ringing");
+        app.set_tonight("list", "entry");
+        assert!(app.evening.choose.is_none() && app.session.toasts.texts().any(|t| t == lamma_core::lock::WORDS));
+        app.session.net.share.set_open(true);
         assert!(app.evening_calls("tonight-e") && !app.evening_calls("tonight-x") && !app.evening_calls("e"));
 
         // Nobody has the next one: the file that is picked is for the evening, not for a room.

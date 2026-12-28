@@ -181,6 +181,7 @@ can help). Say clearly which ones were not run and why.
 
 `LAMMA_NO_RELAY=1` (local network only), `LAMMA_DATA=<folder>` (separate profile),
 `LAMMA_DEBUG=1`, `LAMMA_TMDB_API` / `LAMMA_TMDB_IMG` (point at a stand-in TMDB),
-`LAMMA_MPV=key=value,...`, `LAMMA_WINDOW=1280x800`, `LAMMA_FETCH_FOLDER`.
+`LAMMA_MPV=key=value,...`, `LAMMA_WINDOW=1280x800`, `LAMMA_FETCH_FOLDER`,
+`LAMMA_GET_FILMS=1` (opens getting films from friends and Tonight, locked since 0.4.2).
 Command line: `lamma [--profile NAME] [--name NAME] [--create | --join CODE] [FILE]`.
 Two windows on one computer can share a room; the second one gets a temporary identity.

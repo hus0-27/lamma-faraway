@@ -116,6 +116,44 @@ pub fn button_sized(
     resp
 }
 
+/// A button that is locked for now: dimmed like a disabled one, with a lock and `note`
+/// ("Coming soon") beside its words. It can be pressed, so that it can say why.
+pub fn locked_button(ui: &mut Ui, label: &str, note: &str, h: f32) -> Response {
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::click());
+    resp.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, format!("{label}, {}", note.to_lowercase())));
+    let press = ui.ctx().animate_bool_with_time(resp.id.with("p"), resp.is_pointer_button_down_on(), 0.08);
+    let r = rect.shrink(press * 1.5);
+    let p = ui.painter();
+    p.rect_filled(r, radius::PILL, color::SMOKE.gamma_multiply(0.45 + 0.35 * press));
+    let dim = color::WOOL.gamma_multiply(0.45);
+    let words = p.layout_no_wrap(label.to_owned(), theme::semibold(text::SMALL + 1.0), dim);
+    let note = p.layout_no_wrap(note.to_owned(), theme::body(text::SMALL), color::TEXT_2);
+    let (icon, gap) = (18.0, 8.0);
+    let mut x = r.center().x - (icon + gap + words.size().x + gap + note.size().x) / 2.0;
+    icons::paint(p, Rect::from_center_size(pos2(x + icon / 2.0, r.center().y), Vec2::splat(icon)), Icon::Lock, dim);
+    x += icon + gap;
+    let after = x + words.size().x + gap;
+    p.galley(pos2(x, r.center().y - words.size().y / 2.0), words, dim);
+    p.galley(pos2(after, r.center().y - note.size().y / 2.0), note, color::TEXT_2);
+    theme::focus_ring(p, r, radius::PILL, &resp);
+    resp
+}
+
+/// A switch that is locked for now: off and dimmed, with a lock on its knob. `note` ("Coming
+/// soon") is for screen readers; the row says it too.
+pub fn locked_switch(ui: &mut Ui, label: &str, note: &str) -> Response {
+    let (rect, resp) = ui.allocate_exact_size(vec2(56.0, TOUCH), Sense::click());
+    resp.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, format!("{label}, {}", note.to_lowercase())));
+    let p = ui.painter();
+    let track = Rect::from_center_size(rect.center(), vec2(52.0, 32.0));
+    p.rect_filled(track, 16.0, color::LINE.gamma_multiply(0.45));
+    let knob = pos2(track.left() + 16.0, track.center().y);
+    p.circle_filled(knob, 12.0, color::TEXT_3.gamma_multiply(0.45));
+    icons::paint(p, Rect::from_center_size(knob, Vec2::splat(15.0)), Icon::Lock, color::WOOL);
+    theme::focus_ring(p, track, radius::PILL, &resp);
+    resp
+}
+
 /// A small pill inside a field or a card (Paste, Change). `rect` is what shows; it is tapped
 /// over at least 48 pt.
 pub fn pill(ui: &Ui, rect: Rect, label: &str, icon: Option<Icon>) -> Response {

@@ -84,7 +84,7 @@ export default async function Join(props: Props) {
                   </div>
                 </div>
               )}
-              <p className="mt-8 max-w-[62ch] text-[14px] leading-relaxed text-dim">You’ll need your own copy of the film, or a friend in the room can send theirs. Only share files you have the right to. The room lives on your friends’ computers, not on this website: this page only shows the invite.</p>
+              <p className="mt-8 max-w-[62ch] text-[14px] leading-relaxed text-dim">You’ll need your own copy of the film. Getting it from a friend in the room is coming soon. Only play files you have the right to. The room lives on your friends’ computers, not on this website: this page only shows the invite.</p>
               <p className="mt-3 max-w-[62ch] text-[14px] leading-relaxed text-dim">This link is the key to the room. It works whenever the room is open, for anyone who has it, so pass it only to the people you want there. The name and the film’s title above are written in the link itself, so this website and the app that carried the link can read them too.</p>
             </div>
           </main>

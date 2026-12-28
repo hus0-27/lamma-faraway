@@ -7,6 +7,9 @@ use lamma_core::settings;
 use std::time::{Duration, Instant};
 
 fn person(name: &str) -> Session {
+    // Films from friends are locked (`lock`): these tests keep watch over them for later.
+    // SAFETY: every test here sets the same value before its first session reads it.
+    unsafe { std::env::set_var("LAMMA_GET_FILMS", "1") };
     let mut session = Session::new(egui::Context::default(), None, None);
     session.name = name.into();
     session.tmdb_key = None; // never ask the internet from a test

@@ -160,7 +160,7 @@ impl App {
                 let (line, note) = match (&self.file, connecting) {
                     (_, true) => ("Opening the room…".to_string(), "One moment".to_string()),
                     (Some(f), false) => (format!("Start a room with {}", self.movie.as_ref().map_or_else(|| media::title_from_name(&f.name), |m| m.title.clone())), "It is the film you have open".to_string()),
-                    (None, false) => ("Drop a film here, or browse".to_string(), "MKV, MP4 · friends without it receive it from you".to_string()),
+                    (None, false) => ("Drop a film here, or browse".to_string(), if self.films_open() { "MKV, MP4 · friends without it receive it from you" } else { "MKV, MP4 · everyone opens their own copy" }.to_string()),
                 };
                 let line = ui.painter().layout(line, theme::medium(text::BODY), color::WARN, zone.width() - 24.0);
                 ui.painter().galley(pos2(zone.center().x - line.size().x / 2.0, zone.center().y - 22.0), line, color::WARN);

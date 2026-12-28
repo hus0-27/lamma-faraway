@@ -579,7 +579,8 @@ impl App {
             let at = Rect::from_min_size(pos2(page.left(), y), vec2(page.width(), 54.0));
             let mut row = ui.new_child(UiBuilder::new().max_rect(at));
             let kind = if set.is_some() { Kind::Secondary } else { Kind::Primary };
-            if widgets::button_sized(&mut row, set.as_deref().unwrap_or(words::TONIGHT), Some(Icon::Moon), kind, None, at.height(), true).clicked() && self.overs.open == Some(Over::Entry) {
+            let pressed = if self.session.films_open() { widgets::button_sized(&mut row, set.as_deref().unwrap_or(words::TONIGHT), Some(Icon::Moon), kind, None, at.height(), true) } else { widgets::locked_button(&mut row, words::TONIGHT, lamma_core::lock::SOON, at.height()) };
+            if pressed.clicked() && self.overs.open == Some(Over::Entry) {
                 self.set_tonight(&list.id, &entry.id);
             }
             y = at.bottom() + 10.0;

@@ -616,6 +616,8 @@ fn shots_tonight() {
     use lamma_core::tonight::{Answer, Evening, Film, Mine, Part, Plan, Wait, When};
     const SIZE_OF_IT: u64 = 2_100_000_000;
     let mut camera = Camera::new();
+    // Tonight is locked for now (`lamma_core::lock`); its pictures show it open.
+    camera.app.session.net.share.set_open(true);
     camera.size = vec2(390.0, 844.0);
     let folder = camera.app.folder.clone();
     // A poster to look at: a moon over a slope.
@@ -722,4 +724,46 @@ fn shots_tonight() {
 
 fn people_have<'a>(who: &[&'a str], part: lamma_core::tonight::Part) -> Vec<(&'a str, lamma_core::tonight::Part)> {
     who.iter().map(|who| (*who, part.clone())).collect()
+}
+
+/// Getting films from friends while it is locked: dimmed, and what a press says.
+#[test]
+#[ignore = "makes pictures, checks nothing"]
+fn shots_locked() {
+    use lamma_core::lists::{Entry, Person, WatchList};
+    let mut camera = Camera::new();
+    camera.app.session.name = "Hussam".into();
+    camera.app.session.toasts.resolve("player");
+    friends(&mut camera.app);
+    let lobby = |app: &mut App| {
+        in_a_room(app);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    };
+    camera.shoot("locked-lobby-enter", lobby);
+    std::thread::sleep(std::time::Duration::from_secs(2));
+    camera.shoot("locked-lobby", lobby);
+    camera.app.session.say_locked();
+    camera.shoot("locked-lobby-pressed", lobby);
+    camera.app.session.toasts = Default::default();
+    camera.app.session.link = Link::Solo;
+    camera.app.session.members.clear();
+
+    let app = &mut camera.app;
+    let me = app.session.me.clone();
+    let person = |id: &str, name: &str, identity| Person { id: id.into(), name: name.into(), identity };
+    let people = vec![person(&me, "Hussam", app.session.my_identity()), person("yacine", "Yacine", who(Character::Cat, Badge::Pink, Face::Happy)), person("rania", "Rania", who(Character::Cloud, Badge::Blue, Face::Happy))];
+    let mut list = WatchList::new("list".into(), "Friday nights", people.clone(), 1);
+    let votes = people.iter().map(|p| (p.id.clone(), (Vote::In, 1))).collect();
+    list.entries.push(Entry { id: "entry".into(), series: false, tmdb: 1, title: "The Long Ridge".into(), year: "2024".into(), poster: None, backdrop: None, overview: "A lighthouse keeper finds a boat.".into(), rating: 0.0, genres: Vec::new(), length: 131, trailer: Some("abc".into()), source: None, added_by: me, added_at: 1, votes, removed_at: 0, watched_at: 0 });
+    app.session.lists.all.push(list);
+    let entry = app.session.lists.all[0].entries[0].clone();
+    app.show_entry("list", &entry);
+    camera.shoot("locked-tonight", |_| {});
+    camera.app.set_tonight("list", "entry");
+    camera.shoot("locked-tonight-pressed", |_| std::thread::sleep(std::time::Duration::from_millis(20)));
+    camera.app.overs.open = None;
+    camera.app.session.toasts = Default::default();
+    camera.app.tab = Tab::You;
+    camera.size = vec2(SIZE.x, 1700.0);
+    camera.shoot("locked-settings", |_| {});
 }

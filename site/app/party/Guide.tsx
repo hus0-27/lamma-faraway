@@ -283,7 +283,7 @@ export function Guide({ android }: { android: boolean }) {
             { t: 'Someone drifts ahead', b: 'Press Sync. Whoever is ahead waits for the rest.', c: '#FFB547', d: 'M4 12a8 8 0 0 1 14-5.3M20 4v4h-4M20 12a8 8 0 0 1-14 5.3M4 20v-4h4' },
             { t: 'Wifi drops', b: 'Lamma catches you back up to the room’s second.', c: '#5FE0B0', d: 'M2.5 9a14 14 0 0 1 19 0M5.5 12.5a9.5 9.5 0 0 1 13 0M8.5 16a5 5 0 0 1 7 0M12 19.500v0' },
             { t: 'Someone joins late', b: 'They land on the same frame as everyone else.', c: '#B9A2FF', d: 'M12 7v5l3 2M12 3.500a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17' },
-            { t: 'No copy of the film', b: 'A friend in the room sends theirs, in original quality.', c: '#FF9ACB', d: 'M21 3 3 10.500l7 3 3 7ZM10 13.5 21 3' },
+            { t: 'No copy of the film', b: 'For now, everyone opens their own copy. Getting it from a friend is coming soon.', c: '#FF9ACB', d: 'M21 3 3 10.500l7 3 3 7ZM10 13.5 21 3' },
           ].map((r) => (
             <div key={r.t} className="rounded-[24px] bg-ink p-6 ring-1 ring-white/8">
               <span className="flex h-14 w-14 items-center justify-center rounded-2xl text-ink" style={{ background: r.c }}><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={r.d} /></svg></span>

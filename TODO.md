@@ -1,6 +1,12 @@
 # Lamma to-do
 
-## Do next: Sunday 27 December, with Hussam
+## Getting films from friends: locked in 0.4.2, at Hussam's word
+
+Fetch and Tonight are dimmed and say "Coming soon", in both apps. To open them: `OPEN` in `core/src/lock.rs`,
+the three texts on the website (README, "Getting films from friends is locked"), and `NEWS.md`.
+The tests below for Tonight wait until then; `LAMMA_GET_FILMS=1` opens it on one computer.
+
+## For Tonight, once it is open again
 
 The tests that are left for Tonight. It went to `main` in 0.4.0 on the 27th, at Hussam's word, before these were done.
 - [x] A film of 100 MB to the phone on Wi-Fi, part of it with the screen dark (up to 3 minutes at a time, on
@@ -59,7 +65,7 @@ Decided by Hussam, 26 December:
 - It should feel like a movie night date or a movie night party. The same thing could serve events later.
 
 Seen while trying it: "Not watched after all" on a film in a watch list came undone when a friend's list
-arrived. Put right on branch `fix/watch-lists`, below.
+arrived. Put right in 0.4.2, below.
 
 ## After 0.3.1 (noted 27 December)
 
@@ -68,7 +74,7 @@ arrived. Put right on branch `fix/watch-lists`, below.
 - [ ] Invite picture: Arabic letters drawn from a font kept with the site (emoji stay as they are).
 - [ ] Invitations: after three full-screen rings from one friend in ten minutes, a quiet notice instead.
 - [x] Watch lists: "Not watched", and adding back a film that was removed, hold when a friend's copy of the
-  list arrives (28 December, branch `fix/watch-lists`, not released yet). A film added back is a new entry, so
+  list arrives (28 December, in 0.4.2). A film added back is a new entry, so
   a friend on 0.4.1 sees it too, and everyone says "I'm in" again. Until a friend on 0.4.1 updates: a film you
   marked "Not watched" still says watched on their side, and those two buttons pressed on their side don't hold.
 

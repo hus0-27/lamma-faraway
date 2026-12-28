@@ -652,7 +652,7 @@ impl Session {
             let (done, size) = f.download.progress();
             (done * 100 / size.max(1)) as u8
         });
-        let file = self.file.as_ref().map(|f| FileInfo { name: f.name.clone(), size: f.size, fingerprint: f.fingerprint.clone(), duration: self.my_duration(), fetching, sharing: self.prefs.share_file });
+        let file = self.file.as_ref().map(|f| FileInfo { name: f.name.clone(), size: f.size, fingerprint: f.fingerprint.clone(), duration: self.my_duration(), fetching, sharing: self.gives_films() });
         self.net.send(Cmd::Send(Body::Presence {
             name: self.name.clone(),
             position: self.my_position(),
@@ -670,7 +670,8 @@ impl Session {
     /// room to start together.
     pub fn open_path(&mut self, path: &str) {
         if fetch::marker_path(std::path::Path::new(path)).exists() {
-            self.toast("That film was only partly fetched. In a room with a friend who has it, press Fetch to finish it.".into());
+            let words = if self.films_open() { "That film was only partly fetched. In a room with a friend who has it, press Fetch to finish it.".to_string() } else { crate::lock::only_a_part() };
+            self.toast(words);
             return;
         }
         // Close the book on whatever was playing before.
@@ -699,7 +700,7 @@ impl Session {
             None => self.messages.iter_mut().for_each(|m| m.movie = Some(file.fingerprint.clone())),
         }
         self.net.share.offer(Some((file.fingerprint.clone(), std::path::PathBuf::from(&file.path))));
-        self.net.share.set_allowed(self.prefs.share_file);
+        self.net.share.set_allowed(self.gives_films());
         self.file = Some(file);
         self.persist_chat();
         // A series or anime episode, by its name; and the one after it, if it is here.
@@ -723,9 +724,35 @@ impl Session {
         }
     }
 
-    /// The file most friends in the room have whole, and who has it.
+    /// Whether films go from friend to friend at all: locked for now (see `lock`).
+    pub fn films_open(&self) -> bool {
+        self.net.share.is_open()
+    }
+
+    /// Whether friends may get the film we have open.
+    pub fn gives_films(&self) -> bool {
+        self.films_open() && self.prefs.share_file
+    }
+
+    /// A locked button was pressed: all it does is say so.
+    pub fn say_locked(&mut self) {
+        self.toast(crate::lock::WORDS.into());
+    }
+
+    /// The film we could get from friends in the room, and who would give it.
     pub fn fetchable(&self) -> Option<(FileInfo, Vec<(String, String)>)> {
-        let holders: Vec<(&String, &Member, &FileInfo)> = self.members.iter().filter_map(|(id, m)| Some((id, m, m.file.as_ref()?))).filter(|(_, m, f)| m.fresh() && f.fetching.is_none() && f.sharing).collect();
+        self.films_open().then(|| self.films_here(false)).flatten()
+    }
+
+    /// The same while getting films is locked: what the dimmed button stands for.
+    pub fn locked_film(&self) -> Option<(FileInfo, Vec<(String, String)>)> {
+        (!self.films_open()).then(|| self.films_here(true)).flatten()
+    }
+
+    /// The file most friends in the room have whole, and who has it. `kept`: also from friends
+    /// who don't give it.
+    fn films_here(&self, kept: bool) -> Option<(FileInfo, Vec<(String, String)>)> {
+        let holders: Vec<(&String, &Member, &FileInfo)> = self.members.iter().filter_map(|(id, m)| Some((id, m, m.file.as_ref()?))).filter(|(_, m, f)| m.fresh() && f.fetching.is_none() && (kept || f.sharing)).collect();
         let best = holders.iter().map(|h| h.2).max_by_key(|f| holders.iter().filter(|h| h.2.fingerprint == f.fingerprint).count())?;
         // Nothing to fetch if we already have that very file.
         let unfinished = self.fetch.as_ref().is_some_and(|f| !f.finished);
@@ -792,6 +819,10 @@ impl Session {
 
     /// Start (or pick up again) fetching the room's movie from friends.
     pub fn start_fetch(&mut self) {
+        if !self.films_open() {
+            self.say_locked();
+            return;
+        }
         let Some((info, from)) = self.fetchable() else { return };
         let ids: Vec<iroh::EndpointId> = from.iter().filter_map(|(id, _)| id.parse().ok()).collect();
         // An unfinished fetch of this same movie carries on with the same file.
@@ -914,7 +945,7 @@ impl Session {
             }
             if whole {
                 self.net.share.offer(Some((fingerprint, path.clone())));
-                self.net.share.set_allowed(self.prefs.share_file);
+                self.net.share.set_allowed(self.gives_films());
                 self.toast(format!("The whole film has arrived. It is saved in {}", path.parent().map_or(String::new(), |p| p.display().to_string())));
             } else {
                 self.toast("The fetched film does not match the friend's copy. Try fetching it again.".into());
@@ -3033,13 +3064,14 @@ impl Session {
                 self.toasts.about(identity, format!("{who} started episode {episode}. Press play when everyone is set."));
             }
             None => {
-                // Not on this computer: step out to the lobby, where it can be fetched or opened.
+                // Not on this computer: step out to the lobby, where it can be opened (or fetched).
                 self.record_history();
                 self.set_paused(true);
                 self.stage = Stage::Lobby;
                 self.ready = false;
                 self.send_presence();
-                self.toasts.about(identity, format!("{who} started episode {episode}, which is not on this computer. Fetch it here, or open your copy."));
+                let how = if self.films_open() { "Fetch it here, or open your copy." } else { "Open your own copy to go on together." };
+                self.toasts.about(identity, format!("{who} started episode {episode}, which is not on this computer. {how}"));
             }
         }
     }

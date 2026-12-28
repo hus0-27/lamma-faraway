@@ -198,9 +198,13 @@ impl App {
 
     fn settings_sharing(&mut self, ui: &mut Ui) {
         common::setting_row(ui, "Friends can fetch the film from me", "Only people in your room, and only the film you have open, in its original quality.", false, |ui| {
-            if common::toggle(ui, self.prefs.share_file, "Friends can fetch the film from me") {
+            if !self.films_open() {
+                if common::locked_toggle(ui, "Friends can fetch the film from me") {
+                    self.say_locked();
+                }
+            } else if common::toggle(ui, self.prefs.share_file, "Friends can fetch the film from me") {
                 self.prefs.share_file = !self.prefs.share_file;
-                self.net.share.set_allowed(self.prefs.share_file);
+                self.net.share.set_allowed(self.gives_films());
                 self.save_prefs();
                 self.send_presence();
             }

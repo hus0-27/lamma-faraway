@@ -119,7 +119,8 @@ plugs in).
   at all, from disk, from the phone's picker or from a friend, where the first
   piece that arrives is looked at before anything is kept or played. One cost:
   a film split into linked files ("ordered chapters") plays only its main file.
-- Fetch the film from friends: someone in the lobby without the file sees
+- **Locked for now ("Coming soon"), with Tonight below: see "Getting films from friends is
+  locked".** Fetch the film from friends: someone in the lobby without the file sees
   "Fetch from <names>". The file comes straight from the friends who have
   it whole, in the original quality, into `Movies/Lamma`. Once the
   beginning has arrived you can be ready and watch while the rest comes
@@ -155,7 +156,23 @@ Lamma never plays a film alone. Opening a film (from Home, the library, a drop, 
 line) opens a room and waits in the lobby; the film starts once a friend has joined and everyone
 is ready.
 
+### Getting films from friends is locked
+
+Since 0.4.2 no film goes from friend to friend: everyone opens their own copy. Fetch, "Friends can get the
+film from me" and Tonight stay where they are, dimmed, with a lock and "Coming soon"; pressing one says so.
+
+- One switch, `OPEN` in `core/src/lock.rs`, for the computer and the phone. Set it to `true` to open all of it.
+- To try it on one computer before that: `LAMMA_GET_FILMS=1 cargo run --release`. Both sides need it: a locked
+  Lamma gives nothing. In a second window of the same Mac, start that one with it too.
+- Locked means that nothing is given, asked for or carried on with, whatever an older Lamma asks: it gets its
+  answer at once. An evening that was already set is called off, or answered "not tonight".
+- Films fetched before stay in the library and play. Subtitles and updates of Lamma are not part of it.
+- The website says "coming soon" in `site/components/landing/Send.tsx`, `site/app/party/Guide.tsx` and
+  `site/app/join/[code]/page.tsx`: change those when it opens.
+
 ### Tonight
+
+Locked for now, see above. This is how it works when it is open.
 
 Once everyone on a watch list has said "I'm in", the film gets a **Tonight** button. It asks the others, with an
 hour if you want one, and whoever needs a copy presses **Get it** once and can leave Lamma: it comes from everyone
@@ -189,7 +206,8 @@ in the evening who has it, a window can be minimised and a phone can be put away
   whose files sit beside the ones you watched.
 - **Next episode** appears at the top of the film in the last moments of an episode, when the
   next file is in the same folder. In a room it opens the next episode for everyone, paused at
-  the start. A friend who does not have the file is taken to the lobby to fetch it.
+  the start. A friend who does not have the file is taken to the lobby to open their
+  copy (or to fetch it, once that is open again).
 - **Skip intro**: beside play, press **Mark intro** when the opening starts and again when it
   ends (once per show; the room shares it). Every later episode shows **Skip intro** until it is
   used. An opening at the very start is skipped to its end; one that comes after a scene is

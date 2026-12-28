@@ -561,6 +561,8 @@ fn friends_cmd(cmd: Cmd, station: &Station, out: &Arc<Out>) {
                 });
             }
         }
+        // Locked: no fetch starts, whoever asks for one (see `lock`).
+        Cmd::Fetch { .. } | Cmd::FetchAway { .. } | Cmd::Measure { .. } if !station.share.is_open() => {}
         Cmd::FetchAway { download, providers } => {
             tokio::spawn(fetch::run(station.endpoint.clone(), download, providers));
         }
@@ -684,7 +686,7 @@ async fn room(invite: Option<String>, cmds: &mut mpsc::UnboundedReceiver<Cmd>, o
         tokio::select! {
             cmd = cmds.recv() => match cmd {
                 Some(Cmd::Send(body)) => voice.say(rand::random(), body).await,
-                Some(Cmd::Fetch { download, providers }) => fetches.push(tokio::spawn(fetch::run(endpoint.clone(), download, providers))),
+                Some(Cmd::Fetch { download, providers }) if station.share.is_open() => fetches.push(tokio::spawn(fetch::run(endpoint.clone(), download, providers))),
                 Some(Cmd::Open { .. }) => {}
                 Some(Cmd::Leave) | None => break,
                 Some(cmd) => friends_cmd(cmd, station, out),
@@ -1231,12 +1233,14 @@ mod tests {
         let (size, fingerprint) = crate::media::fingerprint(film.to_str().unwrap()).unwrap();
 
         let host = Net::start(|| {}, None);
+        host.share.set_open(true);
         host.share.offer(Some((fingerprint.clone(), film.clone())));
         host.share.set_allowed(true);
         let (host_id, invite) = open_room(&host, None);
 
         // Their app keeps the connection alive, pings and all, and never says who it is.
         let unseen = Net::start(|| {}, None);
+        unseen.share.set_open(true);
         let (unseen_id, _) = open_room(&unseen, Some(invite));
         let unseen_id: EndpointId = unseen_id.parse().unwrap();
         wait(&host, "host link", |e| matches!(e, NetEvent::Linked).then_some(()));

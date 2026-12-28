@@ -393,7 +393,8 @@ impl App {
                         let button = Rect::from_min_size(pos2(rect.left(), rect.bottom() - 34.0), vec2(rect.width(), 34.0));
                         let set = self.evening_of(&list.id, &entry.id).map(words::heading);
                         let look = if set.is_some() { Pill::Smoke } else { Pill::Amber };
-                        if pill_at(ui, button, &entry.id, set.as_deref().unwrap_or(words::TONIGHT), Some(Icon::Moon), look, 14.0).clicked() {
+                        let pressed = if self.films_open() { pill_at(ui, button, &entry.id, set.as_deref().unwrap_or(words::TONIGHT), Some(Icon::Moon), look, 14.0) } else { common::locked(ui, button, &entry.id, words::TONIGHT) };
+                        if pressed.clicked() {
                             *want = Some(Want::Tonight(list.id.clone(), entry.id.clone()));
                         }
                     }
@@ -600,7 +601,8 @@ impl App {
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
                 let mine = entry.vote_of(&me);
-                if ready && pill(ui, words::TONIGHT, Some(Icon::Moon), Pill::Amber, 44.0).clicked() {
+                let tonight = |ui: &mut Ui| if self.films_open() { pill(ui, words::TONIGHT, Some(Icon::Moon), Pill::Amber, 44.0) } else { common::locked_button(ui, words::TONIGHT) };
+                if ready && tonight(ui).clicked() {
                     act = Some(Act::Tonight);
                 }
                 if common::button(ui, "I'm in", Some(crate::ld::icons::Icon::Check), if mine == Some(Vote::In) { Look::Amber } else { Look::Plain }, true).clicked() {

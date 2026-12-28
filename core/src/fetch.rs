@@ -10,6 +10,9 @@
 //! (never through the chat messages), and only people with a seat in the room are served
 //! (holding the invite is not enough, they have to be there for everyone to see), and for an
 //! evening's film (see `tonight`) the people of that evening, with or without a room.
+//!
+//! All of it is locked for now (see `lock`): `FileShare` then gives nothing to anyone, and the
+//! network starts no fetch.
 
 use iroh::endpoint::Connection;
 use iroh::protocol::{AcceptError, ProtocolHandler};
@@ -52,8 +55,10 @@ struct Request {
 
 /// What this app is willing to send, and to whom. Shared between the window
 /// (which decides) and the network (which serves).
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct FileShare {
+    /// Whether films go from friend to friend at all (see `lock`).
+    open: AtomicBool,
     offered: Mutex<Option<(String, PathBuf)>>,
     allowed: AtomicBool,
     members: Mutex<HashSet<EndpointId>>,
@@ -71,7 +76,28 @@ pub struct Given {
     pub people: HashSet<EndpointId>,
 }
 
+impl Default for FileShare {
+    fn default() -> Self {
+        Self::new(crate::lock::open())
+    }
+}
+
 impl FileShare {
+    pub fn new(open: bool) -> Self {
+        Self { open: AtomicBool::new(open), offered: Default::default(), allowed: Default::default(), members: Default::default(), sent: Default::default(), asked: Default::default(), evenings: Default::default() }
+    }
+
+    /// Whether films go from friend to friend at all: given, asked for or carried on with.
+    pub fn is_open(&self) -> bool {
+        self.open.load(Ordering::Relaxed)
+    }
+
+    /// Only for tests, of the core and of the phone.
+    #[doc(hidden)]
+    pub fn set_open(&self, open: bool) {
+        self.open.store(open, Ordering::Relaxed);
+    }
+
     /// The films we give for an evening, and to whom. Anyone or anything not named here gets
     /// nothing more, from the next piece on.
     pub fn set_evenings(&self, given: Vec<Given>) {
@@ -86,11 +112,14 @@ impl FileShare {
 
     /// Whether this person may ask us for anything at all.
     fn knows(&self, id: &EndpointId) -> bool {
-        self.members.lock().unwrap().contains(id) || self.evenings.lock().unwrap().iter().any(|g| g.people.contains(id))
+        self.is_open() && (self.members.lock().unwrap().contains(id) || self.evenings.lock().unwrap().iter().any(|g| g.people.contains(id)))
     }
 
     /// The file this person may have pieces of, if it is the one they ask for.
     fn file_for(&self, id: &EndpointId, fingerprint: &str) -> Option<PathBuf> {
+        if !self.is_open() {
+            return None;
+        }
         let in_room = self.members.lock().unwrap().contains(id) && self.allowed.load(Ordering::Relaxed);
         let offered = self.offered.lock().unwrap().clone().filter(|(f, _)| in_room && f == fingerprint).map(|(_, path)| path);
         offered.or_else(|| self.evenings.lock().unwrap().iter().find(|g| g.fingerprint == fingerprint && g.people.contains(id)).map(|g| g.path.clone()))
@@ -152,6 +181,7 @@ impl ProtocolHandler for FileServer {
     async fn accept(&self, connection: Connection) -> Result<(), AcceptError> {
         let remote = connection.remote_id();
         if !self.0.knows(&remote) {
+            // At once, so that nobody waits for an answer.
             connection.close(1u32.into(), b"not in this room");
             return Ok(());
         }
@@ -719,7 +749,7 @@ mod tests {
         let (_, fingerprint) = crate::media::fingerprint(source.to_str().unwrap()).unwrap();
 
         let giver = Endpoint::builder(presets::N0).relay_mode(RelayMode::Disabled).bind().await.unwrap();
-        let share = Arc::new(FileShare::default());
+        let share = Arc::new(FileShare::new(true));
         share.offer(Some((fingerprint.clone(), source.clone())));
         share.set_allowed(true);
         let _router = Router::builder(giver.clone()).accept(ALPN, FileServer(share.clone())).spawn();
@@ -779,7 +809,7 @@ mod tests {
         let (_, second) = crate::media::fingerprint(other.to_str().unwrap()).unwrap();
 
         let giver = Endpoint::builder(presets::N0).relay_mode(RelayMode::Disabled).bind().await.unwrap();
-        let share = Arc::new(FileShare::default());
+        let share = Arc::new(FileShare::new(true));
         share.offer(Some((fingerprint.clone(), film.clone())));
         share.set_allowed(true);
         let _router = Router::builder(giver.clone()).accept(ALPN, FileServer(share.clone())).spawn();
@@ -817,7 +847,7 @@ mod tests {
         std::fs::write(&film, sample(PIECE as usize + 77)).unwrap();
         std::fs::write(&other, sample(4096)).unwrap();
         let giver = Endpoint::builder(presets::N0).relay_mode(RelayMode::Disabled).bind().await.unwrap();
-        let share = Arc::new(FileShare::default());
+        let share = Arc::new(FileShare::new(true));
         let _router = Router::builder(giver.clone()).accept(ALPN, FileServer(share.clone())).spawn();
         tokio::time::sleep(Duration::from_millis(300)).await;
         let lookup = iroh::address_lookup::memory::MemoryLookup::new();

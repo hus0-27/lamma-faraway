@@ -214,6 +214,10 @@ fn pick_hour(ui: &mut Ui, choose: &mut Choose) {
 impl App {
     /// "Tonight" was pressed on a watch list's entry.
     pub(crate) fn set_tonight(&mut self, list: &str, entry: &str) {
+        if !self.films_open() {
+            self.say_locked();
+            return;
+        }
         self.lists_ui.open = None;
         let evening = self.evening_of(list, entry).cloned();
         if let Some(e) = evening.as_ref().filter(|e| e.by != self.me) {

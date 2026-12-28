@@ -16,7 +16,7 @@ public class Hour extends BroadcastReceiver {
     /** Any thread. `at` 0: no hour any more. */
     static void set(Context app, String from, String title, String words, String missed, long at) {
         AlarmManager alarms = app.getSystemService(AlarmManager.class);
-        Intent it = new Intent(app, Hour.class).putExtra("from", from).putExtra("title", title).putExtra("words", words).putExtra("missed", missed);
+        Intent it = new Intent(app, Hour.class).putExtra("from", from).putExtra("title", title).putExtra("words", words).putExtra("missed", missed).putExtra("asked", true);
         PendingIntent ring = PendingIntent.getBroadcast(app, 0, it, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         if (at == 0) alarms.cancel(ring);
         else if (Build.VERSION.SDK_INT < 31 || alarms.canScheduleExactAlarms()) alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, ring);
@@ -25,6 +25,8 @@ public class Hour extends BroadcastReceiver {
     }
 
     @Override public void onReceive(Context context, Intent it) {
+        // An hour kept by a Lamma from before 0.4.2, which locked Tonight: Android holds on to it over an update.
+        if (!it.getBooleanExtra("asked", false)) return;
         // Still running: it rings by itself, and knows whether the evening is still on.
         if (Native.window != null && !RoomService.isAway() || WaitService.hour() || RoomService.soon()) {
             Native.wake();

@@ -6,6 +6,7 @@ use crate::home::broken;
 use crate::room::Over;
 use egui::epaint::RectShape;
 use egui::{Align2, Color32, Rect, Response, ScrollArea, Sense, Shape, Stroke, StrokeKind, Ui, UiBuilder, WidgetInfo, WidgetType, pos2, vec2};
+use lamma_core::lock::SOON;
 use lamma_design::mobile::tokens::{EDGE, EDGE_TIGHT, text};
 use lamma_design::mobile::widgets;
 use lamma_design::{theme, tokens::color, tokens::radius};
@@ -62,6 +63,12 @@ impl Cards {
     fn switch(&mut self, ui: &mut Ui, title: &str, note: &str, mut on: bool) -> Option<bool> {
         let (_, mut own) = self.row(ui, title, note, 64.0);
         widgets::switch(&mut own, title, &mut on).changed().then_some(on)
+    }
+
+    /// A switch that is locked for now (`lamma_core::lock`). True when it was pressed.
+    fn locked(&mut self, ui: &mut Ui, title: &str) -> bool {
+        let (_, mut own) = self.row(ui, title, SOON, 64.0);
+        widgets::locked_switch(&mut own, title, SOON).clicked()
     }
 
     fn choice(&mut self, ui: &mut Ui, title: &str, options: &[&str], mut at: usize) -> Option<usize> {
@@ -139,9 +146,13 @@ impl App {
             self.session.save_prefs();
             self.session.knock_now();
         }
-        if let Some(on) = cards.switch(ui, "Friends can get the film from me", "Only people in your room, and only the film you have open.", self.session.prefs.share_file) {
+        if !self.session.films_open() {
+            if cards.locked(ui, "Friends can get the film from me") {
+                self.session.say_locked();
+            }
+        } else if let Some(on) = cards.switch(ui, "Friends can get the film from me", "Only people in your room, and only the film you have open.", self.session.prefs.share_file) {
             self.session.prefs.share_file = on;
-            self.session.net.share.set_allowed(on);
+            self.session.net.share.set_allowed(self.session.gives_films());
             self.session.save_prefs();
             self.session.send_presence();
         }

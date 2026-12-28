@@ -5,7 +5,7 @@ use crate::app::{App, Ask};
 use crate::home::{broken, line};
 use crate::room::Over;
 use egui::{Align, Align2, Color32, Pos2, Rect, ScrollArea, Sense, Stroke, StrokeKind, Ui, UiBuilder, Vec2, WidgetInfo, WidgetType, pos2, vec2};
-use lamma_core::media;
+use lamma_core::{lock, media};
 use lamma_core::net::FileInfo;
 use lamma_core::session::{Act, Link, Member, Stage, clock};
 use lamma_design::avatar::Source;
@@ -62,7 +62,7 @@ fn pace(speed: f64) -> String {
 /// How the friends' copies compare with ours, worst news first: the words and their colour.
 fn same_film(mine: Option<&FileInfo>, others: &[(&str, Option<&FileInfo>)]) -> (bool, String, Color32) {
     let Some(mine) = mine else {
-        let words = if others.is_empty() { "Send the code to a friend, and choose a film" } else { "Whoever has the film chooses it" };
+        let words = if others.is_empty() { "Send the code to a friend, and choose a film" } else { "Choose your copy of the film" };
         return (false, words.into(), color::TEXT_2);
     };
     if others.is_empty() {
@@ -298,6 +298,16 @@ impl App {
         self.seats(ui, pos2(page.left(), y + 79.0), page.width());
         y += 170.5;
 
+        // --- Getting it from a friend: locked for now (`lamma_core::lock`) ---
+        if self.session.file.is_none() && self.session.locked_film().is_some() {
+            let at = Rect::from_min_max(pos2(left, y), pos2(right, y + 49.5));
+            let mut row = ui.new_child(UiBuilder::new().max_rect(at));
+            if widgets::locked_button(&mut row, "Get the film", lock::SOON, at.height()).clicked() {
+                self.session.say_locked();
+            }
+            y = at.bottom() + 10.0;
+        }
+
         // --- Where we left ---
         if let Some(point) = self.session.continue_point().filter(|_| !matches!(self.next_step(), Next::Join)) {
             let card = Rect::from_min_max(pos2(left, y), pos2(right, y + 72.0));
@@ -366,6 +376,9 @@ impl App {
         if s.file.is_none() {
             if let Some((info, from)) = s.fetchable() {
                 return (false, format!("{} can send it to you · {}", from[0].1, media::size_text(info.size)), color::TEXT_2);
+            }
+            if let Some((_, from)) = s.locked_film() {
+                return (false, format!("{} has it. Open your own copy to join in", from[0].1), color::TEXT_2);
             }
         }
         let mine = s.file.as_ref().map(|f| FileInfo { name: f.name.clone(), size: f.size, fingerprint: f.fingerprint.clone(), duration: s.my_duration(), fetching: None, sharing: true });
@@ -455,6 +468,7 @@ impl App {
         let counting = matches!(self.session.stage, Stage::Countdown { .. });
         let (label, kind, on) = match &next {
             Next::Fetch => ("Get the film".to_string(), Kind::Primary, true),
+            Next::Choose if self.session.locked_film().is_some() => ("Choose my copy".into(), Kind::Primary, true),
             Next::Choose => ("Choose a film".into(), Kind::Primary, true),
             Next::Arriving => ("I'm ready".into(), Kind::Primary, false),
             Next::Ready => ("I'm ready".into(), Kind::Primary, true),

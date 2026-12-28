@@ -53,9 +53,9 @@ export function Send() {
           Upright tablets: painting along the bottom, text and card centred in what is left above it. Phones: one after the other. */}
       <div data-pin className="relative flex min-h-[100svh] flex-col justify-center overflow-hidden md:h-[100svh] md:portrait:pb-[42.4vw]">
         <div className="col relative z-10 pt-[clamp(72px,11svh,96px)] md:landscape:absolute md:landscape:inset-x-0 md:landscape:top-0 md:landscape:pt-[14svh]">
-          <p className="eyebrow"><span className="text-dim">02</span>&ensp;no copy? no problem</p>
-          <h2 className="mt-4 max-w-[13ch] text-[clamp(34px,4.2vw,58px)] font-semibold leading-[1.02] tracking-[-0.035em]">A friend sends it straight to you.</h2>
-          <p className="mt-5 max-w-[42ch] text-[clamp(16px,1.35vw,19px)] leading-[1.55] text-mist">The film goes from their computer to yours, in its original quality. No uploading it anywhere, no waiting for a link.</p>
+          <p className="eyebrow"><span className="text-dim">02</span>&ensp;no copy? coming soon</p>
+          <h2 className="mt-4 max-w-[13ch] text-[clamp(34px,4.2vw,58px)] font-semibold leading-[1.02] tracking-[-0.035em]">Soon, a friend sends it straight to you.</h2>
+          <p className="mt-5 max-w-[42ch] text-[clamp(16px,1.35vw,19px)] leading-[1.55] text-mist">The film will go from their computer to yours, in its original quality. We’re still working on it: for now, everyone opens their own copy.</p>
         </div>
 
         <div className="relative mt-[46px] aspect-[1527/647] w-full md:absolute md:inset-x-0 md:bottom-0 md:mt-0">

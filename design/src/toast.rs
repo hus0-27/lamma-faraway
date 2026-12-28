@@ -135,6 +135,10 @@ impl Toasts {
             last.trouble = trouble;
         }
     }
+    /// What the notices say, oldest first (for the apps' tests).
+    pub fn texts(&self) -> impl Iterator<Item = &str> {
+        self.items.iter().map(|x| x.text.as_str())
+    }
     /// The key of an action notice pressed since the last call.
     pub fn take_pressed(&mut self) -> Option<String> {
         self.pressed.take()

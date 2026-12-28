@@ -1,6 +1,9 @@
 //! What this app does for its evenings (see `tonight`): asks and answers, gets the film in the
 //! background and gives it to the others, warns early, and calls everyone in. The screens only
 //! show what is decided here.
+//!
+//! While getting films from friends is locked (see `crate::lock`) there are no evenings: none is
+//! set, and one that comes from before the lock, or from a friend's older Lamma, is put away.
 
 use super::*;
 use crate::tonight::words::{self, Line};
@@ -88,7 +91,7 @@ impl Session {
     /// The evenings to show on Home.
     pub fn evenings_here(&self) -> Vec<&Evening> {
         let now = unix();
-        self.tonight.all.iter().filter(|e| e.live(now) && self.on_home(e)).collect()
+        self.tonight.all.iter().filter(|e| self.films_open() && e.live(now) && self.on_home(e)).collect()
     }
 
     fn on_home(&self, e: &Evening) -> bool {
@@ -103,12 +106,18 @@ impl Session {
     /// The evening set for an entry of a watch list, if there is one. One we watched is over: the
     /// film can have another.
     pub fn evening_of(&self, list: &str, entry: &str) -> Option<&Evening> {
+        if !self.films_open() {
+            return None;
+        }
         let now = unix();
         self.tonight.all.iter().find(|e| e.list == list && e.entry == entry && e.live(now) && !self.tonight.mine(&e.id).watched)
     }
 
     /// A friend's question that waits for our answer.
     pub fn question(&self) -> Option<&Evening> {
+        if !self.films_open() {
+            return None;
+        }
         let now = unix();
         self.tonight.all.iter().find(|e| e.live(now) && e.answer(&self.me) == Answer::Asked && !self.doing.put_off.contains(&e.id))
     }
@@ -232,6 +241,10 @@ impl Session {
     /// "Ask everyone": an evening for this entry of a watch list. `file`: the copy everybody
     /// gets, if it is here.
     pub fn ask_tonight(&mut self, list: &str, entry: &str, when: When, file: Option<&str>) -> Option<String> {
+        if !self.films_open() {
+            self.say_locked();
+            return None;
+        }
         if let Some(id) = self.evening_of(list, entry).map(|e| e.id.clone()) {
             self.set_when(&id, when);
             return Some(id);
@@ -347,6 +360,11 @@ impl Session {
     pub fn open_evening(&mut self, id: &str) {
         let now = unix();
         let me = self.me.clone();
+        // An old notice or invitation was pressed.
+        if !self.films_open() {
+            self.say_locked();
+            return;
+        }
         // A room is being opened or found already.
         if matches!(self.link, Link::Connecting) {
             return;
@@ -436,7 +454,7 @@ impl Session {
         let mut news = self.tonight.prune(now);
         let ids: Vec<String> = self.tonight.all.iter().map(|e| e.id.clone()).collect();
         for id in &ids {
-            news |= self.tend_evening(id, now);
+            news |= if self.films_open() { self.tend_evening(id, now) } else { self.put_away(id, now) };
         }
         self.doing.coming.retain(|id, c| {
             let keep = ids.contains(id);
@@ -469,6 +487,28 @@ impl Session {
         if self.tonight.all.iter().any(|e| e.live(now)) {
             self.ctx.request_repaint_after(Duration::from_secs(1));
         }
+    }
+
+    /// While getting films is locked, no evening is held: ours is called off, and to a friend's
+    /// we say "not tonight", so that their Lamma doesn't wait for us. True when that is news,
+    /// for them and for us.
+    fn put_away(&mut self, id: &str, now: i64) -> bool {
+        let Some(e) = self.tonight.get(id).cloned().filter(|e| e.live(now) && e.person(&self.me).is_some()) else { return false };
+        let mine = e.by == self.me;
+        if !mine && e.answer(&self.me) == Answer::Out {
+            return false;
+        }
+        // One we have watched is over for us: nothing to explain.
+        if !self.tonight.mine(id).watched {
+            let who = e.person(&e.by).filter(|_| !mine).map(|p| p.name.as_str());
+            self.toast(words::locked(&e.title, who));
+        }
+        if self.calling_from.as_ref().is_some_and(|(from, _)| from.strip_prefix(CALL) == Some(id)) {
+            self.calling_from = None;
+        }
+        self.toasts.resolve(&format!("invite-{CALL}{id}"));
+        if mine { self.call_off(id) } else { self.set_answer(id, Answer::Out) }
+        true
     }
 
     /// Which films go out from here, and to whom.
@@ -792,7 +832,7 @@ impl Session {
         let id = from.strip_prefix(CALL)?.to_string();
         if join {
             self.open_evening(&id);
-        } else if let Some(e) = self.tonight.get(&id).cloned() {
+        } else if let Some(e) = self.tonight.get(&id).cloned().filter(|_| self.films_open()) {
             self.offer_evening(&e);
         }
         Some(())
@@ -865,6 +905,7 @@ mod tests {
         unsafe { std::env::set_var("LAMMA_FETCH_FOLDER", folder.join("fetched")) };
         let open = |name: &str| {
             let mut s = Session::new(egui::Context::default(), None, Some(folder.join(name)));
+            s.net.share.set_open(true);
             s.name = name.into();
             s
         };
@@ -922,6 +963,7 @@ mod tests {
         }
         std::fs::write(&film, (0..50_000u32).map(|i| (i.wrapping_mul(2_654_435_761) >> 13) as u8).collect::<Vec<u8>>()).unwrap();
         let mut s = Session::new(egui::Context::default(), None, Some(folder.join("me")));
+        s.net.share.set_open(true);
         let (me, friend) = (s.me.clone(), iroh::SecretKey::from_bytes(&[9; 32]).public().to_string());
         let person = |id: &str| Person { id: id.into(), name: "A".into(), identity: s.my_identity() };
         let people = vec![person(&friend), person(&me)];
@@ -1031,6 +1073,173 @@ mod tests {
         two.until("nobody stays awake for it", 20, |a, _| a.tonight.get(&id).is_some_and(|e| e.everyone_has_it() && !e.givers().any(|p| p.name == "Yacine")));
         two.0.call_off(&id);
         two.until("Yacine hears it is off", 40, |_, b| b.tonight.get(&id).is_some_and(|e| !e.live(unix())));
+        let _ = std::fs::remove_dir_all(&two.2);
+    }
+
+    // --- While getting films from friends is locked (see `crate::lock`) ---
+
+    fn says(s: &Session, words: &str) -> bool {
+        s.toasts.texts().any(|t| t.contains(words))
+    }
+
+    /// Both in one room; the first has the film open.
+    fn in_one_room(two: &mut Two) {
+        two.0.open_path(&two.2.join("The Long Ridge (2024).mkv").to_string_lossy());
+        two.until("the room opens", 20, |a, _| a.in_room());
+        let Link::InRoom { invite } = &two.0.link else { unreachable!() };
+        two.1.join_code = invite.clone();
+        two.1.join_room();
+        let me = two.0.me.clone();
+        two.until("they see each other, and the film", 40, |a, b| !a.members.is_empty() && b.members.get(&me).is_some_and(|m| m.file.is_some()));
+    }
+
+    fn a_moment(two: &mut Two) {
+        let start = Instant::now();
+        two.until("a moment", 10, |_, _| start.elapsed() > Duration::from_secs(3));
+    }
+
+    /// No film has come here, whole or in part.
+    fn nothing_came(two: &Two) -> bool {
+        std::fs::read_dir(two.2.join("fetched")).map_or(0, Iterator::count) == 0
+    }
+
+    #[test]
+    fn locked_a_friend_who_asks_gets_nothing_and_is_told_at_once() {
+        let _turn = FETCHED.lock().unwrap_or_else(|e| e.into_inner());
+        let mut two = two();
+        // Hussam's Lamma is locked; Yacine's still gets films, as 0.4.1 does.
+        two.0.net.share.set_open(false);
+        in_one_room(&mut two);
+        let me = two.0.me.clone();
+        let theirs = two.1.members[&me].file.clone().unwrap();
+        assert!(!theirs.sharing && two.1.fetchable().is_none(), "Yacine's Lamma offers what it will not get");
+        assert!(!two.0.gives_films() && two.0.prefs.share_file, "what was chosen in Settings is kept for later");
+
+        // Asked all the same, as a Lamma that had begun getting it would.
+        let download = fetch::Download::create(&two.2.join("taken"), &theirs.name, theirs.size, &theirs.fingerprint).unwrap();
+        let from: iroh::EndpointId = me.parse().unwrap();
+        two.1.net.send(Cmd::Fetch { download: download.clone(), providers: Arc::new(Mutex::new(vec![from])) });
+        two.1.net.send(Cmd::Measure { evening: "e".into(), from: me, fingerprint: theirs.fingerprint.clone(), size: theirs.size });
+        two.until("the answer that there is nothing", 8, |_, b| b.doing.measured.contains_key("e"));
+        assert_eq!(two.1.doing.measured["e"].1, None);
+        a_moment(&mut two);
+        assert_eq!(download.progress().0, 0, "a locked Lamma gave a film");
+        assert!(two.0.net.share.sent().is_empty());
+        download.stop();
+        two.1.leave_room();
+        two.until("it leaves the room as ever", 10, |_, b| !b.in_room());
+        let _ = std::fs::remove_dir_all(&two.2);
+    }
+
+    #[test]
+    fn locked_nothing_is_asked_for_and_the_rest_of_the_room_works() {
+        let _turn = FETCHED.lock().unwrap_or_else(|e| e.into_inner());
+        let mut two = two();
+        // The one without the film is locked; the friend would give it.
+        two.1.net.share.set_open(false);
+        in_one_room(&mut two);
+        assert!(two.0.gives_films() && two.1.fetchable().is_none());
+        let (film, from) = two.1.locked_film().expect("the dimmed button has something to stand for");
+        assert_eq!(from[0].1, "Hussam");
+        two.1.act(Act::Fetch);
+        assert!(two.1.fetch.is_none() && two.1.file.is_none() && says(&two.1, crate::lock::WORDS));
+        // Not even when something in Lamma asks for it past the button.
+        let download = fetch::Download::create(&two.2.join("taken"), &film.name, film.size, &film.fingerprint).unwrap();
+        let providers = Arc::new(Mutex::new(vec![two.0.me.parse().unwrap()]));
+        two.1.net.send(Cmd::Fetch { download: download.clone(), providers: providers.clone() });
+        two.1.net.send(Cmd::FetchAway { download: download.clone(), providers });
+        a_moment(&mut two);
+        assert!(download.progress().0 == 0 && nothing_came(&two), "a locked Lamma asked for a film");
+
+        // Subtitles are not a film: they still reach everyone.
+        let subs = two.2.join("The Long Ridge.srt");
+        std::fs::write(&subs, "1\n00:00:01,000 --> 00:00:02,000\nHello\n").unwrap();
+        two.0.share_subtitle(&subs.to_string_lossy());
+        two.until("the subtitles arrive", 20, |_, b| b.subtitle.as_ref().is_some_and(|s| s.from == "Hussam"));
+        // And with an own copy the evening goes on.
+        let own = two.2.join("My copy.mkv");
+        std::fs::copy(two.2.join("The Long Ridge (2024).mkv"), &own).unwrap();
+        two.1.open_path(&own.to_string_lossy());
+        assert!(two.1.locked_film().is_none(), "nothing is missing any more");
+        two.0.act(Act::ToggleReady);
+        two.1.act(Act::ToggleReady);
+        two.until("they watch together", 30, |a, b| a.stage == Stage::Watching && b.stage == Stage::Watching);
+        let _ = std::fs::remove_dir_all(&two.2);
+    }
+
+    #[test]
+    fn locked_what_was_fetched_before_stays_and_a_part_goes_no_further() {
+        let _turn = FETCHED.lock().unwrap_or_else(|e| e.into_inner());
+        let mut two = two();
+        two.0.net.share.set_open(false);
+        let folder = two.2.join("fetched");
+        std::fs::create_dir_all(&folder).unwrap();
+        let whole = folder.join("The Long Ridge (2024).mkv");
+        std::fs::copy(two.2.join("The Long Ridge (2024).mkv"), &whole).unwrap();
+        let part = fetch::Download::create(&folder, "Half.mkv", 3_000_000, "f-1").unwrap();
+        part.stop();
+        let films = two.0.fetched_films();
+        assert!(films.iter().any(|(path, _, partial)| *path == whole && !partial) && films.iter().any(|(path, _, partial)| *path == part.path && *partial));
+
+        two.0.open_path(&part.path.to_string_lossy());
+        assert!(two.0.file.is_none() && says(&two.0, crate::lock::WORDS) && !says(&two.0, "press Fetch"));
+        two.0.open_path(&whole.to_string_lossy());
+        assert!(two.0.file.as_ref().is_some_and(|f| f.path == whole.to_string_lossy()), "a film fetched before no longer opens");
+        assert_eq!(two.0.fetched_films().len(), 2);
+        let _ = std::fs::remove_dir_all(&two.2);
+    }
+
+    #[test]
+    fn locked_an_evening_set_before_neither_copies_nor_rings() {
+        let _turn = FETCHED.lock().unwrap_or_else(|e| e.into_inner());
+        let mut two = two();
+        let film = two.2.join("The Long Ridge (2024).mkv").to_string_lossy().into_owned();
+        let id = two.0.ask_tonight("list", "entry", When::NoTime, Some(&film)).unwrap();
+        two.until("Yacine is asked", 40, |_, b| b.question().is_some());
+        let at = unix() + 8;
+        two.0.set_when(&id, When::At(at));
+        two.until("and knows the hour", 7, |_, b| b.tonight.get(&id).is_some_and(|e| e.hour() == Some(at)));
+        // Now Hussam's Lamma updates, and is locked. Yacine's is not, and says yes.
+        two.0.net.share.set_open(false);
+        two.0.doing.last_tend = None;
+        two.until("Hussam's is put away", 5, |a, _| a.tonight.get(&id).is_some_and(|e| !e.live(unix())));
+        assert!(says(&two.0, "The Long Ridge"), "it went without a word");
+        two.1.answer_tonight(&id, true);
+        two.until("Yacine's Lamma hears it is off, and the hour passes", 40, |a, b| {
+            assert!(a.calling().is_none(), "an evening rang on a locked Lamma");
+            b.tonight.get(&id).is_some_and(|e| !e.live(unix())) && unix() > at + 2
+        });
+        assert!(two.1.fetch.is_none() && two.0.net.share.gives_away() == 0 && two.0.net.share.sent().is_empty());
+        assert!(!two.0.film_on_its_way() && !two.1.film_on_its_way(), "somebody still waits for the film");
+        assert!(two.0.evenings_here().is_empty() && two.0.evening_of("list", "entry").is_none());
+
+        // None can be set now, and an old notice opens nothing.
+        assert!(two.0.ask_tonight("list", "entry", When::NoTime, Some(&film)).is_none() && says(&two.0, crate::lock::WORDS));
+        two.0.open_evening(&id);
+        assert!(matches!(two.0.link, Link::Solo));
+        let _ = std::fs::remove_dir_all(&two.2);
+    }
+
+    #[test]
+    fn locked_a_friend_who_sets_an_evening_does_not_wait_for_us() {
+        let _turn = FETCHED.lock().unwrap_or_else(|e| e.into_inner());
+        let mut two = two();
+        two.1.net.share.set_open(false);
+        let film = two.2.join("The Long Ridge (2024).mkv").to_string_lossy().into_owned();
+        let at = unix() + 8;
+        let id = two.0.ask_tonight("list", "entry", When::At(at), Some(&film)).unwrap();
+        let yacine = two.1.me.clone();
+        two.until("Hussam's Lamma has an answer", 40, |a, b| {
+            assert!(b.question().is_none(), "a locked Lamma asked about an evening");
+            a.no_news().is_some()
+        });
+        assert_eq!(two.0.tonight.get(&id).unwrap().answer(&yacine), Answer::Out);
+        assert!(says(&two.1, "Hussam asked about The Long Ridge"), "Yacine never heard what his Lamma answered");
+        two.until("the hour passes", 30, |_, b| {
+            assert!(b.calling().is_none(), "a locked Lamma rang");
+            unix() > at + 2
+        });
+        assert!(nothing_came(&two) && !two.1.film_on_its_way() && two.1.evenings_here().is_empty());
         let _ = std::fs::remove_dir_all(&two.2);
     }
 }

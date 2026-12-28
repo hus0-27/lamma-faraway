@@ -4,6 +4,7 @@
 use crate::ld::icons::{self, Icon};
 use crate::ld::theme;
 use crate::ld::tokens::{color, radius, text};
+use lamma_core::lock;
 use eframe::egui::{self, Color32, CornerRadius, Pos2, Rect, Response, RichText, Sense, Stroke, StrokeKind, Ui, Vec2, WidgetInfo, WidgetType};
 
 /// A line of text in one of the design system's faces.
@@ -77,6 +78,60 @@ pub fn button(ui: &mut Ui, words: &str, icon: Option<Icon>, look: Look, enabled:
     painter.galley(Pos2::new(x, rect.center().y - galley.size().y / 2.0), galley, fg.gamma_multiply(a));
     theme::focus_ring(painter, rect, radius::M, &response);
     response
+}
+
+/// A button that is locked for now (see `lamma_core::lock`): dimmed like any disabled one, with
+/// a lock and "Coming soon". It can be pressed, to say why.
+pub fn locked_button(ui: &mut Ui, words: &str) -> Response {
+    let galley = ui.painter().layout_no_wrap(words.to_owned(), theme::medium(text::BUTTON), color::WOOL);
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(galley.size().x + 26.0 + 10.0 + soon(ui).size().x + 32.0, 44.0), Sense::hover());
+    locked(ui, rect, words, words)
+}
+
+fn soon(ui: &Ui) -> std::sync::Arc<egui::Galley> {
+    ui.painter().layout_no_wrap(lock::SOON.to_owned(), theme::body(text::SMALL), color::TEXT_2)
+}
+
+/// The inside of a locked button in the place given: the lock and its words at 45 %, and
+/// "Coming soon" readable beside them. `of`: what it belongs to, where the same words can
+/// stand on the page twice. A low one (under 44) is a pill, with everything a little smaller.
+pub fn locked(ui: &Ui, rect: Rect, of: &str, words: &str) -> Response {
+    let response = ui.interact(rect, ui.id().with(("locked", of)), Sense::click());
+    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, lock::name_of(words)));
+    let low = rect.height() < 44.0;
+    let (round, font, icon, gap) = if low { (radius::PILL, theme::semibold(13.0), 14.0, 6.0) } else { (radius::M, theme::medium(text::BUTTON), 16.0, 10.0) };
+    let painter = ui.painter();
+    painter.rect_filled(rect, round, color::SMOKE.gamma_multiply(0.45));
+    painter.rect_filled(rect, round, color::WHITE_08.gamma_multiply(hover_of(ui, &response)));
+    let dim = color::WOOL.gamma_multiply(0.45);
+    let galley = painter.layout_no_wrap(words.to_owned(), font, dim);
+    let soon = if low { painter.layout_no_wrap(lock::SOON.to_owned(), theme::body(12.0), color::TEXT_2) } else { soon(ui) };
+    let mut x = rect.center().x - (icon + gap + galley.size().x + gap + soon.size().x) / 2.0;
+    icons::paint(painter, Rect::from_center_size(Pos2::new(x + icon / 2.0, rect.center().y), Vec2::splat(icon)), Icon::Lock, dim);
+    x += icon + gap;
+    let after = x + galley.size().x + gap;
+    painter.galley(Pos2::new(x, rect.center().y - galley.size().y / 2.0), galley, dim);
+    painter.galley(Pos2::new(after, rect.center().y - soon.size().y / 2.0), soon, color::TEXT_2);
+    painter.rect_stroke(rect, round, Stroke::new(1.0_f32, color::LINE), StrokeKind::Inside);
+    theme::focus_ring(painter, rect, round, &response);
+    response.on_hover_text(lock::WORDS)
+}
+
+/// A switch that is locked for now: off and dimmed, with a lock and "Coming soon". True when
+/// it was pressed.
+pub fn locked_toggle(ui: &mut Ui, name: &str) -> bool {
+    let soon = soon(ui);
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(56.0 + 12.0 + soon.size().x + 24.0, 44.0), Sense::click());
+    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, lock::name_of(name)));
+    let painter = ui.painter();
+    let track = Rect::from_min_size(Pos2::new(rect.right() - 56.0, rect.center().y - 16.0), Vec2::new(56.0, 32.0));
+    painter.rect_filled(track, radius::PILL, color::SMOKE_2.gamma_multiply(0.45));
+    painter.circle_filled(Pos2::new(track.left() + 16.0, track.center().y), 11.0, color::WOOL.gamma_multiply(0.45));
+    let x = track.left() - 12.0 - soon.size().x;
+    icons::paint(painter, Rect::from_center_size(Pos2::new(x - 14.0, rect.center().y), Vec2::splat(16.0)), Icon::Lock, color::TEXT_2);
+    painter.galley(Pos2::new(x, rect.center().y - soon.size().y / 2.0), soon, color::TEXT_2);
+    theme::focus_ring(painter, track, radius::PILL, &response);
+    response.on_hover_text(lock::WORDS).clicked()
 }
 
 /// A 44 pt icon-only button on a solid screen.

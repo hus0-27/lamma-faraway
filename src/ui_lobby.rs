@@ -52,7 +52,9 @@ impl App {
     }
 
     /// Your copy of the film: the file, its state, Fetch and Change. Returns (choose, fetch).
+    /// While getting films from friends is locked, Fetch is dimmed and only says so.
     fn copy_row(&mut self, ui: &mut Ui, offer: &Option<(crate::net::FileInfo, Vec<(String, String)>)>) -> (bool, bool) {
+        let locked = self.locked_film();
         let mut choose = false;
         let mut fetch = false;
         let have = self.file.is_some();
@@ -102,6 +104,10 @@ impl App {
                                 let giving = if giving.is_empty() { String::new() } else { format!(" · {} is getting it from you in original quality", giving.join(" and ")) };
                                 format!("You have it{length} · {}{giving} · drop another film here to switch", media::size_text(f.size))
                             }
+                            (None, None) if locked.is_some() => {
+                                let names: Vec<&str> = locked.iter().flat_map(|(_, from)| from).map(|(_, name)| name.as_str()).collect();
+                                format!("{} {} the film. To watch together, choose your own copy of it, or drop it here.", names.join(" and "), if names.len() == 1 { "has" } else { "have" })
+                            }
                             (None, None) if offer.is_some() => "A friend can send it to you in original quality, or choose your own copy.".to_string(),
                             (None, None) => "Choose your copy, or drop a film here. Everyone plays their own file.".to_string(),
                         };
@@ -111,6 +117,10 @@ impl App {
                             let (bar, _) = ui.allocate_exact_size(vec2(ui.available_width(), 4.0), Sense::hover());
                             ui.painter().rect_filled(bar, 2.0, color::WHITE_16);
                             ui.painter().rect_filled(Rect::from_min_size(bar.min, vec2(bar.width() * done as f32 / total.max(1) as f32, 4.0)), 2.0, color::AMBER);
+                        }
+                        if locked.is_some() {
+                            ui.add_space(5.0);
+                            fetch |= common::locked_button(ui, "Fetch from a friend").clicked();
                         }
                         if let Some(sub) = &self.subtitle {
                             common::label(ui, format!("Subtitles for everyone: {} (from {})", sub.name, sub.from), theme::body(text::SMALL), color::TEAL);

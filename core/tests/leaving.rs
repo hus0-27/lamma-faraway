@@ -37,6 +37,8 @@ fn in_library(s: &Session) -> bool {
 fn leaving_a_room_again_and_again_lands_in_the_library() {
     // SAFETY: this file has one test, and nothing has started reading the environment yet.
     unsafe { std::env::set_var("LAMMA_NO_RELAY", "1") };
+    // Films from friends are locked (`lock`): these tests keep watch over them for later.
+    unsafe { std::env::set_var("LAMMA_GET_FILMS", "1") };
     let folder = std::env::temp_dir().join(format!("lamma-leaving-{}", std::process::id()));
     std::fs::create_dir_all(&folder).unwrap();
     unsafe { std::env::set_var("LAMMA_FETCH_FOLDER", folder.join("fetched")) };

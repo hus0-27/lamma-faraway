@@ -743,6 +743,15 @@ pub mod words {
         (format!("{name} said not tonight"), format!("{others} Go on without {name}, or keep the film for another evening."))
     }
 
+    /// Getting films from friends is locked, so an evening can't be held. `who`: the friend who
+    /// set it, when it isn't ours.
+    pub fn locked(title: &str, who: Option<&str>) -> String {
+        match who {
+            Some(who) => format!("{who} asked about {title} tonight. Tonight is coming soon, so your Lamma said not tonight."),
+            None => format!("{title} is not set for tonight any more: Tonight is coming soon."),
+        }
+    }
+
     pub fn nobody_has(title: &str) -> (String, String) {
         (format!("Nobody has {title} yet"), "Add a copy from here, or wait: Lamma asks the others as soon as one of you has it.".into())
     }
