@@ -3,6 +3,12 @@
 Friends read the newest section in the app when an update arrives, so write it for them: short
 lines, no technical words. The heading must be the version in `Cargo.toml` (a test checks it).
 
+## 0.4.2
+- Getting a film from a friend, and Tonight, are locked for now and say "Coming soon". Until then, everyone opens their own copy of the film
+- Films you already got from friends stay in your library and still play
+- Watch lists: "Not watched" stays that way, whatever a friend's Lamma still says
+- Watch lists: a film you removed can be added back. It starts fresh, so everyone has to say "I'm in" again
+
 ## 0.4.1
 - Windows: film posters and details show now, and watch lists can look films up
 
